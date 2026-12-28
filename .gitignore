@@ -2,7 +2,7 @@
 .DS_Store
 
 # Xcode
-build/
+/build/
 DerivedData/
 *.xcuserstate
 xcuserdata/
@@ -15,7 +15,10 @@ xcuserdata/
 .build/
 
 # TrailMap generated build/pipeline artifacts
-data-pipeline/build/
+data-pipeline/build/*
+!data-pipeline/build/glacier/
+data-pipeline/build/glacier/*
+!data-pipeline/build/glacier/glacier-contours-z8-15-full-resolution.pmtiles
 .trailmap-review/
 
 # Python
