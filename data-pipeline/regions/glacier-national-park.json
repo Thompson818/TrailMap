@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "id": "glacier-national-park",
+  "name": "Glacier National Park",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -114.25,
+      48.4,
+      -113.12,
+      49.02
+    ],
+    "note": "Full park polygon bbox plus gateway approach corridors (West Glacier/Apgar, St. Mary, Many Glacier, Two Medicine, Polebridge). Advertised footprint per spec coverage contract; authoritative polygon fixture is a follow-up (spec \u00a7Coverage contract item 1).",
+    "bufferKm": 2
+  },
+  "gatewayFixtures": [
+    {
+      "name": "West Glacier / Apgar",
+      "lon": -114.0388,
+      "lat": 48.5256
+    },
+    {
+      "name": "St. Mary",
+      "lon": -113.4276,
+      "lat": 48.7418
+    },
+    {
+      "name": "Many Glacier",
+      "lon": -113.6576,
+      "lat": 48.7967
+    },
+    {
+      "name": "Two Medicine",
+      "lon": -113.3696,
+      "lat": 48.4852
+    },
+    {
+      "name": "Polebridge",
+      "lon": -114.2835,
+      "lat": 48.7649
+    },
+    {
+      "name": "Logan Pass",
+      "lon": -113.7138,
+      "lat": 48.6967
+    },
+    {
+      "name": "Lake McDonald Lodge",
+      "lon": -113.9359,
+      "lat": 48.6177
+    }
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": false
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "attribution": "Map data \u00a9 OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/glacier/work/*.geojsonl"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen Terrarium"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/glacier",
+        "--region-id",
+        "glacier-national-park",
+        "--skip-fetch",
+        "--name",
+        "glacier-national-park-base",
+        "--bounds={boundsCsv}"
+      ],
+      "artifact": "{build}/glacier/glacier-national-park-base.pmtiles",
+      "notes": "--skip-fetch reuses staged Overpass geojsonl; drop it to refetch"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/glacier-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Glacier terrain"
+      ],
+      "artifact": "{build}/glacier-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--download",
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/glacier-contours/glacier-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14"
+      ],
+      "artifact": "{build}/glacier-contours/glacier-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/glacier/work",
+        "--output",
+        "{build}/glacier",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "glacier-national-park"
+      ],
+      "artifacts": [
+        "{build}/glacier/graph.sqlite",
+        "{build}/glacier/places.sqlite"
+      ],
+      "requires": "base staging (build/glacier/work/*.geojsonl) present"
+    }
+  }
+}

@@ -1,0 +1,708 @@
+{
+  "source": "OpenStreetMap via Overpass API",
+  "license": "ODbL-1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "queryArea": "OSM area 3601643367 (Yosemite National Park relation area)",
+  "overpassTimestamp": "2026-12-28T06:38:59Z",
+  "retrievedAt": "2026-12-28T06:40:11.745169+00:00",
+  "relationCount": 41,
+  "relations": [
+    {
+      "relationId": 19098869,
+      "name": "Alder Creek Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5411595,
+        "minlon": -119.6822598,
+        "maxlat": 37.6074094,
+        "maxlon": -119.6520352
+      }
+    },
+    {
+      "relationId": 17415666,
+      "name": "Big Trees Loop Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5013732,
+        "minlon": -119.6111375,
+        "maxlat": 37.5027755,
+        "maxlon": -119.6088326
+      }
+    },
+    {
+      "relationId": 21006383,
+      "name": "Boundary Lake Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 38.0905598,
+        "minlon": -119.7981083,
+        "maxlat": 38.0928902,
+        "maxlon": -119.7924167
+      }
+    },
+    {
+      "relationId": 19098871,
+      "name": "Chilnualna Falls Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5485648,
+        "minlon": -119.6353452,
+        "maxlat": 37.5665575,
+        "maxlon": -119.6153426
+      }
+    },
+    {
+      "relationId": 16759394,
+      "name": "Clouds Rest Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": "National Park Service",
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7442058,
+        "minlon": -119.5059434,
+        "maxlat": 37.8258233,
+        "maxlon": -119.4576046
+      }
+    },
+    {
+      "relationId": 19099682,
+      "name": "Cottonwood Meadow Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.8907448,
+        "minlon": -119.8026171,
+        "maxlat": 37.9218595,
+        "maxlon": -119.7551152
+      }
+    },
+    {
+      "relationId": 17909957,
+      "name": "Dog Lake Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.8774353,
+        "minlon": -119.3548197,
+        "maxlat": 37.890803,
+        "maxlon": -119.3387264
+      }
+    },
+    {
+      "relationId": 19100196,
+      "name": "El Capitan Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7344981,
+        "minlon": -119.704151,
+        "maxlat": 37.7477497,
+        "maxlon": -119.6366508
+      }
+    },
+    {
+      "relationId": 4137055,
+      "name": "Four Mile Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q8565089",
+      "wikipedia": "en:Four Mile Trail",
+      "bounds": {
+        "minlat": 37.7287154,
+        "minlon": -119.6017859,
+        "maxlat": 37.7369503,
+        "maxlon": -119.5733729
+      }
+    },
+    {
+      "relationId": 19099681,
+      "name": "Grand Canyon of the Tuolumne Trail",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.8688572,
+        "minlon": -119.67527,
+        "maxlat": 37.9408342,
+        "maxlon": -119.3583202
+      }
+    },
+    {
+      "relationId": 17415667,
+      "name": "Grizzly Giant Loop Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5013732,
+        "minlon": -119.6107668,
+        "maxlat": 37.5070991,
+        "maxlon": -119.6003081
+      }
+    },
+    {
+      "relationId": 17415669,
+      "name": "Guardians Loop Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5113009,
+        "minlon": -119.600846,
+        "maxlat": 37.5165351,
+        "maxlon": -119.5938536
+      }
+    },
+    {
+      "relationId": 16315186,
+      "name": "Half Dome Trail",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q96053096",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7450665,
+        "minlon": -119.5332817,
+        "maxlat": 37.7522582,
+        "maxlon": -119.5127253
+      }
+    },
+    {
+      "relationId": 16490843,
+      "name": "High Sierra Camp Loop",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": null,
+      "roundtrip": "yes",
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7379353,
+        "minlon": -119.4917424,
+        "maxlat": 37.9082745,
+        "maxlon": -119.3201521
+      }
+    },
+    {
+      "relationId": 19086357,
+      "name": "Huckleberry Trail",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.983226,
+        "minlon": -119.903988,
+        "maxlat": 38.29314,
+        "maxlon": -119.662979
+      }
+    },
+    {
+      "relationId": 19053828,
+      "name": "Isberg Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5470953,
+        "minlon": -119.3266176,
+        "maxlat": 37.6515548,
+        "maxlon": -119.2652285
+      }
+    },
+    {
+      "relationId": 1244828,
+      "name": "John Muir Trail",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": "343.9 km",
+      "roundtrip": "no",
+      "operator": "The JMT Wilderness Conservancy",
+      "wikidata": "Q967917",
+      "wikipedia": "en:John Muir Trail",
+      "bounds": {
+        "minlat": 36.5588663,
+        "minlon": -119.5585844,
+        "maxlat": 37.8720975,
+        "maxlon": -118.2914794
+      }
+    },
+    {
+      "relationId": 19086356,
+      "name": "Kibbie Lake Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.9873733,
+        "minlon": -119.8842341,
+        "maxlat": 38.0459742,
+        "maxlon": -119.8477453
+      }
+    },
+    {
+      "relationId": 17909958,
+      "name": "Lembert Dome Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.8783537,
+        "minlon": -119.3469716,
+        "maxlat": 37.8834332,
+        "maxlon": -119.3387264
+      }
+    },
+    {
+      "relationId": 7157966,
+      "name": "Lower Yosemite Fall Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7456489,
+        "minlon": -119.5968984,
+        "maxlat": 37.750582,
+        "maxlon": -119.5926903
+      }
+    },
+    {
+      "relationId": 21006382,
+      "name": "Lunch Meadow Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 38.1705605,
+        "minlon": -119.6813279,
+        "maxlat": 38.2186418,
+        "maxlon": -119.6001881
+      }
+    },
+    {
+      "relationId": 17415668,
+      "name": "Mariposa Grove Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5013732,
+        "minlon": -119.6107668,
+        "maxlat": 37.5186547,
+        "maxlon": -119.5951169
+      }
+    },
+    {
+      "relationId": 6451906,
+      "name": "Mist Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q6879984",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7256648,
+        "minlon": -119.5585844,
+        "maxlat": 37.7328208,
+        "maxlon": -119.5303823
+      }
+    },
+    {
+      "relationId": 19100194,
+      "name": "Old Big Oak Flat Road Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7144529,
+        "minlon": -119.7362975,
+        "maxlat": 37.7424449,
+        "maxlon": -119.702923
+      }
+    },
+    {
+      "relationId": 1244686,
+      "name": "PCT - California Section H",
+      "route": "hiking",
+      "network": "nwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q133272368",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 36.5588746,
+        "minlon": -119.3531163,
+        "maxlat": 37.8775528,
+        "maxlon": -118.3617674
+      }
+    },
+    {
+      "relationId": 1245492,
+      "name": "PCT - California Section I",
+      "route": "hiking",
+      "network": "nwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q133272369",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.8770288,
+        "minlon": -119.6467674,
+        "maxlat": 38.3282617,
+        "maxlon": -119.3531163
+      }
+    },
+    {
+      "relationId": 6451907,
+      "name": "Panorama Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q27304943",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7099791,
+        "minlon": -119.5738097,
+        "maxlat": 37.7277952,
+        "maxlon": -119.5347919
+      }
+    },
+    {
+      "relationId": 17415670,
+      "name": "Perimeter Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5018996,
+        "minlon": -119.615514,
+        "maxlat": 37.5169803,
+        "maxlon": -119.5931892
+      }
+    },
+    {
+      "relationId": 6451908,
+      "name": "Pohono Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": "19.5",
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q27267653",
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.6917651,
+        "minlon": -119.6917534,
+        "maxlat": 37.7284857,
+        "maxlon": -119.5732841
+      }
+    },
+    {
+      "relationId": 19053408,
+      "name": "Post Peak Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5882888,
+        "minlon": -119.3579257,
+        "maxlat": 37.6337748,
+        "maxlon": -119.327032
+      }
+    },
+    {
+      "relationId": 19100193,
+      "name": "Rockslides Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7222577,
+        "minlon": -119.704151,
+        "maxlat": 37.7344981,
+        "maxlon": -119.644566
+      }
+    },
+    {
+      "relationId": 20627277,
+      "name": "Sentinel Dome Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7123098,
+        "minlon": -119.5867263,
+        "maxlat": 37.7243713,
+        "maxlon": -119.582487
+      }
+    },
+    {
+      "relationId": 19099683,
+      "name": "Smith Peak Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.9096013,
+        "minlon": -119.8010883,
+        "maxlat": 37.9288394,
+        "maxlon": -119.7360715
+      }
+    },
+    {
+      "relationId": 13695105,
+      "name": "Snow Creek Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7591681,
+        "minlon": -119.5434473,
+        "maxlat": 37.8209914,
+        "maxlon": -119.4763193
+      }
+    },
+    {
+      "relationId": 16759395,
+      "name": "Sunrise Lakes Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": "National Park Service",
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7930795,
+        "minlon": -119.4585408,
+        "maxlat": 37.8069851,
+        "maxlon": -119.4331457
+      }
+    },
+    {
+      "relationId": 19098870,
+      "name": "Swinging Bridge Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.5403527,
+        "minlon": -119.6304193,
+        "maxlat": 37.5464264,
+        "maxlon": -119.6230191
+      }
+    },
+    {
+      "relationId": 19100195,
+      "name": "Tamarack Flat Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7423262,
+        "minlon": -119.7335878,
+        "maxlat": 37.7520928,
+        "maxlon": -119.7039843
+      }
+    },
+    {
+      "relationId": 16759396,
+      "name": "Ten Lakes Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": "National Park Service",
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.852254,
+        "minlon": -119.5771775,
+        "maxlat": 37.905355,
+        "maxlon": -119.5269649
+      }
+    },
+    {
+      "relationId": 5549623,
+      "name": "Theodore Solomons Trail",
+      "route": "hiking",
+      "network": "rwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": "Q19578063",
+      "wikipedia": "en:Theodore Solomons Trail",
+      "bounds": {
+        "minlat": 36.332625,
+        "minlon": -119.5738097,
+        "maxlat": 37.7277952,
+        "maxlon": -118.170637
+      }
+    },
+    {
+      "relationId": 14418361,
+      "name": "Upper Yosemite Fall Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7422074,
+        "minlon": -119.606427,
+        "maxlat": 37.7596772,
+        "maxlon": -119.5966463
+      }
+    },
+    {
+      "relationId": 7709657,
+      "name": "Yosemite Valley Loop Trail",
+      "route": "hiking",
+      "network": "lwn",
+      "distance": null,
+      "roundtrip": null,
+      "operator": null,
+      "wikidata": null,
+      "wikipedia": null,
+      "bounds": {
+        "minlat": 37.7147643,
+        "minlon": -119.6662161,
+        "maxlat": 37.7597366,
+        "maxlon": -119.5342893
+      }
+    }
+  ]
+}

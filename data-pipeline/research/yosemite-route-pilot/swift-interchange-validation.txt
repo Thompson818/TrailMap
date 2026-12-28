@@ -1,0 +1,5 @@
+clouds-rest-trail.trailmap-route.json: decoded, archived, validated, restored; segments=1 points=2
+half-dome-trail.trailmap-route.json: decoded, archived, validated, restored; segments=1 points=2
+john-muir-trail.trailmap-route.json: decoded, archived, validated, restored; segments=1 points=2
+mist-trail.trailmap-route.json: decoded, archived, validated, restored; segments=1 points=2
+upper-yosemite-fall-trail.trailmap-route.json: decoded, archived, validated, restored; segments=1 points=2

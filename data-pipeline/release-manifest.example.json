@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "releaseId": "ca-preview-2026-01",
+  "status": "prototype",
+  "publishedAt": null,
+  "coverage": {
+    "region": "California",
+    "crs": "EPSG:4326",
+    "pilotAreas": ["Yosemite", "Tahoe / Desolation", "Mount Diablo / East Bay"]
+  },
+  "sources": ["osm-trails-roads", "usgs-3dep", "pad-us", "agency-land-boundaries", "usgs-topo-basemap"],
+  "layers": [
+    { "id": "topo", "kind": "raster", "sourceId": "usgs-topo-basemap", "offlineReady": false },
+    { "id": "trails-roads", "kind": "vector", "sourceId": "osm-trails-roads", "offlineReady": false },
+    { "id": "land-boundaries", "kind": "vector", "sourceId": "pad-us", "offlineReady": false },
+    { "id": "elevation", "kind": "raster", "sourceId": "usgs-3dep", "offlineReady": false }
+  ],
+  "assets": [],
+  "notes": [
+    "This contract is a Phase 2 implementation starter, not a published statewide data release.",
+    "Assets in a production manifest must include URL, byte size, checksum, CRS, bounds, zoom or resolution range, source version, attribution and update metadata."
+  ]
+}

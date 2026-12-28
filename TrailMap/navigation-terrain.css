@@ -1,0 +1,17 @@
+html, body, #map {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1d2226;
+  touch-action: none;
+}
+
+.maplibregl-ctrl-bottom-right {
+  bottom: max(28px, env(safe-area-inset-bottom));
+  right: max(6px, env(safe-area-inset-right));
+}
+
+.maplibregl-ctrl-attrib {
+  max-width: calc(100vw - 22px);
+}

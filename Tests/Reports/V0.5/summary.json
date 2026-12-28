@@ -1,0 +1,42 @@
+{
+  "devicesAndConfigurations" : [
+    {
+      "device" : {
+        "architecture" : "x86_64",
+        "deviceId" : "F1A7347C-DC8F-4B61-B0E9-EEA4FEE6BC45",
+        "deviceName" : "iPhone 15 Pro",
+        "modelName" : "iPhone 15 Pro",
+        "osBuildNumber" : "23F77",
+        "osVersion" : "26.5",
+        "platform" : "iOS Simulator"
+      },
+      "expectedFailures" : 0,
+      "failedTests" : 0,
+      "passedTests" : 10,
+      "skippedTests" : 0,
+      "testPlanConfiguration" : {
+        "configurationId" : "1",
+        "configurationName" : "Test Scheme Action"
+      }
+    }
+  ],
+  "environmentDescription" : "TrailMap · Built with macOS 26.7.5",
+  "expectedFailures" : 0,
+  "failedTests" : 0,
+  "finishTime" : 1798225700.561,
+  "passedTests" : 10,
+  "result" : "Passed",
+  "skippedTests" : 0,
+  "startTime" : 1798225513.667,
+  "statistics" : [
+
+  ],
+  "testFailures" : [
+
+  ],
+  "title" : "Test - TrailMap",
+  "topInsights" : [
+
+  ],
+  "totalTestCount" : 10
+}

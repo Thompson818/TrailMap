@@ -1,0 +1,34 @@
+PASS exists osm-relation-index.json
+PASS exists nps-trail-samples.geojson
+PASS exists waymarked-route-samples.geojson
+PASS exists longhikes-yosemite-index.json
+PASS exists pilot-validation.json
+PASS exists swift-interchange-validation.txt
+PASS exists run_pilot.py
+PASS exists external-samples/longhikes/john-muir.gpx
+PASS exists external-samples/longhikes/john-muir-gpx-validation.json
+PASS OSM relation count: 41
+PASS sample count
+PASS interchange structural validation
+PASS NPS all feature statistic
+PASS Long Hikes Yosemite records
+PASS Long Hikes lined records
+PASS nps-trail-samples.geojson coordinates: 8495 positions in valid lon/lat ranges
+PASS waymarked-route-samples.geojson coordinates: 29812 positions in valid lon/lat ranges
+PASS five interchange files
+PASS upper-yosemite-fall-trail.trailmap-route.json format
+PASS half-dome-trail.trailmap-route.json format
+PASS clouds-rest-trail.trailmap-route.json format
+PASS john-muir-trail.trailmap-route.json format
+PASS mist-trail.trailmap-route.json format
+PASS derived GPX XML parse
+PASS Long Hikes GPX XML parse
+PASS JMT GPX connected fragments
+PASS JMT GPX unordered evidence
+PASS Swift validation lines: 5
+PASS document contains 41 `route=hiking|foot` relations
+PASS document contains 1,394 trail features
+PASS document contains only 2 of those 11
+PASS document contains not a single ordered navigation tra
+PASS document contains three linked layers
+PASS artifact validation complete

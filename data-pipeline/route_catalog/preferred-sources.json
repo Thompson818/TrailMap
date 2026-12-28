@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Preferred source hierarchy for route-opportunity discovery and Flash research. Use higher-tier sources first; lower-tier sources are leads or evidence only.",
+  "tiers": [
+    {
+      "tier": 1,
+      "role": "authoritative-itinerary-and-access",
+      "description": "Managing agency pages and datasets. Use for hike existence, official variants, mileage basis, trailheads, permits, seasonal access, and closures.",
+      "sources": [
+        {
+          "id": "usfs-ltbmu-hiking",
+          "name": "USFS Lake Tahoe Basin Management Unit hiking opportunities",
+          "url": "https://www.fs.usda.gov/r05/laketahoebasin/recreation/opportunities/hiking",
+          "bestFor": ["Tahoe basin hike inventory", "official trailhead pages", "access caveats"]
+        },
+        {
+          "id": "usfs-eldorado-desolation-trails",
+          "name": "USFS Eldorado NF Desolation Wilderness Trails and Trailheads",
+          "url": "https://www.fs.usda.gov/r05/eldorado/wilderness/desolation-wilderness-trails-trailheads",
+          "bestFor": ["Desolation one-way mileage tables", "trailhead-to-destination variants", "difficulty"]
+        },
+        {
+          "id": "usfs-national-trails",
+          "name": "USFS National Forest System Trails open data",
+          "url": "https://apps.fs.usda.gov/ArcX/rest/services/EDW/EDW_TrailNFSPublishWithDataStatus_01/MapServer/0",
+          "bestFor": ["official trail centerlines", "trail names and numbers", "coverage-aware opportunity indexing"],
+          "notes": "Check the forest-specific publication level before relying on management attributes."
+        },
+        {
+          "id": "usfs-geodata-clearinghouse",
+          "name": "USFS geodata clearinghouse",
+          "url": "https://data.fs.usda.gov/geodata/edw/datasets.php",
+          "bestFor": ["downloadable national forest datasets", "recreation/trailhead datasets", "bulk imports"]
+        }
+      ]
+    },
+    {
+      "tier": 2,
+      "role": "official-long-trail-and-local-authority",
+      "description": "Trail associations and volunteer organizations acting with or for the managing agency. Use to interpret corridor variants and practical hike descriptions, but prefer agency pages when they conflict.",
+      "sources": [
+        {
+          "id": "tahoe-rim-trail-association",
+          "name": "Tahoe Rim Trail Association day hiking",
+          "url": "https://tahoerimtrail.org/day-hiking/",
+          "bestFor": ["Tahoe Rim Trail variants", "named day-hike descriptions", "junction sequencing"]
+        },
+        {
+          "id": "desolation-wilderness-volunteers",
+          "name": "Desolation Wilderness Volunteers",
+          "url": "https://desowv.org/",
+          "bestFor": ["Desolation trip-planning mileage tables", "local trail condition context"],
+          "notes": "Use as corroborating evidence when official pages are sparse."
+        }
+      ]
+    },
+    {
+      "tier": 3,
+      "role": "geometry-and-feature-evidence",
+      "description": "Map and gazetteer evidence. Use for coordinates, topology, junctions, and destination verification; not for deciding whether an official hike exists.",
+      "sources": [
+        {
+          "id": "openstreetmap",
+          "name": "OpenStreetMap",
+          "url": "https://www.openstreetmap.org/",
+          "license": "ODbL-1.0",
+          "bestFor": ["trail geometry", "junction coordinates", "route relations", "feature disambiguation"]
+        },
+        {
+          "id": "usgs-gnis",
+          "name": "USGS Geographic Names Information System",
+          "url": "https://carto-wfs.nationalmap.gov/arcgis/rest/services/geonames/FeatureServer",
+          "bestFor": ["named-feature existence", "feature centroids", "name disambiguation"],
+          "notes": "Never use a lake centroid as a trail endpoint without trail evidence."
+        }
+      ]
+    },
+    {
+      "tier": 4,
+      "role": "discovery-leads-only",
+      "description": "Commercial or user-generated catalogs may reveal candidate hikes or common variants, but must not be copied, treated as authoritative mileage, or used as geometry without independent evidence.",
+      "sources": [
+        {
+          "id": "commercial-trail-catalogs",
+          "name": "Commercial trail catalogs and trip reports",
+          "bestFor": ["candidate discovery", "variant naming leads"],
+          "prohibitedUses": ["copied descriptions", "geometry source", "sole evidence for an itinerary", "license-assumed redistribution"]
+        }
+      ]
+    }
+  ],
+  "rules": [
+    "Prefer agency trailhead pages and mileage tables before broad web search.",
+    "Use tier-1 or tier-2 sources to establish the itinerary; use tier-3 sources to establish coordinates and topology.",
+    "Record conflicts instead of averaging distances or silently choosing the convenient number.",
+    "Never use lake, waterfall, or POI centroids as anchors unless the source explicitly says that point is the trail endpoint.",
+    "Do not use gpx-tracks.org for Tahoe or California coverage.",
+    "Do not treat free GPX download permission as permission to redistribute tracks in TrailMap; check licensing before using any third-party track as evidence."
+  ]
+}

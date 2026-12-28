@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f8f7f3" />
+  <link rel="icon" href="data:," />
+  <title>TrailMap Offline Maps</title>
+  <link rel="stylesheet" href="./tahoe-cartography/vendor/maplibre-gl.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./cartography-controls.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">⌁</span><div><strong>TrailMap</strong><small>BUILT REGION MAPS</small></div></div>
+      <div class="place-label"><span class="live-dot"></span><span id="area-name">Tahoe / Desolation</span><span class="prototype-tag">DATA PREVIEW</span></div>
+      <div class="top-actions"><button class="icon-button" id="locate-btn" title="Frame Tahoe / Desolation">⌖</button><button class="icon-button" id="frame-glacier" title="Frame Glacier National Park">❄️</button><button class="avatar">JL</button></div>
+    </header>
+    <main class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-heading"><div><p class="eyebrow">YOUR MAP DESK</p><h1>Explore built regions</h1></div><span class="status-pill">PRIVATE</span></div>
+        <div class="search-box"><span>⌕</span><input id="search" placeholder="Search places or coordinates" aria-label="Search places" /><kbd>⌘ K</kbd></div>
+        <div class="section-heading"><h2>Built map regions</h2><span>2 MAPS</span></div>
+        <div class="region-list" id="region-list"></div>
+        <div class="divider"></div>
+        <div class="section-heading"><h2>Plan a route</h2><span class="draft-state" id="route-state">NEW ROUTE</span></div>
+        <div class="route-tools">
+          <section class="point-editor-panel">
+            <div class="point-editor-heading"><span>ROUTE <select id="route-picker" aria-label="Choose route"></select></span><div><button id="delete-route" type="button">Delete route</button><button id="new-route">＋ New</button><button id="save-route">Save route</button></div></div>
+            <label for="active-route-name">Route name</label><input id="active-route-name" maxlength="80" value="Route 1" aria-label="Route name">
+            <div class="planner-guidance" id="planner-guidance">Choose a pilot region, then double-click the map to add your starting point.</div>
+            <div class="segment-heading"><span>SEGMENTS</span><button id="new-segment" type="button">＋ Add segment</button></div>
+            <div id="segment-list" class="segment-list"></div>
+            <div class="point-editor-heading"><span>POINTS IN <b id="active-segment-label">Segment 1</b></span></div>
+            <div class="route-actions"><button class="add-waypoint" id="add-waypoint">＋ Add point</button><span id="map-mode-label">Map drag pans · double-click adds</span></div>
+            <div class="placement-banner hidden" id="placement-banner"><span id="placement-message">Double-click or double-tap the map to place a point.</span><button id="cancel-placement">Cancel</button></div>
+            <div class="waypoint-list" id="waypoint-list"><p class="empty-waypoints">Double-click the map to add a point.</p></div>
+          </section>
+          <div class="unit-row"><label for="units">Distance and elevation units</label><select id="units"><option value="metric">Metric · km / m</option><option value="imperial">Imperial · mi / ft</option></select></div>
+          <div class="route-stats"><div><small>DISTANCE</small><b id="distance">—</b></div><div><small>GAIN / LOSS</small><b id="gain">—</b></div><button id="undo-route" title="Undo last point" disabled>↶</button><button id="clear-route" title="Clear route" disabled>×</button></div>
+          <div class="elevation-wrap">
+            <div class="elevation-title"><span>Elevation profiles</span><small id="elevation-note" role="status">Add route points</small></div>
+            <canvas id="profile" height="132" tabindex="0" aria-label="Elevation profiles for all routes. Use arrow keys to move the distance cursor." aria-describedby="profile-readout"></canvas>
+            <output id="profile-readout" aria-live="polite"></output>
+            <button id="retry-elevation" type="button" class="text-button" hidden>Retry elevation</button>
+          </div>
+          <div class="route-data-export-row"><button id="export-route-json" class="text-button route-data-export" type="button">Export TrailMap route · JSON</button><button id="export-route-gpx" class="text-button route-data-export" type="button">Export GPS track · GPX</button></div>
+        </div>
+        <section class="pin-tools" aria-labelledby="pin-heading">
+          <div class="section-heading"><h2 id="pin-heading">Map pins</h2></div>
+          <label for="pin-select">Pin</label>
+          <select id="pin-select"><option value="">New pin</option></select>
+          <label for="pin-name">Name</label>
+          <input id="pin-name" maxlength="80" autocomplete="off" placeholder="Optional name">
+          <label for="pin-icon">Icon</label>
+          <select id="pin-icon"></select>
+          <div class="pin-actions">
+            <button id="add-pin" type="button" class="add-waypoint" aria-pressed="false">Place pin</button>
+            <button id="delete-pin" type="button" class="text-button" hidden>Delete pin</button>
+          </div>
+          <details class="pin-coordinates">
+            <summary>Enter coordinates</summary>
+            <form id="pin-coordinate-form">
+              <label for="pin-coordinate">Latitude, longitude</label>
+              <input id="pin-coordinate" autocomplete="off" placeholder="38.9, −120.1" required>
+              <button class="text-button" type="submit">Set pin location</button>
+              <output id="pin-message" role="status"></output>
+            </form>
+          </details>
+        </section>
+        <div class="sidebar-bottom"><button class="export-button" id="export-btn"><span>⇧</span> Export geospatial PDF <span class="export-arrow">↗</span></button><p>Online export · Opens offline in TrailMap</p></div>
+      </aside>
+      <section class="map-region"><div id="map" aria-label="Offline regional map"></div>
+        <div class="map-controls"><button id="zoom-in" title="Zoom in">+</button><button id="zoom-out" title="Zoom out">−</button><div></div><button id="north-up" title="Reset north orientation">↑</button></div>
+        <button class="layer-menu-button" id="layer-menu-button" title="Map layers" aria-expanded="false">▱ <span>Layers</span></button>
+        <section class="map-layer-menu hidden" id="map-layer-menu" aria-label="Map layers">
+          <div class="layer-menu-title"><b>Map layers</b><button id="close-layer-menu" type="button" aria-label="Close map layers">×</button></div>
+          <label class="map-layer-choice"><span><b>Labels</b><small>Peaks, trails, campsites, services, lakes and rivers</small></span><input id="labels-layer-toggle" type="checkbox" checked></label>
+          <label class="map-layer-choice"><span><b>Topo Lines</b><small id="contour-layer-note">20 m · 100 m index lines</small></span><input id="contours-layer-toggle" type="checkbox" checked></label>
+          <p class="layer-menu-footnote" id="layer-menu-footnote">Offline Tahoe vector layers</p>
+        </section>
+        <button class="probe-button" id="probe-tool" title="Probe map and copy coordinates" aria-pressed="false">⌖ <span>Probe</span></button>
+        <div class="probe-banner hidden" id="probe-banner">Probe mode · click the map for feature details and coordinates <button id="stop-probe">Done</button></div>
+        <div class="map-top-left"><span class="map-pill"><i></i> TOPOGRAPHIC</span><span class="scale-label" id="scale-label">OFFLINE REGION DATA</span></div>
+        <div class="map-bottom-left"><span class="attribution">Topo and PAD-US © USGS · Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></span></div>
+        <div class="map-bottom-right"><button class="print-button" id="print-area"><span>▣</span> Export map area</button></div>
+        <section class="print-overlay hidden" id="print-overlay" aria-labelledby="export-title">
+          <header class="export-toolbar">
+            <div><h2 id="export-title">Export map area</h2><p id="export-help">Drag the box or its corners. The PDF includes route lines and map pins.</p></div>
+            <button id="cancel-print" type="button" aria-label="Close export">×</button>
+          </header>
+          <div class="export-frame" id="export-frame">
+            <button class="export-move" type="button" data-edge="move" aria-label="Move export area" aria-describedby="export-help">Selected area</button>
+            <button class="export-handle" type="button" data-edge="nw" aria-label="Resize top left corner"></button>
+            <button class="export-handle" type="button" data-edge="ne" aria-label="Resize top right corner"></button>
+            <button class="export-handle" type="button" data-edge="sw" aria-label="Resize bottom left corner"></button>
+            <button class="export-handle" type="button" data-edge="se" aria-label="Resize bottom right corner"></button>
+          </div>
+          <footer class="export-toolbar export-footer">
+            <label class="export-option">Letter page <select id="pdf-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
+            <button class="export-download" id="download-geopdf" type="button">Download GeoPDF</button>
+            <p class="export-status" id="export-status" role="status"></p>
+          </footer>
+        </section>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="./tahoe-cartography/vendor/maplibre-gl.js"></script>
+  <script src="./tahoe-cartography/vendor/pmtiles.js"></script>
+  <script src="./src/services/cartography.js"></script>
+  <script src="./src/services/cartography-controls.js"></script>
+  <script src="./src/services/elevation.js"></script>
+  <script src="./src/services/routing.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

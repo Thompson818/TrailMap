@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tahoe / Desolation cartography preview</title>
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css" />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="preview-header">
+    <div class="title-block">
+      <p class="eyebrow">Offline cartography</p>
+      <h1>Cartography preview</h1>
+    </div>
+    <div class="header-actions" aria-label="Map controls">
+      <button type="button" id="map-picker-toggle" class="header-button current-map-button" aria-expanded="false" aria-controls="map-picker">
+        <span id="current-map-label">Tahoe / Desolation</span><span aria-hidden="true" class="chevron">▾</span>
+      </button>
+      <button type="button" id="map-search-toggle" class="header-button" aria-expanded="false" aria-controls="map-search">Search</button>
+      <button type="button" id="layers-toggle" class="header-button" aria-expanded="false" aria-controls="layers-panel">Layers</button>
+      <button type="button" id="terrain-toggle" class="header-button terrain-button" aria-pressed="false">3D</button>
+    </div>
+  </header>
+  <main class="map-shell">
+    <div id="map" aria-label="Offline cartography preview map"></div>
+
+    <section id="map-picker" class="disclosure-panel" hidden aria-labelledby="map-picker-heading">
+      <div class="panel-heading">
+        <h2 id="map-picker-heading">Choose map</h2>
+        <button type="button" class="panel-close" data-close-panel aria-label="Close map picker">×</button>
+      </div>
+      <label class="field-label" for="map-picker-query">Filter maps and shortcuts</label>
+      <input id="map-picker-query" type="search" autocomplete="off" />
+      <div id="map-picker-results" class="result-list"></div>
+      <div id="tahoe-presets" class="preset-shortcuts">
+        <p class="panel-caption">Tahoe camera shortcuts</p>
+        <div class="shortcut-grid">
+          <button type="button" data-context-preset="basin">Basin</button>
+          <button type="button" data-context-preset="emerald">Emerald Bay</button>
+          <button type="button" data-context-preset="tallac">Mt Tallac</button>
+          <button type="button" data-context-preset="glen">Glen Alpine</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="map-search" class="disclosure-panel" hidden aria-labelledby="map-search-heading">
+      <div class="panel-heading">
+        <h2 id="map-search-heading">Search this map</h2>
+        <button type="button" class="panel-close" data-close-panel aria-label="Close search">×</button>
+      </div>
+      <label class="field-label" for="map-search-query">Place, trail, landmark, or facility</label>
+      <input id="map-search-query" type="search" autocomplete="off" placeholder="Search the selected map" />
+      <div id="map-search-feedback" class="panel-caption" role="status"></div>
+      <div id="map-search-results" class="result-list"></div>
+    </section>
+
+    <section id="layers-panel" class="disclosure-panel" hidden aria-labelledby="layers-heading">
+      <div class="panel-heading">
+        <h2 id="layers-heading">Layers</h2>
+        <button type="button" class="panel-close" data-close-panel aria-label="Close layers">×</button>
+      </div>
+      <div class="layer-list">
+        <label><input type="checkbox" data-layer-group="relief" checked /> Terrain relief</label>
+        <label><input type="checkbox" data-layer-group="contours" checked /> Contours</label>
+        <label><input type="checkbox" data-layer-group="vegetation" checked /> Vegetation</label>
+        <label><input type="checkbox" data-layer-group="water" checked /> Water</label>
+        <label><input type="checkbox" data-layer-group="roads" checked /> Roads</label>
+        <label><input type="checkbox" data-layer-group="trails" checked /> Trails</label>
+        <label><input type="checkbox" data-layer-group="peaks" checked /> Peaks</label>
+        <label><input type="checkbox" data-layer-group="facilities" checked /> Facilities</label>
+        <label><input type="checkbox" data-layer-group="boundaries" checked /> Park &amp; forest boundaries</label>
+        <label><input type="checkbox" data-layer-group="places" checked /> Place names</label>
+      </div>
+    </section>
+
+    <div id="camera-controls" class="camera-controls" hidden>
+      <button type="button" id="rotate-left" aria-label="Rotate left 15 degrees">−15°</button>
+      <button type="button" id="rotate-right" aria-label="Rotate right 15 degrees">+15°</button>
+      <button type="button" id="reset-north">North</button>
+      <label for="tilt-range">Tilt</label>
+      <input id="tilt-range" type="range" min="0" max="60" step="1" value="40" />
+    </div>
+
+    <p id="camera-status" class="camera-status" role="status" aria-live="polite"></p>
+    <p id="map-status" class="map-status" role="status">Loading cartography preview…</p>
+  </main>
+  <script src="./vendor/maplibre-gl.js"></script>
+  <script src="./vendor/pmtiles.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

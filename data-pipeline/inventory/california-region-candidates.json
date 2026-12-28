@@ -1,0 +1,4378 @@
+{
+  "schemaVersion": 1,
+  "name": "California hiking and backpacking offline-region candidate inventory",
+  "purpose": "Planning inventory; not a build manifest. Materialize exact footprints and fixtures before enabling any candidate as a build config.",
+  "boundarySources": {
+    "padUsService": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+    "padUsUse": "Authoritative protected-area polygon selectors used to derive planning envelopes. PAD-US object IDs are snapshot references, not permanent cross-version keys.",
+    "retrievedUtc": "2026-12-28T05:07:03Z"
+  },
+  "scoring": {
+    "scale": "0-100 planning score, higher means earlier hiker/backpacker demand priority",
+    "inputs": "Measured visitation where available, hiking/backpacking intensity, permit scarcity/iconic demand, and overlap-aware judgment. Scores are ordinal planning aids, not precise demand measurements.",
+    "sources": [
+      "NPS Visitor Use Statistics, calendar 2024",
+      "USFS National Visitor Use Monitoring Region 5 master report round cited in plan",
+      "California State Parks Statistical Report FY2022/23",
+      "Agency permit/quota documentation"
+    ]
+  },
+  "regions": [
+    {
+      "rank": 1,
+      "id": "yosemite-national-park",
+      "name": "Yosemite National Park",
+      "category": "national-park",
+      "score": 98,
+      "wave": 1,
+      "evidence": "4,121,807 NPS recreation visits in 2024; very high wilderness/Half Dome/JMT permit demand",
+      "strategy": "full-unit",
+      "fixtures": [
+        "Happy Isles",
+        "Tuolumne Meadows",
+        "Glacier Point",
+        "Hetch Hetchy",
+        "Yosemite Valley",
+        "Donohue Pass"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.8861772,
+          37.4922365,
+          -119.1995043,
+          38.1864617
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Yosemite National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5197,
+                "unitName": "Yosemite National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -119.8861772,
+                  37.4922365,
+                  -119.1995043,
+                  38.1864617
+                ]
+              }
+            ],
+            "bbox": [
+              -119.886177156376,
+              37.4922364810866,
+              -119.199504317188,
+              38.1864616696549
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 2,
+      "id": "sequoia-kings-canyon",
+      "name": "Sequoia\u2013Kings Canyon National Parks",
+      "category": "national-park",
+      "score": 95,
+      "wave": 1,
+      "evidence": "1,309,573 Sequoia + 699,389 Kings Canyon NPS recreation visits in 2024; JMT/High Sierra demand",
+      "strategy": "combined-contiguous-units",
+      "fixtures": [
+        "Whitney Portal approach",
+        "Crescent Meadow",
+        "Giant Forest",
+        "Cedar Grove",
+        "Mineral King",
+        "Rae Lakes"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -118.9832208,
+          36.2913806,
+          -118.2347792,
+          37.2376181
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Sequoia National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5186,
+                "unitName": "Sequoia National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -118.91959,
+                  36.2913806,
+                  -118.2347792,
+                  36.7008155
+                ]
+              }
+            ],
+            "bbox": [
+              -118.919590029241,
+              36.2913805660599,
+              -118.234779230551,
+              36.7008155355824
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Kings Canyon National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5172,
+                "unitName": "Kings Canyon National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -118.9832208,
+                  36.5929173,
+                  -118.3338998,
+                  37.2376181
+                ]
+              }
+            ],
+            "bbox": [
+              -118.983220757782,
+              36.5929173273574,
+              -118.333899846548,
+              37.2376180651609
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 3,
+      "id": "john-muir-wilderness",
+      "name": "John Muir Wilderness / Eastern Sierra",
+      "category": "wilderness-national-forest",
+      "score": 93,
+      "wave": 1,
+      "evidence": "Core JMT/PCT backcountry; Inyo NF recorded about 5.495M national forest visits in the USFS NVUM round cited in planning sources",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Bishop Pass",
+        "Piute Pass",
+        "Rock Creek",
+        "Convict Lake",
+        "Onion Valley",
+        "Mono Pass"
+      ],
+      "note": "Extend beyond the wilderness polygon to trailheads and access roads; do not rely on a 2 km buffer to reach gateway towns.",
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.1318348,
+          36.46332,
+          -118.096474,
+          37.6134662
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "John Muir Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308027,
+                "unitName": "John Muir Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.1318348,
+                  36.46332,
+                  -118.096474,
+                  37.6134662
+                ]
+              }
+            ],
+            "bbox": [
+              -119.13183481613,
+              36.4633199747976,
+              -118.096473997655,
+              37.6134662135544
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 4,
+      "id": "lake-tahoe-desolation",
+      "name": "Lake Tahoe / Desolation / West Shore",
+      "category": "composite",
+      "score": 91,
+      "wave": 1,
+      "evidence": "Lake Tahoe Basin Management Unit recorded about 9.402M forest visits in the cited USFS NVUM round; Desolation has day-use and overnight quotas",
+      "manualBbox": [
+        -120.45,
+        38.69,
+        -119.9,
+        39.31
+      ],
+      "strategy": "custom-california-basin-polygon",
+      "fixtures": [
+        "Glen Alpine",
+        "Echo Lakes",
+        "Emerald Bay",
+        "D.L. Bliss",
+        "Donner Summit",
+        "Tahoe Rim Trail"
+      ],
+      "note": "Planning bbox only. Materialize a California-side basin polygon clipped at the state line, retaining current Tahoe/Desolation coverage as the first slice.",
+      "boundary": {
+        "type": "custom",
+        "bounds": [
+          -120.45,
+          38.69,
+          -119.9,
+          39.31
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "manual planning rectangle; replace with version-controlled polygon before build",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": []
+      }
+    },
+    {
+      "rank": 5,
+      "id": "joshua-tree-national-park",
+      "name": "Joshua Tree National Park",
+      "category": "national-park",
+      "score": 87,
+      "wave": 1,
+      "evidence": "2,991,874 NPS recreation visits in 2024; strong winter hiking and backpacking use",
+      "strategy": "full-unit",
+      "fixtures": [
+        "Hidden Valley",
+        "Ryan Mountain",
+        "Cottonwood Spring",
+        "Black Rock Canyon",
+        "Boy Scout Trail"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -116.4580547,
+          33.6702534,
+          -115.2622139,
+          34.129353
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Joshua Tree National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5169,
+                "unitName": "Joshua Tree National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -116.4580547,
+                  33.6702534,
+                  -115.2622139,
+                  34.129353
+                ]
+              }
+            ],
+            "bbox": [
+              -116.458054674136,
+              33.6702534103995,
+              -115.262213911199,
+              34.1293529661603
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 6,
+      "id": "san-gabriel-mountains",
+      "name": "Angeles National Forest / San Gabriel Mountains",
+      "category": "national-forest",
+      "score": 86,
+      "wave": 1,
+      "evidence": "Angeles NF recorded about 4.376M national forest visits in the cited USFS NVUM round; major Los Angeles hiking access",
+      "strategy": "full-forest-with-monument-union",
+      "fixtures": [
+        "Mount Wilson",
+        "Mount Baldy",
+        "Icehouse Canyon",
+        "San Gabriel Canyon",
+        "Chantry Flat",
+        "Cucamonga Wilderness"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -118.797707,
+          34.1395827,
+          -117.591458,
+          34.7526979
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Angeles National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4550,
+                "unitName": "Angeles National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.7941991,
+                  34.1395827,
+                  -117.593527,
+                  34.7526979
+                ]
+              },
+              {
+                "objectId": 4551,
+                "unitName": "Angeles National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.797707,
+                  34.4903757,
+                  -118.712406,
+                  34.6155398
+                ]
+              }
+            ],
+            "bbox": [
+              -118.797707007649,
+              34.139582740228,
+              -117.59352701325,
+              34.7526979120644
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "San Gabriel Mountains National Monument",
+              "designationType": "NM",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 305683,
+                "unitName": "San Gabriel Mountains National Monument",
+                "designationType": "NM",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.4889822,
+                  34.1430797,
+                  -117.591458,
+                  34.4993916
+                ]
+              }
+            ],
+            "bbox": [
+              -118.488982162116,
+              34.1430797123076,
+              -117.591457984741,
+              34.4993916196906
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 7,
+      "id": "san-bernardino-mountains",
+      "name": "San Bernardino National Forest / San Gorgonio",
+      "category": "national-forest",
+      "score": 84,
+      "wave": 1,
+      "evidence": "San Bernardino NF recorded about 2.221M national forest visits in the cited USFS NVUM round; San Gorgonio is a high-demand summit/backpacking area",
+      "strategy": "full-forest-plus-cross-agency-wilderness",
+      "fixtures": [
+        "San Gorgonio",
+        "Vivian Creek",
+        "Big Bear Lake",
+        "Cedar Falls",
+        "Santa Ana River Trail"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -117.6565608,
+          33.4994096,
+          -116.3189437,
+          34.3835179
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "San Bernardino National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4570,
+                "unitName": "San Bernardino National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -117.6541471,
+                  34.2740808,
+                  -117.5844863,
+                  34.3835179
+                ]
+              },
+              {
+                "objectId": 4571,
+                "unitName": "San Bernardino National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -117.6565608,
+                  33.4994096,
+                  -116.3189437,
+                  34.3831148
+                ]
+              }
+            ],
+            "bbox": [
+              -117.656560783437,
+              33.4994095832561,
+              -116.318943744058,
+              34.3835178564319
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "San Gorgonio Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308197,
+                "unitName": "San Gorgonio Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.9790077,
+                  33.9759845,
+                  -116.6997489,
+                  34.1601804
+                ]
+              }
+            ],
+            "bbox": [
+              -116.979007716471,
+              33.9759845201279,
+              -116.699748900441,
+              34.1601804074468
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "San Gorgonio Wilderness Area",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307767,
+                "unitName": "San Gorgonio Wilderness Area",
+                "designationType": "WA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -116.7200278,
+                  33.9616478,
+                  -116.5111499,
+                  34.1487369
+                ]
+              }
+            ],
+            "bbox": [
+              -116.720027770601,
+              33.961647814005,
+              -116.511149894549,
+              34.1487369267572
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 8,
+      "id": "mammoth-ansel-adams",
+      "name": "Mammoth Lakes / Ansel Adams Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 83,
+      "wave": 1,
+      "evidence": "Ansel Adams/Devils Postpile is a core Eastern Sierra backpacking destination within the high-use Inyo/Sierra corridor",
+      "strategy": "wilderness-plus-monument-and-gateways",
+      "fixtures": [
+        "Devils Postpile",
+        "Agnew Meadows",
+        "Thousand Island Lake",
+        "Ediza Lake",
+        "Minaret Lake",
+        "Mammoth Lakes"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.4437412,
+          37.3111672,
+          -118.9452003,
+          37.9431622
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Ansel Adams Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307839,
+                "unitName": "Ansel Adams Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.4437412,
+                  37.3111672,
+                  -118.9452003,
+                  37.9431622
+                ]
+              }
+            ],
+            "bbox": [
+              -119.443741241075,
+              37.3111671848959,
+              -118.945200314374,
+              37.9431622030547
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Ansel Adams Wilderness Area",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308574,
+                "unitName": "Ansel Adams Wilderness Area",
+                "designationType": "WA",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -119.0919744,
+                  37.5971418,
+                  -119.0828591,
+                  37.6333844
+                ]
+              }
+            ],
+            "bbox": [
+              -119.091974390356,
+              37.5971417712742,
+              -119.082859129472,
+              37.6333844421502
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Devils Postpile National Monument",
+              "designationType": "NM",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5072,
+                "unitName": "Devils Postpile National Monument",
+                "designationType": "NM",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -119.0922543,
+                  37.5972607,
+                  -119.0831432,
+                  37.6334969
+                ]
+              }
+            ],
+            "bbox": [
+              -119.092254341331,
+              37.5972607243624,
+              -119.083143224376,
+              37.6334969203988
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 9,
+      "id": "point-reyes",
+      "name": "Point Reyes National Seashore",
+      "category": "national-seashore",
+      "score": 80,
+      "wave": 2,
+      "evidence": "2,371,800 NPS recreation visits in 2024; strong Bay Area day hiking and limited backcountry camps",
+      "strategy": "full-seashore-plus-state-park-connector",
+      "fixtures": [
+        "Bear Valley",
+        "Palomarin",
+        "Alamere Falls",
+        "Tomales Point",
+        "Limantour",
+        "Sky Camp"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -123.0286463,
+          37.9001382,
+          -122.6982923,
+          38.2446693
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Point Reyes National Seashore",
+              "designationType": "NLS",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5046,
+                "unitName": "Point Reyes National Seashore",
+                "designationType": "NLS",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -123.0286463,
+                  37.9001382,
+                  -122.7039854,
+                  38.2446693
+                ]
+              }
+            ],
+            "bbox": [
+              -123.028646343103,
+              37.9001382322373,
+              -122.703985407786,
+              38.2446693226111
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Samuel P. Taylor State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191343,
+                "unitName": "Samuel P. Taylor State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.7473103,
+                  38.0043629,
+                  -122.6982923,
+                  38.0471389
+                ]
+              }
+            ],
+            "bbox": [
+              -122.747310293353,
+              38.0043629421172,
+              -122.698292287062,
+              38.0471389442431
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 10,
+      "id": "marin-muir-tam",
+      "name": "Marin / Muir Woods / Mount Tamalpais",
+      "category": "composite",
+      "score": 79,
+      "wave": 2,
+      "evidence": "Golden Gate NRA had 17,187,508 NPS recreation visits in 2024; Mount Tamalpais SP had 256,392 FY2022/23 visits and dense trail use",
+      "strategy": "multi-agency-regional-core",
+      "fixtures": [
+        "Muir Woods",
+        "Mount Tamalpais East Peak",
+        "Dipsea Trail",
+        "Marin Headlands",
+        "Tennessee Valley"
+      ],
+      "note": "Golden Gate NRA includes urban San Francisco lands; consider a Marin-focused advertised polygon for the hiking product.",
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -122.9264323,
+          37.4338092,
+          -122.2858434,
+          38.2104389
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Golden Gate National Recreation Area",
+              "designationType": "NRA",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5218,
+                "unitName": "Golden Gate National Recreation Area",
+                "designationType": "NRA",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -122.9264323,
+                  37.4338092,
+                  -122.2858434,
+                  38.2104389
+                ]
+              }
+            ],
+            "bbox": [
+              -122.926432342492,
+              37.4338092033767,
+              -122.285843387298,
+              38.2104388819055
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Muir Woods National Monument",
+              "designationType": "NM",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5105,
+                "unitName": "Muir Woods National Monument",
+                "designationType": "NM",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -122.6011434,
+                  37.8871591,
+                  -122.5616569,
+                  37.9039734
+                ]
+              }
+            ],
+            "bbox": [
+              -122.601143410231,
+              37.8871590646649,
+              -122.561656861481,
+              37.9039733755478
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Mount Tamalpais State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 177241,
+                "unitName": "Mount Tamalpais State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.5797323,
+                  37.9267719,
+                  -122.5754613,
+                  37.9307499
+                ]
+              },
+              {
+                "objectId": 191307,
+                "unitName": "Mount Tamalpais State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.6595533,
+                  37.8672289,
+                  -122.5537472,
+                  37.9391179
+                ]
+              }
+            ],
+            "bbox": [
+              -122.659553266885,
+              37.8672289402254,
+              -122.553747247507,
+              37.9391179403656
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 11,
+      "id": "big-sur-ventana",
+      "name": "Big Sur / Ventana Wilderness",
+      "category": "composite",
+      "score": 77,
+      "wave": 2,
+      "evidence": "Big Sur state parks and Ventana form California\u2019s best-known coastal-backcountry complex; Pfeiffer Big Sur SP had 381,836 FY2022/23 visits",
+      "strategy": "wilderness-plus-coastal-state-parks",
+      "fixtures": [
+        "Pfeiffer Big Sur",
+        "Andrew Molera",
+        "Sykes Hot Springs corridor",
+        "Pine Ridge Trail",
+        "McWay Falls",
+        "Los Padres Dam"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.8610126,
+          35.960769,
+          -121.2766261,
+          36.4205944
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Ventana Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308272,
+                "unitName": "Ventana Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.8258298,
+                  35.960769,
+                  -121.2766261,
+                  36.4040651
+                ]
+              }
+            ],
+            "bbox": [
+              -121.825829825117,
+              35.9607689855782,
+              -121.276626061568,
+              36.4040651098654
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Ventana Wilderness Area",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307812,
+                "unitName": "Ventana Wilderness Area",
+                "designationType": "WA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -121.7686985,
+                  36.2280255,
+                  -121.359722,
+                  36.4205944
+                ]
+              }
+            ],
+            "bbox": [
+              -121.768698490301,
+              36.2280255318973,
+              -121.359721976166,
+              36.4205943988749
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Pfeiffer Big Sur State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 177507,
+                "unitName": "Pfeiffer Big Sur State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.792207,
+                  36.2482129,
+                  -121.787803,
+                  36.2518789
+                ]
+              },
+              {
+                "objectId": 191319,
+                "unitName": "Pfeiffer Big Sur State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.796592,
+                  36.2334739,
+                  -121.7523049,
+                  36.2698999
+                ]
+              }
+            ],
+            "bbox": [
+              -121.796591956916,
+              36.2334738579217,
+              -121.75230494873,
+              36.269899859378
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "Julia Pfeiffer Burns State Park",
+              "designationType": "SP",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 190589,
+                "unitName": "Julia Pfeiffer Burns State Park",
+                "designationType": "SP",
+                "manager": "SDOL",
+                "state": "CA",
+                "bbox": [
+                  -121.7092099,
+                  36.1375289,
+                  -121.6676819,
+                  36.1753239
+                ]
+              },
+              {
+                "objectId": 191269,
+                "unitName": "Julia Pfeiffer Burns State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.6988099,
+                  36.1468859,
+                  -121.6418809,
+                  36.1925259
+                ]
+              }
+            ],
+            "bbox": [
+              -121.709209933959,
+              36.1375288535625,
+              -121.641880922242,
+              36.192525860463
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "Andrew Molera State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191189,
+                "unitName": "Andrew Molera State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.8610126,
+                  36.2493907,
+                  -121.796591,
+                  36.3095039
+                ]
+              }
+            ],
+            "bbox": [
+              -121.861012588459,
+              36.249390653225,
+              -121.796590959786,
+              36.3095038597481
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Limekiln State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191273,
+                "unitName": "Limekiln State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.5300919,
+                  36.0073059,
+                  -121.5135249,
+                  36.0396119
+                ]
+              }
+            ],
+            "bbox": [
+              -121.530091892205,
+              36.0073058535716,
+              -121.513524889546,
+              36.0396118564565
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 12,
+      "id": "redwood-national-state-parks",
+      "name": "Redwood National and State Parks",
+      "category": "composite",
+      "score": 74,
+      "wave": 2,
+      "evidence": "622,883 NPS recreation visits in 2024; co-managed redwood park complex is a major hiking destination",
+      "strategy": "joint-redwood-complex",
+      "fixtures": [
+        "Jedediah Smith",
+        "Prairie Creek",
+        "Del Norte Coast",
+        "Tall Trees Grove",
+        "Fern Canyon"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -124.1551047,
+          41.0808021,
+          -123.8488163,
+          41.8404953
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Redwood National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5183,
+                "unitName": "Redwood National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -124.1549131,
+                  41.0808021,
+                  -123.8488163,
+                  41.8121937
+                ]
+              }
+            ],
+            "bbox": [
+              -124.154913050816,
+              41.080802146479,
+              -123.84881632097,
+              41.8121937079005
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Del Norte Coast Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191236,
+                "unitName": "Del Norte Coast Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -124.1412407,
+                  41.5946733,
+                  -123.9734048,
+                  41.7590596
+                ]
+              }
+            ],
+            "bbox": [
+              -124.141240740701,
+              41.5946733397841,
+              -123.973404751991,
+              41.7590596304478
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Jedediah Smith Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191268,
+                "unitName": "Jedediah Smith Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -124.1551047,
+                  41.7258619,
+                  -124.0501302,
+                  41.8404953
+                ]
+              }
+            ],
+            "bbox": [
+              -124.155104665958,
+              41.7258619168177,
+              -124.050130173919,
+              41.8404953268113
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Prairie Creek Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191332,
+                "unitName": "Prairie Creek Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -124.0772659,
+                  41.3462251,
+                  -123.9963389,
+                  41.4722321
+                ]
+              }
+            ],
+            "bbox": [
+              -124.077265940338,
+              41.3462250757609,
+              -123.99633892984,
+              41.4722320691763
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 13,
+      "id": "lassen-volcanic-national-park",
+      "name": "Lassen Volcanic National Park",
+      "category": "national-park",
+      "score": 72,
+      "wave": 2,
+      "evidence": "357,651 NPS recreation visits in 2024 after fire closures; pre-closure years were often around 500,000",
+      "strategy": "full-unit",
+      "fixtures": [
+        "Lassen Peak",
+        "Bumpass Hell",
+        "Manzanita Lake",
+        "Butte Lake",
+        "Kings Creek Falls"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.6152925,
+          40.3445081,
+          -121.2467818,
+          40.5850248
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Lassen Volcanic National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5175,
+                "unitName": "Lassen Volcanic National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -121.6152925,
+                  40.3445081,
+                  -121.2467818,
+                  40.5850248
+                ]
+              }
+            ],
+            "bbox": [
+              -121.615292513699,
+              40.3445080634234,
+              -121.246781753295,
+              40.5850247771626
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 14,
+      "id": "emigrant-wilderness",
+      "name": "Emigrant Wilderness / Stanislaus Core",
+      "category": "wilderness-national-forest",
+      "score": 70,
+      "wave": 2,
+      "evidence": "Major Sierra backpacking destination north of Yosemite; Stanislaus NF is a high-use forest in USFS NVUM",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Crabtree",
+        "Kennedy Meadows",
+        "Relief Reservoir",
+        "Emigrant Lake",
+        "Cherry Lake"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.9185368,
+          38.0263814,
+          -119.5964394,
+          38.3219151
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Emigrant Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307959,
+                "unitName": "Emigrant Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.9185368,
+                  38.0263814,
+                  -119.5964394,
+                  38.3219151
+                ]
+              }
+            ],
+            "bbox": [
+              -119.918536820208,
+              38.0263814097271,
+              -119.596439381166,
+              38.3219150526606
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 15,
+      "id": "golden-trout-wilderness",
+      "name": "Golden Trout Wilderness / Southern Sierra",
+      "category": "wilderness-national-forest",
+      "score": 68,
+      "wave": 2,
+      "evidence": "Large, well-known southern Sierra backpacking area linking Sequoia/Inyo access points",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Horseshoe Meadow",
+        "Cottonwood Pass",
+        "Golden Trout Creek",
+        "Tunnel Meadow",
+        "Mulkey Meadow"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -118.6810059,
+          36.1249921,
+          -118.0374111,
+          36.4911093
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Golden Trout Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307984,
+                "unitName": "Golden Trout Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.6810059,
+                  36.1249921,
+                  -118.0374111,
+                  36.4911093
+                ]
+              }
+            ],
+            "bbox": [
+              -118.681005862078,
+              36.1249920661893,
+              -118.037411063993,
+              36.491109271952
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 16,
+      "id": "mount-shasta-castle-crags",
+      "name": "Mount Shasta / Castle Crags",
+      "category": "composite",
+      "score": 67,
+      "wave": 2,
+      "evidence": "Mount Shasta and Castle Crags are major northern California mountain hiking/climbing destinations; Castle Crags SP had 76,087 FY2022/23 visits",
+      "strategy": "i5-corridor-composite",
+      "fixtures": [
+        "Mount Shasta",
+        "Bunny Flat",
+        "Castle Dome",
+        "Castle Crags",
+        "Lake Siskiyou"
+      ],
+      "note": "The union bbox intentionally includes the I-5 access corridor between the Shasta and Castle Crags blocks.",
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -122.4486727,
+          41.1453259,
+          -122.1164041,
+          41.4934929
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Mt. Shasta Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308113,
+                "unitName": "Mt. Shasta Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -122.3236912,
+                  41.3488098,
+                  -122.1164041,
+                  41.4934929
+                ]
+              }
+            ],
+            "bbox": [
+              -122.3236912329,
+              41.3488097892944,
+              -122.116404147452,
+              41.4934928934913
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Castle Crags Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307902,
+                "unitName": "Castle Crags Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -122.4486727,
+                  41.1565635,
+                  -122.3130999,
+                  41.2393736
+                ]
+              }
+            ],
+            "bbox": [
+              -122.448672748723,
+              41.156563530597,
+              -122.313099911545,
+              41.2393736462999
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Castle Crags State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191224,
+                "unitName": "Castle Crags State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.360934,
+                  41.1453259,
+                  -122.2663321,
+                  41.1849851
+                ]
+              }
+            ],
+            "bbox": [
+              -122.360934030818,
+              41.1453259211485,
+              -122.266332133837,
+              41.1849850983779
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 17,
+      "id": "san-jacinto-mountains",
+      "name": "Mount San Jacinto / Santa Rosa Mountains",
+      "category": "composite",
+      "score": 66,
+      "wave": 2,
+      "evidence": "Mount San Jacinto SP had 2,286,854 FY2022/23 visits, largely tram-mediated; strong summit, PCT and backpacking use",
+      "strategy": "multi-agency-mountain-complex",
+      "fixtures": [
+        "Palm Springs Aerial Tramway",
+        "San Jacinto Peak",
+        "Idyllwild",
+        "Tahquitz Peak",
+        "Cactus to Clouds"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -116.8412079,
+          33.4260096,
+          -116.0953984,
+          33.9236847
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Mount San Jacinto State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191306,
+                "unitName": "Mount San Jacinto State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.7519089,
+                  33.7470499,
+                  -116.614434,
+                  33.8313239
+                ]
+              }
+            ],
+            "bbox": [
+              -116.751908909965,
+              33.747049906492,
+              -116.614434031209,
+              33.8313239167671
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "San Jacinto Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308198,
+                "unitName": "San Jacinto Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.7720794,
+                  33.6496986,
+                  -116.614518,
+                  33.8880376
+                ]
+              }
+            ],
+            "bbox": [
+              -116.772079420843,
+              33.6496985795376,
+              -116.614517983264,
+              33.8880376042682
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "South Fork San Jacinto Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308231,
+                "unitName": "South Fork San Jacinto Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.8412079,
+                  33.6047499,
+                  -116.692578,
+                  33.72961
+                ]
+              }
+            ],
+            "bbox": [
+              -116.841207860483,
+              33.6047499186253,
+              -116.69257797921,
+              33.7296099572881
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Santa Rosa And San Jacinto National Monument",
+              "designationType": "NM",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 305685,
+                "unitName": "Santa Rosa And San Jacinto National Monument",
+                "designationType": "NM",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.7396555,
+                  33.4260096,
+                  -116.0953984,
+                  33.9236846
+                ]
+              }
+            ],
+            "bbox": [
+              -116.739655513096,
+              33.4260096310777,
+              -116.095398367389,
+              33.9236846384189
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Santa Rosa-San Jacinto Mountains National Monument",
+              "designationType": "NM",
+              "manager": "BLM"
+            },
+            "matches": [
+              {
+                "objectId": 301337,
+                "unitName": "Santa Rosa-San Jacinto Mountains National Monument",
+                "designationType": "NM",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -116.7300909,
+                  33.4260097,
+                  -116.0953984,
+                  33.9236847
+                ]
+              }
+            ],
+            "bbox": [
+              -116.730090942755,
+              33.4260096745621,
+              -116.095398371881,
+              33.92368467718
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 18,
+      "id": "santa-monica-mountains",
+      "name": "Santa Monica Mountains / Malibu Creek / Point Mugu",
+      "category": "composite",
+      "score": 65,
+      "wave": 2,
+      "evidence": "Santa Monica Mountains NRA had 639,745 NPS recreation visits in 2024; adjacent Point Mugu SP alone had 1,138,127 FY2022/23 state visits",
+      "strategy": "multi-agency-coastal-mountains",
+      "fixtures": [
+        "Backbone Trail",
+        "Sandstone Peak",
+        "Malibu Creek",
+        "Point Mugu",
+        "Leo Carrillo"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.0798373,
+          34.0081884,
+          -118.3792061,
+          34.21604
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Santa Monica Mountains National Recreation Area",
+              "designationType": "NRA",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5225,
+                "unitName": "Santa Monica Mountains National Recreation Area",
+                "designationType": "NRA",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -119.0027008,
+                  34.0081884,
+                  -118.3792061,
+                  34.21604
+                ]
+              }
+            ],
+            "bbox": [
+              -119.002700799279,
+              34.0081883650348,
+              -118.379206056306,
+              34.2160399709776
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Point Mugu State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191326,
+                "unitName": "Point Mugu State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -119.0664753,
+                  34.0660168,
+                  -119.0067553,
+                  34.0900618
+                ]
+              },
+              {
+                "objectId": 191327,
+                "unitName": "Point Mugu State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -119.0798373,
+                  34.0664798,
+                  -118.9387453,
+                  34.1475358
+                ]
+              }
+            ],
+            "bbox": [
+              -119.079837330706,
+              34.0660168141083,
+              -118.93874531,
+              34.1475358258133
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "Malibu Creek State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191277,
+                "unitName": "Malibu Creek State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -118.8545433,
+                  34.0747358,
+                  -118.7083983,
+                  34.0855928
+                ]
+              },
+              {
+                "objectId": 191278,
+                "unitName": "Malibu Creek State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -118.7718273,
+                  34.0387888,
+                  -118.6565843,
+                  34.1254358
+                ]
+              }
+            ],
+            "bbox": [
+              -118.854543290809,
+              34.0387888296946,
+              -118.656584257374,
+              34.1254358381486
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "Leo Carrillo State Park",
+              "designationType": "SP",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 190516,
+                "unitName": "Leo Carrillo State Park",
+                "designationType": "SP",
+                "manager": "SDC",
+                "state": "CA",
+                "bbox": [
+                  -118.9463723,
+                  34.0492558,
+                  -118.9428393,
+                  34.0600528
+                ]
+              },
+              {
+                "objectId": 191270,
+                "unitName": "Leo Carrillo State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -118.9648193,
+                  34.0429428,
+                  -118.9026383,
+                  34.0782768
+                ]
+              }
+            ],
+            "bbox": [
+              -118.964819307278,
+              34.0429428153875,
+              -118.902638297909,
+              34.0782768218215
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 19,
+      "id": "death-valley-national-park",
+      "name": "Death Valley National Park",
+      "category": "national-park",
+      "score": 64,
+      "wave": 3,
+      "evidence": "1,440,484 NPS recreation visits in 2024; hiking demand is real but seasonal and diffuse across a very large park",
+      "strategy": "split-full-unit-into-hiking-corridors",
+      "fixtures": [
+        "Badwater Basin",
+        "Telescope Peak",
+        "Golden Canyon",
+        "Mesquite Flat",
+        "Racetrack approach",
+        "Panamint Range"
+      ],
+      "note": "Do not ship the entire park as one na\u00efve high-zoom pack without measuring size; evaluate north/south or corridor slices.",
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -118.001022,
+          35.5910084,
+          -116.276548,
+          37.3494554
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Death Valley National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5146,
+                "unitName": "Death Valley National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -118.001022,
+                  35.5910084,
+                  -116.276548,
+                  37.3494554
+                ]
+              },
+              {
+                "objectId": 5147,
+                "unitName": "Death Valley National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "NV",
+                "bbox": [
+                  -117.6454506,
+                  36.4245926,
+                  -116.2883083,
+                  37.3268857
+                ]
+              }
+            ],
+            "bbox": [
+              -118.001022007852,
+              35.5910083939175,
+              -116.276548026414,
+              37.3494553764191
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 20,
+      "id": "mount-diablo-east-bay",
+      "name": "Mount Diablo / East Bay Hills",
+      "category": "state-park-regional",
+      "score": 63,
+      "wave": 3,
+      "evidence": "Mount Diablo SP had 334,142 FY2022/23 visits and anchors dense East Bay multi-use trail networks",
+      "strategy": "state-park-plus-regional-connectors",
+      "fixtures": [
+        "Mount Diablo Summit",
+        "Rock City",
+        "Mitchell Canyon",
+        "Eagle Peak",
+        "North Peak"
+      ],
+      "note": "East Bay regional park connectors are not all represented by this one PAD-US selector; inventory them before implementation.",
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.9902382,
+          37.816805,
+          -121.8410651,
+          37.926679
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Mount Diablo State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191304,
+                "unitName": "Mount Diablo State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.9900712,
+                  37.816805,
+                  -121.8410651,
+                  37.926679
+                ]
+              },
+              {
+                "objectId": 191305,
+                "unitName": "Mount Diablo State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -121.9902382,
+                  37.873593,
+                  -121.9713552,
+                  37.885261
+                ]
+              }
+            ],
+            "bbox": [
+              -121.990238163401,
+              37.8168049868874,
+              -121.841065135554,
+              37.9266789917367
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 21,
+      "id": "santa-cruz-mountains",
+      "name": "Santa Cruz Mountains Redwoods",
+      "category": "state-park-cluster",
+      "score": 62,
+      "wave": 3,
+      "evidence": "Henry Cowell had 810,189 FY2022/23 visits, Big Basin 254,370 during post-fire operations, Castle Rock 164,027; strong regional hiking/backpacking",
+      "strategy": "multi-park-cluster",
+      "fixtures": [
+        "Big Basin",
+        "Skyline-to-the-Sea corridor",
+        "Castle Rock",
+        "Henry Cowell",
+        "Portola Redwoods",
+        "Butano"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -122.3497827,
+          37.0093129,
+          -122.0344861,
+          37.2834379
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Big Basin Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 189662,
+                "unitName": "Big Basin Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.3132181,
+                  37.1400348,
+                  -122.2971015,
+                  37.1590964
+                ]
+              },
+              {
+                "objectId": 191205,
+                "unitName": "Big Basin Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.3062169,
+                  37.0945549,
+                  -122.1560391,
+                  37.2072409
+                ]
+              },
+              {
+                "objectId": 191206,
+                "unitName": "Big Basin Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.3141877,
+                  37.0979671,
+                  -122.1552901,
+                  37.2163329
+                ]
+              }
+            ],
+            "bbox": [
+              -122.314187749795,
+              37.0945548980184,
+              -122.155290112248,
+              37.2163329117747
+            ],
+            "featureCount": 3
+          },
+          {
+            "selector": {
+              "unitName": "Castle Rock State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191225,
+                "unitName": "Castle Rock State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.1554271,
+                  37.2152027,
+                  -122.1077138,
+                  37.2576155
+                ]
+              },
+              {
+                "objectId": 191226,
+                "unitName": "Castle Rock State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.1571061,
+                  37.200538,
+                  -122.0842655,
+                  37.2580601
+                ]
+              }
+            ],
+            "bbox": [
+              -122.157106111392,
+              37.2005380158041,
+              -122.084265524876,
+              37.2580601268538
+            ],
+            "featureCount": 2
+          },
+          {
+            "selector": {
+              "unitName": "Henry Cowell Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191263,
+                "unitName": "Henry Cowell Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.1422221,
+                  37.0093129,
+                  -122.0344861,
+                  37.1058589
+                ]
+              }
+            ],
+            "bbox": [
+              -122.142222097027,
+              37.0093129055947,
+              -122.034486072414,
+              37.1058589077517
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Portola Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191331,
+                "unitName": "Portola Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.2243261,
+                  37.2438999,
+                  -122.1618461,
+                  37.2834379
+                ]
+              }
+            ],
+            "bbox": [
+              -122.224326128719,
+              37.2438999170184,
+              -122.161846117802,
+              37.2834379188039
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Butano State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191214,
+                "unitName": "Butano State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -122.3497827,
+                  37.1850925,
+                  -122.2566671,
+                  37.2296899
+                ]
+              }
+            ],
+            "bbox": [
+              -122.349782673664,
+              37.1850925058635,
+              -122.256667128254,
+              37.2296899066433
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 22,
+      "id": "pinnacles-national-park",
+      "name": "Pinnacles National Park",
+      "category": "national-park",
+      "score": 61,
+      "wave": 3,
+      "evidence": "354,076 NPS recreation visits in 2024; compact and high-value for day hiking",
+      "strategy": "full-unit",
+      "fixtures": [
+        "Bear Gulch",
+        "High Peaks",
+        "Balconies",
+        "Old Pinnacles",
+        "Condor Gulch"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.2455341,
+          36.4084051,
+          -121.101224,
+          36.5641624
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Pinnacles National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5182,
+                "unitName": "Pinnacles National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -121.2455341,
+                  36.4084051,
+                  -121.101224,
+                  36.5641624
+                ]
+              }
+            ],
+            "bbox": [
+              -121.245534096672,
+              36.4084050657015,
+              -121.101223961173,
+              36.5641623766562
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 23,
+      "id": "lost-coast-king-range",
+      "name": "Lost Coast / King Range / Sinkyone",
+      "category": "blm-state-composite",
+      "score": 60,
+      "wave": 3,
+      "evidence": "Iconic California coastal backpacking route despite relatively low total visitation and difficult access",
+      "strategy": "coastal-corridor-composite",
+      "fixtures": [
+        "Mattole",
+        "Black Sands Beach",
+        "Shelter Cove",
+        "Needle Rock",
+        "Sinkyone"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -124.3641621,
+          39.827637,
+          -123.8418352,
+          40.2961812
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "King Range National Conservation Area",
+              "designationType": "NCA",
+              "manager": "BLM"
+            },
+            "matches": [
+              {
+                "objectId": 301286,
+                "unitName": "King Range National Conservation Area",
+                "designationType": "NCA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -124.3641621,
+                  39.9592437,
+                  -123.964092,
+                  40.2958907
+                ]
+              }
+            ],
+            "bbox": [
+              -124.364162054149,
+              39.9592436594396,
+              -123.964092042306,
+              40.2958906757009
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "King Range Wilderness Area",
+              "designationType": "WA",
+              "manager": "BLM"
+            },
+            "matches": [
+              {
+                "objectId": 307666,
+                "unitName": "King Range Wilderness Area",
+                "designationType": "WA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -124.357869,
+                  39.9735351,
+                  -123.9805118,
+                  40.2961812
+                ]
+              }
+            ],
+            "bbox": [
+              -124.357869049258,
+              39.9735350551931,
+              -123.980511841633,
+              40.2961812246699
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Sinkyone Wilderness State Park",
+              "designationType": "SW",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191436,
+                "unitName": "Sinkyone Wilderness State Park",
+                "designationType": "SW",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -124.0072635,
+                  39.827637,
+                  -123.8418352,
+                  40.1435147
+                ]
+              }
+            ],
+            "bbox": [
+              -124.007263492928,
+              39.8276370140875,
+              -123.841835241605,
+              40.1435146539976
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 24,
+      "id": "trinity-alps-wilderness",
+      "name": "Trinity Alps Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 59,
+      "wave": 3,
+      "evidence": "Major northern California backpacking destination within Shasta-Trinity/Klamath country",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Canyon Creek",
+        "Caribou Lake",
+        "Sapphire Lake",
+        "Granite Lake",
+        "Long Canyon"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -123.5523596,
+          40.7434608,
+          -122.6517742,
+          41.2637828
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Trinity Alps Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308261,
+                "unitName": "Trinity Alps Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -123.5523596,
+                  40.7434608,
+                  -122.6517742,
+                  41.2637828
+                ]
+              }
+            ],
+            "bbox": [
+              -123.55235961366,
+              40.7434607945512,
+              -122.651774205969,
+              41.263782841249
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 25,
+      "id": "carson-iceberg-mokelumne",
+      "name": "Carson-Iceberg / Mokelumne Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 58,
+      "wave": 3,
+      "evidence": "Important central Sierra/PCT backpacking complex with relatively convenient Highway 4 and Highway 88 access",
+      "strategy": "adjacent-wilderness-complex",
+      "fixtures": [
+        "Carson Pass",
+        "Ebbetts Pass",
+        "Sonora Pass approach",
+        "Round Top",
+        "Fourth of July Lake"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -120.2081542,
+          38.3288465,
+          -119.5423207,
+          38.7024879
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Carson-Iceberg Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307901,
+                "unitName": "Carson-Iceberg Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -120.0133301,
+                  38.3288465,
+                  -119.5423207,
+                  38.6023924
+                ]
+              }
+            ],
+            "bbox": [
+              -120.013330140091,
+              38.3288464722884,
+              -119.542320737997,
+              38.6023923591326
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Mokelumne Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308087,
+                "unitName": "Mokelumne Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -120.2081542,
+                  38.4808259,
+                  -119.7853674,
+                  38.7024879
+                ]
+              }
+            ],
+            "bbox": [
+              -120.20815424812,
+              38.4808258554804,
+              -119.78536744354,
+              38.7024879186536
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 26,
+      "id": "hoover-wilderness",
+      "name": "Hoover Wilderness / Bridgeport",
+      "category": "wilderness-national-forest",
+      "score": 56,
+      "wave": 3,
+      "evidence": "Popular Eastern Sierra backpacking and Yosemite-edge access area",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Twin Lakes",
+        "Virginia Lakes",
+        "Green Creek",
+        "Buckeye Creek",
+        "Leavitt Meadows"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.6315319,
+          37.9288053,
+          -119.1510529,
+          38.3194859
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Hoover Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308009,
+                "unitName": "Hoover Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.6315319,
+                  37.9288053,
+                  -119.1510529,
+                  38.3194859
+                ]
+              }
+            ],
+            "bbox": [
+              -119.631531938383,
+              37.9288053169265,
+              -119.151052910686,
+              38.3194859314445
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 27,
+      "id": "anza-borrego-desert",
+      "name": "Anza-Borrego Desert State Park",
+      "category": "state-park",
+      "score": 55,
+      "wave": 3,
+      "evidence": "546,991 FY2022/23 visits; large desert hiking/backpacking area but highly seasonal use",
+      "strategy": "split-large-unit-into-hiking-corridors",
+      "fixtures": [
+        "Borrego Palm Canyon",
+        "Palm Canyon Trail",
+        "Fonts Point",
+        "Culp Valley",
+        "PCT crossing"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -116.6215819,
+          32.625065,
+          -115.9854557,
+          33.5437409
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Anza-Borrego Desert State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 189085,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.2463828,
+                  33.1640685,
+                  -116.1902098,
+                  33.2643729
+                ]
+              },
+              {
+                "objectId": 189086,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.5156552,
+                  32.9484706,
+                  -116.1878698,
+                  33.514534
+                ]
+              },
+              {
+                "objectId": 189087,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.5924246,
+                  33.0821131,
+                  -116.1672968,
+                  33.5181971
+                ]
+              },
+              {
+                "objectId": 189088,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.5326138,
+                  32.9340555,
+                  -116.5156552,
+                  32.9484706
+                ]
+              },
+              {
+                "objectId": 191194,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.5526748,
+                  32.625065,
+                  -116.0239115,
+                  33.5255378
+                ]
+              },
+              {
+                "objectId": 191195,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.6215819,
+                  32.6390595,
+                  -116.0068204,
+                  33.5437409
+                ]
+              },
+              {
+                "objectId": 191196,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.0016232,
+                  33.3250688,
+                  -115.9987968,
+                  33.3266159
+                ]
+              },
+              {
+                "objectId": 191197,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.0844308,
+                  33.2839225,
+                  -115.9980918,
+                  33.3392343
+                ]
+              },
+              {
+                "objectId": 191198,
+                "unitName": "Anza-Borrego Desert State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.1037777,
+                  32.8562838,
+                  -115.9854557,
+                  32.9727588
+                ]
+              }
+            ],
+            "bbox": [
+              -116.621581867534,
+              32.6250649566322,
+              -115.985455705841,
+              33.5437408907711
+            ],
+            "featureCount": 9
+          }
+        ]
+      }
+    },
+    {
+      "rank": 28,
+      "id": "san-diego-mountains",
+      "name": "Cuyamaca / Laguna / Pine Creek",
+      "category": "state-national-forest-composite",
+      "score": 54,
+      "wave": 3,
+      "evidence": "Cuyamaca Rancho SP had 428,856 FY2022/23 visits; important San Diego day hiking and PCT corridor",
+      "strategy": "custom-mountain-corridor-composite",
+      "fixtures": [
+        "Cuyamaca Peak",
+        "Stonewall Peak",
+        "Mount Laguna",
+        "Pine Creek",
+        "Noble Canyon"
+      ],
+      "note": "The PAD-US union is disjoint. Define a custom advertised polygon that includes Mount Laguna connectors but excludes urban/reservoir areas.",
+      "boundary": {
+        "type": "padus-selector-union-plus-custom-connector-envelope",
+        "bounds": [
+          -116.78,
+          32.62,
+          -116.34,
+          33.07
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "planning envelope around PAD-US components; includes Mount Laguna connectors not represented by the listed PAD-US units",
+        "processingBufferKm": 2,
+        "footprintRule": "Materialize a custom polygon from Cuyamaca Rancho SP, Pine Creek Wilderness, Hauser Wilderness, and the Mount Laguna connector belt. The envelope here is a planning bound only; exclude urban/reservoir/private inholdings before advertising coverage.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Cuyamaca Rancho State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191235,
+                "unitName": "Cuyamaca Rancho State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -116.6205218,
+                  32.8589588,
+                  -116.5083438,
+                  33.0282558
+                ]
+              }
+            ],
+            "bbox": [
+              -116.62052181777,
+              32.8589588061703,
+              -116.508343802842,
+              33.0282558271187
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Pine Creek Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308141,
+                "unitName": "Pine Creek Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.6817301,
+                  32.7118438,
+                  -116.5485331,
+                  32.8221637
+                ]
+              }
+            ],
+            "bbox": [
+              -116.68173009901,
+              32.7118438452939,
+              -116.548533082977,
+              32.8221637141104
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Hauser Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307995,
+                "unitName": "Hauser Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -116.6679698,
+                  32.6618357,
+                  -116.540572,
+                  32.7177078
+                ]
+              }
+            ],
+            "bbox": [
+              -116.667969764777,
+              32.6618357363099,
+              -116.540571990147,
+              32.7177078085015
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 29,
+      "id": "humboldt-redwoods",
+      "name": "Humboldt Redwoods State Park",
+      "category": "state-park",
+      "score": 53,
+      "wave": 3,
+      "evidence": "592,814 FY2022/23 visits; very large redwood hiking/camping park",
+      "strategy": "full-unit",
+      "fixtures": [
+        "Rockefeller Forest",
+        "Founders Grove",
+        "Bull Creek",
+        "Avenue of the Giants",
+        "High Rock"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -124.0828418,
+          40.1726863,
+          -123.7688767,
+          40.4538892
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Humboldt Redwoods State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191266,
+                "unitName": "Humboldt Redwoods State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -124.0828418,
+                  40.1726863,
+                  -123.7688767,
+                  40.4538892
+                ]
+              }
+            ],
+            "bbox": [
+              -124.082841814747,
+              40.1726862783238,
+              -123.768876744921,
+              40.4538892253264
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 30,
+      "id": "sespe-wilderness",
+      "name": "Sespe Wilderness / Southern Los Padres",
+      "category": "wilderness-national-forest",
+      "score": 52,
+      "wave": 3,
+      "evidence": "Best-known Southern Los Padres backcountry area with hot springs and river corridor routes",
+      "strategy": "wilderness-plus-gateway-corridors",
+      "fixtures": [
+        "Piedra Blanca",
+        "Sespe Creek",
+        "Willett Hot Springs",
+        "Rose Valley",
+        "Gene Marshall"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.3360186,
+          34.4405795,
+          -118.7242754,
+          34.7278768
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Sespe Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308216,
+                "unitName": "Sespe Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.3360186,
+                  34.4405795,
+                  -118.7242754,
+                  34.7278768
+                ]
+              }
+            ],
+            "bbox": [
+              -119.336018648072,
+              34.4405794653346,
+              -118.724275432084,
+              34.7278767751165
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 31,
+      "id": "san-rafael-dick-smith",
+      "name": "San Rafael / Dick Smith Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 51,
+      "wave": 4,
+      "evidence": "Large central Los Padres backcountry complex; lower visitation but high backpacker recognition",
+      "strategy": "adjacent-wilderness-complex",
+      "fixtures": [
+        "Santa Barbara front country access",
+        "Manzana Creek",
+        "Hurricane Deck",
+        "Madulce",
+        "Big Pine Mountain"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -120.1243767,
+          34.5759736,
+          -119.3863709,
+          35.02447
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "San Rafael Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308201,
+                "unitName": "San Rafael Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -120.1243767,
+                  34.6144131,
+                  -119.6170376,
+                  35.02447
+                ]
+              }
+            ],
+            "bbox": [
+              -120.12437668919,
+              34.6144130904126,
+              -119.617037627562,
+              35.0244700129348
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Dick Smith Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307943,
+                "unitName": "Dick Smith Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.6813004,
+                  34.5759736,
+                  -119.3863709,
+                  34.7864522
+                ]
+              }
+            ],
+            "bbox": [
+              -119.681300361329,
+              34.5759735898687,
+              -119.386370856478,
+              34.7864522066375
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 32,
+      "id": "marble-russian-wilderness",
+      "name": "Marble Mountain / Russian Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 50,
+      "wave": 4,
+      "evidence": "Well-regarded Klamath Mountains backpacking and PCT complex",
+      "strategy": "adjacent-wilderness-complex",
+      "fixtures": [
+        "Marble Valley",
+        "Pacific Crest Trail",
+        "Etna Summit",
+        "Russian Peak",
+        "Youngs Valley"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -123.4428706,
+          41.2575096,
+          -122.9002714,
+          41.6963249
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Marble Mountain Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308072,
+                "unitName": "Marble Mountain Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -123.4428706,
+                  41.3290305,
+                  -123.0206413,
+                  41.6963249
+                ]
+              }
+            ],
+            "bbox": [
+              -123.442870565397,
+              41.3290305485121,
+              -123.020641302893,
+              41.6963249101779
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Russian Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308187,
+                "unitName": "Russian Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -123.0002077,
+                  41.2575096,
+                  -122.9002714,
+                  41.3683744
+                ]
+              }
+            ],
+            "bbox": [
+              -123.000207680858,
+              41.2575095657369,
+              -122.900271410752,
+              41.3683744430476
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 33,
+      "id": "channel-islands-national-park",
+      "name": "Channel Islands National Park",
+      "category": "national-park",
+      "score": 49,
+      "wave": 4,
+      "evidence": "262,581 NPS recreation visits in 2024; high-quality hiking but boat access caps total use",
+      "strategy": "island-unit-with-marine-context",
+      "fixtures": [
+        "Santa Cruz Island",
+        "Anacapa Island",
+        "Santa Rosa Island",
+        "San Miguel Island",
+        "Santa Barbara Island"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -120.2507041,
+          33.463283,
+          -119.0275479,
+          34.2492285
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Channel Islands National Park",
+              "designationType": "NP",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5142,
+                "unitName": "Channel Islands National Park",
+                "designationType": "NP",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -120.2507041,
+                  33.463283,
+                  -119.0275479,
+                  34.2492285
+                ]
+              }
+            ],
+            "bbox": [
+              -120.250704123854,
+              33.4632830263409,
+              -119.027547918865,
+              34.2492285347948
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 34,
+      "id": "mojave-national-preserve",
+      "name": "Mojave National Preserve",
+      "category": "national-preserve",
+      "score": 48,
+      "wave": 4,
+      "evidence": "424,864 NPS recreation visits in 2024; desert hiking demand is lower and diffuse",
+      "strategy": "split-large-unit-into-hiking-corridors",
+      "fixtures": [
+        "Kelso Dunes",
+        "Hole-in-the-Wall",
+        "Teutonia Peak",
+        "Mid Hills",
+        "Castle Mountains"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -116.1617406,
+          34.7169362,
+          -114.9491699,
+          35.5907798
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Mojave National Preserve",
+              "designationType": "NCA",
+              "manager": "NPS"
+            },
+            "matches": [
+              {
+                "objectId": 5020,
+                "unitName": "Mojave National Preserve",
+                "designationType": "NCA",
+                "manager": "NPS",
+                "state": "CA",
+                "bbox": [
+                  -116.1617406,
+                  34.7169362,
+                  -114.9491699,
+                  35.5907798
+                ]
+              },
+              {
+                "objectId": 5021,
+                "unitName": "Mojave National Preserve",
+                "designationType": "NCA",
+                "manager": "NPS",
+                "state": "NV",
+                "bbox": [
+                  -115.225108,
+                  35.2630503,
+                  -114.9579954,
+                  35.4756677
+                ]
+              }
+            ],
+            "bbox": [
+              -116.161740637259,
+              34.7169361840364,
+              -114.949169886727,
+              35.5907798353058
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 35,
+      "id": "kaiser-dinkey-lakes",
+      "name": "Kaiser / Dinkey Lakes Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 47,
+      "wave": 4,
+      "evidence": "Important Sierra National Forest backpacking areas near Fresno but below top Sierra destinations in demand",
+      "strategy": "adjacent-wilderness-complex",
+      "fixtures": [
+        "Dinkey Lakes",
+        "Kaiser Peak",
+        "Mystery Lake",
+        "Huntington Lake approach"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -119.2782771,
+          37.0884688,
+          -118.956047,
+          37.3304255
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Kaiser Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308034,
+                "unitName": "Kaiser Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.2782771,
+                  37.2364705,
+                  -119.1037567,
+                  37.3304255
+                ]
+              }
+            ],
+            "bbox": [
+              -119.278277096667,
+              37.2364704520757,
+              -119.103756669368,
+              37.3304254851635
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Dinkey Lakes Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307944,
+                "unitName": "Dinkey Lakes Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -119.1154239,
+                  37.0884688,
+                  -118.956047,
+                  37.2733801
+                ]
+              }
+            ],
+            "bbox": [
+              -119.115423893955,
+              37.0884687971592,
+              -118.956047022272,
+              37.2733800979496
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 36,
+      "id": "calaveras-big-trees",
+      "name": "Calaveras Big Trees State Park",
+      "category": "state-park",
+      "score": 46,
+      "wave": 4,
+      "evidence": "212,467 FY2022/23 visits; popular but mostly shorter redwood hiking rather than backpacking",
+      "strategy": "full-unit",
+      "fixtures": [
+        "North Grove",
+        "South Grove",
+        "River Canyon",
+        "Stanislaus River"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -120.3214629,
+          38.2340881,
+          -120.2116829,
+          38.2926681
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Calaveras Big Trees State Park",
+              "designationType": "SP",
+              "manager": "SPR",
+              "state": "CA"
+            },
+            "matches": [
+              {
+                "objectId": 191215,
+                "unitName": "Calaveras Big Trees State Park",
+                "designationType": "SP",
+                "manager": "SPR",
+                "state": "CA",
+                "bbox": [
+                  -120.3214629,
+                  38.2340881,
+                  -120.2116829,
+                  38.2926681
+                ]
+              }
+            ],
+            "bbox": [
+              -120.321462948242,
+              38.2340881428054,
+              -120.211682929371,
+              38.2926681459159
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 37,
+      "id": "domeland-kiavah",
+      "name": "Domeland / Kiavah Wilderness",
+      "category": "wilderness-national-forest",
+      "score": 45,
+      "wave": 4,
+      "evidence": "Southern Sierra/Scodie backpacking complex with lower visitation than Golden Trout or the high Sierra",
+      "strategy": "adjacent-cross-agency-wilderness-complex",
+      "fixtures": [
+        "Domeland",
+        "Kiavah",
+        "Scodie Mountains",
+        "South Fork Kern corridor"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -118.3240774,
+          35.5086427,
+          -117.9517338,
+          36.0318577
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Domeland Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307947,
+                "unitName": "Domeland Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.3240774,
+                  35.7031937,
+                  -118.1319821,
+                  36.0318577
+                ]
+              }
+            ],
+            "bbox": [
+              -118.324077442653,
+              35.703193705125,
+              -118.131982113725,
+              36.0318577136415
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Domeland Wilderness Area",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307616,
+                "unitName": "Domeland Wilderness Area",
+                "designationType": "WA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -118.285932,
+                  35.6870157,
+                  -118.023789,
+                  35.9765516
+                ]
+              }
+            ],
+            "bbox": [
+              -118.285931992384,
+              35.6870156803946,
+              -118.023788973295,
+              35.976551579232
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Kiavah Wilderness",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 308039,
+                "unitName": "Kiavah Wilderness",
+                "designationType": "WA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -118.1836117,
+                  35.5576031,
+                  -118.0098067,
+                  35.7048905
+                ]
+              }
+            ],
+            "bbox": [
+              -118.183611730058,
+              35.5576031454951,
+              -118.009806725542,
+              35.7048904554047
+            ],
+            "featureCount": 1
+          },
+          {
+            "selector": {
+              "unitName": "Kiavah Wilderness Area",
+              "designationType": "WA"
+            },
+            "matches": [
+              {
+                "objectId": 307665,
+                "unitName": "Kiavah Wilderness Area",
+                "designationType": "WA",
+                "manager": "BLM",
+                "state": "CA",
+                "bbox": [
+                  -118.2585252,
+                  35.5086427,
+                  -117.9517338,
+                  35.7370677
+                ]
+              }
+            ],
+            "bbox": [
+              -118.25852516921,
+              35.5086427117802,
+              -117.951733836833,
+              35.7370676656173
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 38,
+      "id": "smith-river-six-rivers",
+      "name": "Smith River / Six Rivers National Forest",
+      "category": "national-recreation-area",
+      "score": 44,
+      "wave": 4,
+      "evidence": "High-quality redwood/river hiking with lower total visitation than coastal and Sierra priorities; Six Rivers NF recorded about 273k visits in the cited NVUM round",
+      "strategy": "nra-plus-gateway-corridors",
+      "fixtures": [
+        "Smith River",
+        "Stony Creek",
+        "South Fork Smith",
+        "Patrick Creek",
+        "Siskiyou Wilderness edge"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -124.080137,
+          41.5124407,
+          -123.6354603,
+          41.9969813
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Smith River National Recreation Area",
+              "designationType": "NRA",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 305686,
+                "unitName": "Smith River National Recreation Area",
+                "designationType": "NRA",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -124.080137,
+                  41.5124407,
+                  -123.6354603,
+                  41.9965704
+                ]
+              },
+              {
+                "objectId": 305687,
+                "unitName": "Smith River National Recreation Area",
+                "designationType": "NRA",
+                "manager": "USFS",
+                "state": "OR",
+                "bbox": [
+                  -124.0766366,
+                  41.9951691,
+                  -123.788411,
+                  41.9969813
+                ]
+              }
+            ],
+            "bbox": [
+              -124.080136971257,
+              41.5124407016827,
+              -123.635460291125,
+              41.9969812655861
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 39,
+      "id": "mendocino-national-forest",
+      "name": "Mendocino National Forest",
+      "category": "national-forest",
+      "score": 42,
+      "wave": 4,
+      "evidence": "Mendocino NF recorded about 317k national forest visits in the cited NVUM round; lower hiking demand but large coverage gap",
+      "strategy": "full-forest-after-priority-corridors",
+      "fixtures": [
+        "Snow Mountain",
+        "Hull Mountain",
+        "Eel River",
+        "Yolla Bolly edge"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -123.1881532,
+          39.0706004,
+          -122.1897338,
+          40.1823293
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Mendocino National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4565,
+                "unitName": "Mendocino National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -123.1881532,
+                  39.0706004,
+                  -122.1897338,
+                  40.1823293
+                ]
+              }
+            ],
+            "bbox": [
+              -123.188153163279,
+              39.0706003862569,
+              -122.189733764232,
+              40.1823292903144
+            ],
+            "featureCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "rank": 40,
+      "id": "plumas-national-forest",
+      "name": "Plumas National Forest",
+      "category": "national-forest",
+      "score": 41,
+      "wave": 4,
+      "evidence": "Plumas NF recorded about 403k national forest visits in the cited NVUM round; lower backpacking demand than Sierra core",
+      "strategy": "full-forest-after-priority-corridors",
+      "fixtures": [
+        "Bucks Lake Wilderness",
+        "Feather River",
+        "Mount Hough",
+        "Lakes Basin edge"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.4726311,
+          39.3681157,
+          -120.0431089,
+          40.3197749
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Plumas National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4568,
+                "unitName": "Plumas National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.1029472,
+                  40.1716878,
+                  -121.0564851,
+                  40.1985272
+                ]
+              },
+              {
+                "objectId": 4569,
+                "unitName": "Plumas National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.4726311,
+                  39.3681157,
+                  -120.0431089,
+                  40.3197749
+                ]
+              }
+            ],
+            "bbox": [
+              -121.472631136192,
+              39.3681156607367,
+              -120.043108874942,
+              40.3197749213027
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 41,
+      "id": "lassen-national-forest",
+      "name": "Lassen National Forest",
+      "category": "national-forest",
+      "score": 40,
+      "wave": 4,
+      "evidence": "Lassen NF recorded about 323k national forest visits in the cited NVUM round; some use is captured by Lassen Volcanic NP priority",
+      "strategy": "full-forest-after-park-core",
+      "fixtures": [
+        "Caribou Wilderness",
+        "Ishi Wilderness",
+        "Hat Creek",
+        "Lake Almanor edge"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -122.3027003,
+          39.6721368,
+          -120.5723582,
+          40.9280265
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Lassen National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4561,
+                "unitName": "Lassen National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -122.3027003,
+                  39.9258881,
+                  -120.5723582,
+                  40.9280265
+                ]
+              },
+              {
+                "objectId": 4562,
+                "unitName": "Lassen National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.6067315,
+                  39.6721368,
+                  -121.406554,
+                  39.8864887
+                ]
+              }
+            ],
+            "bbox": [
+              -122.302700263723,
+              39.6721368143348,
+              -120.572358220049,
+              40.9280264805038
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    },
+    {
+      "rank": 42,
+      "id": "modoc-national-forest",
+      "name": "Modoc National Forest",
+      "category": "national-forest",
+      "score": 38,
+      "wave": 4,
+      "evidence": "Modoc NF recorded about 155k national forest visits in the cited NVUM round; lowest-priority California forest for hiking demand",
+      "strategy": "full-forest-after-priority-corridors",
+      "fixtures": [
+        "Warner Mountains",
+        "South Warner Wilderness",
+        "Medicine Lake",
+        "Lava Beds edge"
+      ],
+      "boundary": {
+        "type": "padus-selector-union",
+        "bounds": [
+          -121.6854327,
+          40.9054478,
+          -120.0934736,
+          41.9974434
+        ],
+        "boundsOrder": "west,south,east,north",
+        "boundsSource": "PAD-US selector union envelope",
+        "processingBufferKm": 2,
+        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "components": [
+          {
+            "selector": {
+              "unitName": "Modoc National Forest",
+              "designationType": "NF",
+              "manager": "USFS"
+            },
+            "matches": [
+              {
+                "objectId": 4566,
+                "unitName": "Modoc National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.5133983,
+                  41.2323381,
+                  -121.3601667,
+                  41.2899112
+                ]
+              },
+              {
+                "objectId": 4567,
+                "unitName": "Modoc National Forest",
+                "designationType": "NF",
+                "manager": "USFS",
+                "state": "CA",
+                "bbox": [
+                  -121.6854327,
+                  40.9054478,
+                  -120.0934736,
+                  41.9974434
+                ]
+              }
+            ],
+            "bbox": [
+              -121.685432725843,
+              40.9054478013737,
+              -120.09347364449,
+              41.9974434109385
+            ],
+            "featureCount": 2
+          }
+        ]
+      }
+    }
+  ],
+  "coverageRules": {
+    "boundsOrder": "west,south,east,north",
+    "advertisedFootprint": "Materialize exact polygons in version control before building. A bbox is only an index/envelope, never clipping geometry.",
+    "processingFootprint": "Advertised footprint plus at least 2 km, extended farther where contour interpolation, tile buffers, gateway roads, or trailheads require it.",
+    "overlapResolution": "When a specialized wilderness/state-park/NPS candidate overlaps a broader national-forest candidate, assign the overlapping advertised coverage to the more specific pack first. Backfill broader forests later with forest-minus-shipped-footprints rather than selling duplicate coverage.",
+    "crossStateUnits": "Keep complete continuous hiking units and access corridors across state lines where they are part of the same park/forest/wilderness, even though this inventory is California-led.",
+    "largeUnitSplitting": "Death Valley, Anza-Borrego, Mojave, Los Padres, and other very large units may be split into hiking corridors or subregions after measuring component sizes; keep the full unit as the parent inventory entry."
+  },
+  "nationalForestCoverageMatrix": {
+    "purpose": "Full-forest inventory for later backfill. High-use wilderness/composite candidates may cover parts of these forests first.",
+    "units": [
+      {
+        "name": "Angeles National Forest",
+        "bounds": [
+          -118.7977,
+          34.1396,
+          -117.5935,
+          34.7527
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Angeles National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Cleveland National Forest",
+        "bounds": [
+          -117.6734,
+          32.6537,
+          -116.3772,
+          33.8601
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Cleveland National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Eldorado National Forest",
+        "bounds": [
+          -120.8769,
+          38.4457,
+          -119.8403,
+          39.1001
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Eldorado National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Humboldt-Toiyabe National Forest (CA portion)",
+        "bounds": [
+          -120.1479,
+          35.9111,
+          -115.4313,
+          39.7364
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Toiyabe National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Inyo National Forest",
+        "bounds": [
+          -119.3236,
+          36.0389,
+          -117.965,
+          38.1445
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Inyo National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Klamath National Forest",
+        "bounds": [
+          -123.7193,
+          40.9922,
+          -121.6046,
+          42.0864
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Klamath National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Lake Tahoe Basin Management Unit",
+        "bounds": null,
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [],
+        "note": "not represented as a distinct PAD-US unit in the service used here; use USFS ownership/proclamation data or custom basin polygon"
+      },
+      {
+        "name": "Lassen National Forest",
+        "bounds": [
+          -122.3027,
+          39.6721,
+          -120.5724,
+          40.928
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Lassen National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Los Padres National Forest",
+        "bounds": [
+          -121.9074,
+          34.3917,
+          -118.7427,
+          36.4041
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Los Padres National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Mendocino National Forest",
+        "bounds": [
+          -123.1882,
+          39.0706,
+          -122.1897,
+          40.1823
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Mendocino National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Modoc National Forest",
+        "bounds": [
+          -121.6854,
+          40.9054,
+          -120.0935,
+          41.9974
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Modoc National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Plumas National Forest",
+        "bounds": [
+          -121.4726,
+          39.3681,
+          -120.0431,
+          40.3198
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Plumas National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Rogue River-Siskiyou National Forest (CA portions)",
+        "bounds": [
+          -124.4238,
+          41.8806,
+          -122.1662,
+          43.1332
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Rogue River National Forest",
+          "Siskiyou National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "San Bernardino National Forest",
+        "bounds": [
+          -117.6566,
+          33.4994,
+          -116.3189,
+          34.3835
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "San Bernardino National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Sequoia National Forest",
+        "bounds": [
+          -119.3135,
+          35.3756,
+          -118.0098,
+          36.898
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Sequoia National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Shasta-Trinity National Forest",
+        "bounds": [
+          -123.5857,
+          40.0753,
+          -121.3317,
+          41.5832
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Shasta National Forest",
+          "Trinity National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Sierra National Forest",
+        "bounds": [
+          -119.9262,
+          36.8345,
+          -118.6641,
+          37.7296
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Sierra National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Six Rivers National Forest",
+        "bounds": [
+          -124.0956,
+          40.017,
+          -123.1265,
+          41.997
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Six Rivers National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Stanislaus National Forest",
+        "bounds": [
+          -120.4851,
+          37.6424,
+          -119.5964,
+          38.582
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Stanislaus National Forest"
+        ],
+        "note": null
+      },
+      {
+        "name": "Tahoe National Forest",
+        "bounds": [
+          -121.1667,
+          38.9962,
+          -120.0054,
+          39.7958
+        ],
+        "boundsOrder": "west,south,east,north",
+        "padUsSelectors": [
+          "Tahoe National Forest"
+        ],
+        "note": null
+      }
+    ]
+  }
+}

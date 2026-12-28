@@ -1,0 +1,429 @@
+{
+  "version": 1,
+  "description": "Coverage parity edge fixtures for the TrailMap pilot maps, consumed by scripts/validate_coverage_parity.py. Each transect sample gives a point just inside the advertised footprint, just outside it, and clearly outside it. At z11-13 every layer component (base vector PMTiles, Terrarium terrain DEM, contour PMTiles) must agree: tiles covering 'inside' points must exist and carry data; tiles covering 'outside'/'farOutside' points must not extend layer rendering beyond the footprint edge (modulo one tile-width of tile-boundary overlap at the sampled zoom). Coordinates are [longitude, latitude].",
+  "footprints": {
+    "tahoe": {
+      "west": -120.455,
+      "south": 38.71,
+      "east": -119.915,
+      "north": 39.15
+    },
+    "glacier": {
+      "west": -114.25,
+      "south": 48.4,
+      "east": -113.12,
+      "north": 49.02
+    }
+  },
+  "zooms": [
+    11,
+    12,
+    13
+  ],
+  "regions": {
+    "tahoe": {
+      "footprint": [
+        -120.455,
+        38.71,
+        -119.915,
+        39.15
+      ],
+      "edgeTransects": [
+        {
+          "edge": "west",
+          "along": 0.25,
+          "inside": [
+            -120.45,
+            38.82
+          ],
+          "outside": [
+            -120.46,
+            38.82
+          ],
+          "farOutside": [
+            -120.475,
+            38.82
+          ]
+        },
+        {
+          "edge": "west",
+          "along": 0.5,
+          "inside": [
+            -120.45,
+            38.93
+          ],
+          "outside": [
+            -120.46,
+            38.93
+          ],
+          "farOutside": [
+            -120.475,
+            38.93
+          ]
+        },
+        {
+          "edge": "west",
+          "along": 0.75,
+          "inside": [
+            -120.45,
+            39.04
+          ],
+          "outside": [
+            -120.46,
+            39.04
+          ],
+          "farOutside": [
+            -120.475,
+            39.04
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.25,
+          "inside": [
+            -119.92,
+            38.82
+          ],
+          "outside": [
+            -119.91,
+            38.82
+          ],
+          "farOutside": [
+            -119.895,
+            38.82
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.5,
+          "inside": [
+            -119.92,
+            38.93
+          ],
+          "outside": [
+            -119.91,
+            38.93
+          ],
+          "farOutside": [
+            -119.895,
+            38.93
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.75,
+          "inside": [
+            -119.92,
+            39.04
+          ],
+          "outside": [
+            -119.91,
+            39.04
+          ],
+          "farOutside": [
+            -119.895,
+            39.04
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.25,
+          "inside": [
+            -120.32,
+            38.715
+          ],
+          "outside": [
+            -120.32,
+            38.705
+          ],
+          "farOutside": [
+            -120.32,
+            38.69
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.5,
+          "inside": [
+            -120.185,
+            38.715
+          ],
+          "outside": [
+            -120.185,
+            38.705
+          ],
+          "farOutside": [
+            -120.185,
+            38.69
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.75,
+          "inside": [
+            -120.05,
+            38.715
+          ],
+          "outside": [
+            -120.05,
+            38.705
+          ],
+          "farOutside": [
+            -120.05,
+            38.69
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.25,
+          "inside": [
+            -120.32,
+            39.145
+          ],
+          "outside": [
+            -120.32,
+            39.155
+          ],
+          "farOutside": [
+            -120.32,
+            39.17
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.5,
+          "inside": [
+            -120.185,
+            39.145
+          ],
+          "outside": [
+            -120.185,
+            39.155
+          ],
+          "farOutside": [
+            -120.185,
+            39.17
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.75,
+          "inside": [
+            -120.05,
+            39.145
+          ],
+          "outside": [
+            -120.05,
+            39.155
+          ],
+          "farOutside": [
+            -120.05,
+            39.17
+          ]
+        }
+      ]
+    },
+    "glacier": {
+      "footprint": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "edgeTransects": [
+        {
+          "edge": "west",
+          "along": 0.25,
+          "inside": [
+            -114.245,
+            48.555
+          ],
+          "outside": [
+            -114.255,
+            48.555
+          ],
+          "farOutside": [
+            -114.27,
+            48.555
+          ]
+        },
+        {
+          "edge": "west",
+          "along": 0.5,
+          "inside": [
+            -114.245,
+            48.71
+          ],
+          "outside": [
+            -114.255,
+            48.71
+          ],
+          "farOutside": [
+            -114.27,
+            48.71
+          ]
+        },
+        {
+          "edge": "west",
+          "along": 0.75,
+          "inside": [
+            -114.245,
+            48.865
+          ],
+          "outside": [
+            -114.255,
+            48.865
+          ],
+          "farOutside": [
+            -114.27,
+            48.865
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.25,
+          "inside": [
+            -113.125,
+            48.555
+          ],
+          "outside": [
+            -113.115,
+            48.555
+          ],
+          "farOutside": [
+            -113.1,
+            48.555
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.5,
+          "inside": [
+            -113.125,
+            48.71
+          ],
+          "outside": [
+            -113.115,
+            48.71
+          ],
+          "farOutside": [
+            -113.1,
+            48.71
+          ]
+        },
+        {
+          "edge": "east",
+          "along": 0.75,
+          "inside": [
+            -113.125,
+            48.865
+          ],
+          "outside": [
+            -113.115,
+            48.865
+          ],
+          "farOutside": [
+            -113.1,
+            48.865
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.25,
+          "inside": [
+            -113.9675,
+            48.405
+          ],
+          "outside": [
+            -113.9675,
+            48.395
+          ],
+          "farOutside": [
+            -113.9675,
+            48.38
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.5,
+          "inside": [
+            -113.685,
+            48.405
+          ],
+          "outside": [
+            -113.685,
+            48.395
+          ],
+          "farOutside": [
+            -113.685,
+            48.38
+          ]
+        },
+        {
+          "edge": "south",
+          "along": 0.75,
+          "inside": [
+            -113.4025,
+            48.405
+          ],
+          "outside": [
+            -113.4025,
+            48.395
+          ],
+          "farOutside": [
+            -113.4025,
+            48.38
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.25,
+          "inside": [
+            -113.9675,
+            49.015
+          ],
+          "outside": [
+            -113.9675,
+            49.025
+          ],
+          "farOutside": [
+            -113.9675,
+            49.04
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.5,
+          "inside": [
+            -113.685,
+            49.015
+          ],
+          "outside": [
+            -113.685,
+            49.025
+          ],
+          "farOutside": [
+            -113.685,
+            49.04
+          ]
+        },
+        {
+          "edge": "north",
+          "along": 0.75,
+          "inside": [
+            -113.4025,
+            49.015
+          ],
+          "outside": [
+            -113.4025,
+            49.025
+          ],
+          "farOutside": [
+            -113.4025,
+            49.04
+          ]
+        }
+      ]
+    }
+  }
+}

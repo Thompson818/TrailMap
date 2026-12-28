@@ -1,0 +1,411 @@
+{
+  "schemaVersion": 1,
+  "name": "Yosemite route-catalog acceptance pilot",
+  "anchors": [
+    {
+      "id": "happy-isles",
+      "name": "Happy Isles Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.5577795,
+        37.7328208
+      ]
+    },
+    {
+      "id": "nevada-fall-junction",
+      "coordinates": [
+        -119.5303823,
+        37.7261368
+      ],
+      "note": "Trail junction/viewpoint at the top end of the Mist and John Muir trail corridor, not the waterfall point at the base of the drop."
+    },
+    {
+      "id": "half-dome-junction",
+      "coordinates": [
+        -119.5127253,
+        37.7450665
+      ],
+      "note": "Junction shared by the John Muir Trail and Half Dome Trail relations."
+    },
+    {
+      "id": "half-dome-summit",
+      "name": "Half Dome",
+      "kind": "peak",
+      "coordinates": [
+        -119.5332525,
+        37.7460015
+      ]
+    },
+    {
+      "id": "cathedral-lakes-trailhead",
+      "name": "Cathedral Lakes Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.3750955,
+        37.8724957
+      ]
+    },
+    {
+      "id": "upper-cathedral-lake",
+      "name": "Upper Cathedral Lake",
+      "kind": "water",
+      "coordinates": [
+        -119.4148207,
+        37.840483
+      ]
+    },
+    {
+      "id": "four-mile-valley-trailhead",
+      "name": "Four Mile Trail Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.6018175,
+        37.733972
+      ]
+    },
+    {
+      "id": "four-mile-glacier-trailhead",
+      "name": "Four Mile Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.5733729,
+        37.7287186
+      ]
+    },
+    {
+      "id": "tuolumne-meadows-jmt",
+      "coordinates": [
+        -119.3656214,
+        37.8705006
+      ],
+      "note": "John Muir Trail point in Tuolumne Meadows used for the long-route fixture."
+    },
+    {
+      "id": "vernal-fall-top",
+      "coordinates": [
+        -119.5429142,
+        37.7269514
+      ],
+      "note": "Top end of the Mist Trail steps/upper Vernal Fall trail area; not the waterfall centroid."
+    },
+    {
+      "id": "yosemite-falls-overlook",
+      "name": "Yosemite Falls Overlook",
+      "kind": "viewpoint",
+      "coordinates": [
+        -119.5968901,
+        37.7570175
+      ]
+    },
+    {
+      "id": "sunrise-lakes-trailhead",
+      "name": "Sunrise Lakes Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.4699952,
+        37.8257315
+      ]
+    },
+    {
+      "id": "clouds-rest-summit",
+      "name": "Clouds Rest",
+      "kind": "peak",
+      "coordinates": [
+        -119.4892506,
+        37.7678448
+      ]
+    },
+    {
+      "id": "panorama-jmt-junction",
+      "coordinates": [
+        -119.5354182,
+        37.7223711
+      ],
+      "note": "Shared John Muir Trail/Panorama Trail junction node used to assemble the full Glacier Point to Happy Isles itinerary."
+    },
+    {
+      "id": "glacier-point-trailhead",
+      "name": "Glacier Point Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.5734499,
+        37.7276338
+      ]
+    },
+    {
+      "id": "sentinel-dome-trailhead",
+      "name": "Sentinel Dome Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.5865786,
+        37.7124616
+      ]
+    },
+    {
+      "id": "sentinel-dome-summit",
+      "name": "Sentinel Dome",
+      "kind": "peak",
+      "coordinates": [
+        -119.58433,
+        37.7229821
+      ]
+    },
+    {
+      "id": "yosemite-falls-trailhead",
+      "name": "Yosemite Falls Trailhead",
+      "kind": "trailhead",
+      "coordinates": [
+        -119.6031922,
+        37.7427246
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "id": "half-dome-via-jmt",
+      "name": "Half Dome via the John Muir Trail",
+      "tripType": "out-and-back",
+      "startName": "Happy Isles",
+      "endName": "Happy Isles",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "John Muir Trail approach",
+          "start": "happy-isles",
+          "end": "half-dome-junction",
+          "corridorRelation": 1244828
+        },
+        {
+          "label": "Half Dome Trail spur",
+          "start": "half-dome-junction",
+          "end": "half-dome-summit",
+          "corridorRelation": 16315186
+        }
+      ],
+      "reference": {
+        "distanceMi": 16.2,
+        "gainFt": 4830,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/yosemite-valley-trails.htm",
+        "basis": "Half Dome via the John Muir Trail round trip from Happy Isles"
+      }
+    },
+    {
+      "id": "nevada-fall-mist-jmt-loop",
+      "name": "Nevada Fall Mist Trail / John Muir Trail Loop",
+      "tripType": "loop",
+      "startName": "Happy Isles",
+      "endName": "Happy Isles",
+      "legs": [
+        {
+          "label": "Mist Trail ascent",
+          "start": "happy-isles",
+          "end": "nevada-fall-junction",
+          "corridorRelation": 6451906
+        },
+        {
+          "label": "John Muir Trail return",
+          "start": "nevada-fall-junction",
+          "end": "happy-isles",
+          "corridorRelation": 1244828
+        }
+      ],
+      "reference": {
+        "distanceMi": 6.5,
+        "gainFt": 2000,
+        "publisher": "National Park Service Yosemite Guide",
+        "url": "https://www.nps.gov/yose/planyourvisit/vernalnevadatrail.htm",
+        "basis": "Loop distance derived from the NPS trail description: approximately 2.5 mi one way by the Mist Trail plus approximately 4 mi one way back by the John Muir Trail. A Yosemite Guide value of 5.8 mi was not used because it is inconsistent with those same-route NPS component distances."
+      }
+    },
+    {
+      "id": "cathedral-lakes",
+      "name": "Cathedral Lakes",
+      "tripType": "out-and-back",
+      "startName": "Cathedral Lakes Trailhead",
+      "endName": "Cathedral Lakes Trailhead",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "Cathedral Lakes Trail to Upper Cathedral Lake",
+          "start": "cathedral-lakes-trailhead",
+          "end": "upper-cathedral-lake",
+          "snapMeters": 350
+        }
+      ],
+      "reference": {
+        "distanceMi": 7.6,
+        "gainFt": 1000,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/tmhikes.htm",
+        "basis": "Cathedral Lakes round trip from the Tuolumne Meadows trailhead area"
+      }
+    },
+    {
+      "id": "four-mile-trail",
+      "name": "Four Mile Trail",
+      "tripType": "point-to-point",
+      "startName": "Four Mile Trail Trailhead",
+      "endName": "Glacier Point",
+      "legs": [
+        {
+          "label": "Valley floor to Glacier Point",
+          "start": "four-mile-valley-trailhead",
+          "end": "four-mile-glacier-trailhead",
+          "corridorRelation": 4137055
+        }
+      ],
+      "reference": {
+        "distanceMi": 4.8,
+        "gainFt": 3200,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/fourmiletrail.htm",
+        "basis": "Four Mile Trail one way to Glacier Point"
+      }
+    },
+    {
+      "id": "jmt-happy-isles-to-tuolumne-fixture",
+      "name": "John Muir Trail: Happy Isles to Tuolumne Meadows Fixture",
+      "tripType": "point-to-point",
+      "startName": "Happy Isles",
+      "endName": "Tuolumne Meadows",
+      "legs": [
+        {
+          "label": "John Muir Trail corridor",
+          "start": "happy-isles",
+          "end": "tuolumne-meadows-jmt",
+          "corridorRelation": 1244828,
+          "snapMeters": 350
+        }
+      ],
+      "reference": {
+        "distanceMi": 22.0,
+        "gainFt": 5900,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/yosemite-valley-trails.htm",
+        "basis": "John Muir Trail to Tuolumne one way; used as a long-route/partial-coverage fixture"
+      }
+    },
+    {
+      "id": "vernal-fall-mist-out-and-back",
+      "name": "Vernal Fall via the Mist Trail",
+      "tripType": "out-and-back",
+      "startName": "Happy Isles",
+      "endName": "Happy Isles",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "Mist Trail to the top of Vernal Fall",
+          "start": "happy-isles",
+          "end": "vernal-fall-top",
+          "corridorRelation": 6451906
+        }
+      ],
+      "reference": {
+        "distanceMi": 3.0,
+        "gainFt": 1000,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/upload/trailheads.pdf",
+        "basis": "NPS trailheads table lists 1.5 mi one way to the top of Vernal Fall; doubled for round trip. The current web page rounds the round trip to 2.4 mi."
+      }
+    },
+    {
+      "id": "yosemite-falls",
+      "name": "Yosemite Falls Trail to the Top of Yosemite Falls",
+      "tripType": "out-and-back",
+      "startName": "Yosemite Falls Trailhead",
+      "endName": "Yosemite Falls Trailhead",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "Yosemite Falls Trail ascent",
+          "start": "yosemite-falls-trailhead",
+          "end": "yosemite-falls-overlook",
+          "corridorRelation": 14418361
+        }
+      ],
+      "reference": {
+        "distanceMi": 7.2,
+        "gainFt": 2700,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/yosemitefallstrail.htm",
+        "basis": "Top of Yosemite Falls round trip"
+      }
+    },
+    {
+      "id": "clouds-rest",
+      "name": "Clouds Rest from Tenaya Lake",
+      "tripType": "out-and-back",
+      "startName": "Sunrise Lakes Trailhead",
+      "endName": "Sunrise Lakes Trailhead",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "Clouds Rest Trail to the summit",
+          "start": "sunrise-lakes-trailhead",
+          "end": "clouds-rest-summit",
+          "corridorRelation": 16759394,
+          "snapMeters": 350
+        }
+      ],
+      "reference": {
+        "distanceMi": 14.0,
+        "gainFt": 2300,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/tuolumne-meadows-backpacking-trails.htm",
+        "basis": "Clouds Rest round trip from the Sunrise Lakes/Tenaya Lake trailhead"
+      }
+    },
+    {
+      "id": "panorama-trail-glacier-to-happy-isles",
+      "name": "Panorama Trail: Glacier Point to Happy Isles",
+      "tripType": "point-to-point",
+      "startName": "Glacier Point",
+      "endName": "Happy Isles",
+      "legs": [
+        {
+          "label": "Panorama Trail",
+          "start": "glacier-point-trailhead",
+          "end": "panorama-jmt-junction",
+          "corridorRelation": 6451907
+        },
+        {
+          "label": "John Muir Trail descent to Happy Isles",
+          "start": "panorama-jmt-junction",
+          "end": "happy-isles",
+          "corridorRelation": 1244828
+        }
+      ],
+      "reference": {
+        "distanceMi": 8.2,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/glacierhikes.htm",
+        "basis": "Panorama Trail one way from Glacier Point toward Yosemite Valley, continuing by the John Muir Trail"
+      }
+    },
+    {
+      "id": "sentinel-dome",
+      "name": "Sentinel Dome",
+      "tripType": "out-and-back",
+      "startName": "Sentinel Dome Trailhead",
+      "endName": "Sentinel Dome Trailhead",
+      "return": "reverse",
+      "legs": [
+        {
+          "label": "Sentinel Dome Trail",
+          "start": "sentinel-dome-trailhead",
+          "end": "sentinel-dome-summit",
+          "corridorRelation": 20627277,
+          "snapMeters": 350
+        }
+      ],
+      "reference": {
+        "distanceMi": 2.0,
+        "gainFt": 400,
+        "publisher": "National Park Service",
+        "url": "https://www.nps.gov/yose/planyourvisit/glacierhikes.htm",
+        "basis": "Sentinel Dome round trip"
+      }
+    }
+  ]
+}

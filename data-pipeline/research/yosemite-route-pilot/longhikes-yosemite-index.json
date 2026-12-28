@@ -1,0 +1,304 @@
+{
+  "source": "Long Hikes data/trails.json",
+  "sourceUrl": "https://longhikes.org/data/trails.json",
+  "datasetLicense": "CC0-1.0 for records; each track retains source terms",
+  "filter": "place[].slug == 'yosemite-national-park'",
+  "retrievedAt": "2026-12-28T06:40:18.051750+00:00",
+  "recordCount": 11,
+  "records": [
+    {
+      "id": "great-western-loop",
+      "name": "Great Western Loop",
+      "kind": "route",
+      "lengthKm": 11064,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/great-western-loop/",
+      "downloads": []
+    },
+    {
+      "id": "john-muir",
+      "name": "John Muir Trail",
+      "kind": null,
+      "lengthKm": 340,
+      "yosemiteKm": 57.0,
+      "placeBasis": "track",
+      "hasLine": true,
+      "license": "ODbL-1.0",
+      "attribution": "OpenStreetMap contributors (ODbL)",
+      "redistributable": true,
+      "lineSource": "OpenStreetMap",
+      "lineFile": "john-muir/line.geojson",
+      "sourceStatus": "osm-only",
+      "verification": {
+        "verified": true,
+        "measuredKm": 335.8,
+        "differencePercent": -1.2,
+        "parts": 1,
+        "note": "Measured on the OSM relation: 335.8 km in 1 part, 1.2% short of 340 km."
+      },
+      "trailUrl": "https://longhikes.org/trails/john-muir/",
+      "downloads": [
+        {
+          "file": "john-muir.geojson",
+          "format": "GeoJSON",
+          "role": "main",
+          "bytes": 672157,
+          "note": "Full resolution, as published in this dataset"
+        },
+        {
+          "file": "john-muir.gpx",
+          "format": "GPX",
+          "role": "main",
+          "bytes": 296618,
+          "note": "Simplified to 5 m, 6 decimals"
+        }
+      ]
+    },
+    {
+      "id": "northern-yosemite-loop",
+      "name": "Northern Yosemite Loop",
+      "kind": null,
+      "lengthKm": 123,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/northern-yosemite-loop/",
+      "downloads": []
+    },
+    {
+      "id": "pacific-crest",
+      "name": "Pacific Crest National Scenic Trail",
+      "kind": null,
+      "lengthKm": 4265,
+      "yosemiteKm": 108.9,
+      "placeBasis": "track",
+      "hasLine": true,
+      "license": "CC-BY-4.0",
+      "attribution": "Pacific Crest Trail Association (CC BY 4.0). Say that the track was reshaped.",
+      "redistributable": true,
+      "lineSource": "Pacific Crest Trail Association (PCTA)",
+      "lineFile": "pacific-crest/line.geojson",
+      "sourceStatus": "verified",
+      "verification": {
+        "verified": true,
+        "measuredKm": 4271.3,
+        "differencePercent": 0.1,
+        "parts": 1,
+        "note": "One feature, one track, 4,271.3 km, +0.1% over 4,265 km."
+      },
+      "trailUrl": "https://longhikes.org/trails/pacific-crest/",
+      "downloads": [
+        {
+          "file": "pacific-crest.geojson",
+          "format": "GeoJSON",
+          "role": "main",
+          "bytes": 28775518,
+          "note": "Full resolution, as published in this dataset"
+        },
+        {
+          "file": "pacific-crest.gpx",
+          "format": "GPX",
+          "role": "main",
+          "bytes": 3353276,
+          "note": "Simplified to 5 m, 6 decimals"
+        }
+      ]
+    },
+    {
+      "id": "rutherford-lake-loop",
+      "name": "Rutherford Lake Loop",
+      "kind": "route",
+      "lengthKm": 115,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/rutherford-lake-loop/",
+      "downloads": []
+    },
+    {
+      "id": "sierra-grand-traverse",
+      "name": "Sierra Grand Traverse",
+      "kind": "route",
+      "lengthKm": 322,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/sierra-grand-traverse/",
+      "downloads": []
+    },
+    {
+      "id": "sierra-high-route",
+      "name": "Sierra High Route",
+      "kind": "route",
+      "lengthKm": 314,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/sierra-high-route/",
+      "downloads": []
+    },
+    {
+      "id": "tahoe-yosemite-trail",
+      "name": "Tahoe–Yosemite Trail",
+      "kind": "route",
+      "lengthKm": 299,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/tahoe-yosemite-trail/",
+      "downloads": []
+    },
+    {
+      "id": "theodore-solomons-trail",
+      "name": "Theodore Solomons Trail",
+      "kind": "route",
+      "lengthKm": 437,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/theodore-solomons-trail/",
+      "downloads": []
+    },
+    {
+      "id": "yosemite-high-route",
+      "name": "Yosemite High Route",
+      "kind": "route",
+      "lengthKm": 261,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no line included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No line to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/yosemite-high-route/",
+      "downloads": []
+    },
+    {
+      "id": "yosemite-high-sierra-camp-loop",
+      "name": "High Sierra Camp Loop",
+      "kind": null,
+      "lengthKm": 78,
+      "yosemiteKm": null,
+      "placeBasis": "stated",
+      "hasLine": false,
+      "license": "none-stated",
+      "attribution": "none (no track included)",
+      "redistributable": true,
+      "lineSource": "none (no line included)",
+      "lineFile": null,
+      "sourceStatus": "none",
+      "verification": {
+        "verified": false,
+        "measuredKm": null,
+        "differencePercent": null,
+        "parts": null,
+        "note": "No track to measure."
+      },
+      "trailUrl": "https://longhikes.org/trails/yosemite-high-sierra-camp-loop/",
+      "downloads": []
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "artifacts": [
+    {
+      "bytes": 2763319,
+      "downloadBytes": 2763319,
+      "encoding": "identity",
+      "filename": "Tahoe Desolation.pdf",
+      "id": "map",
+      "installedBytes": 2763319,
+      "required": true,
+      "sha256": "47639a1f2673872fe42eb67ccb6901e70f96f736b19336433bbc9a9747fad8f3"
+    },
+    {
+      "bytes": 4550656,
+      "downloadBytes": 4550656,
+      "encoding": "deflate-blocks",
+      "filename": "elevation.sqlite",
+      "id": "terrain",
+      "installedBytes": 4550656,
+      "required": true,
+      "sha256": "7d67a3353a05ecfe96b351d994608ac5f19386a287b32d3eca84b63564f89fc2"
+    },
+    {
+      "bytes": 3112960,
+      "downloadBytes": 3112960,
+      "encoding": "identity",
+      "filename": "graph.sqlite",
+      "id": "routing",
+      "installedBytes": 3112960,
+      "required": true,
+      "sha256": "805eb74e3b83b344ebccc0f1ebf13d777ec7aa294bcf9a840d981e9e9eae5e63"
+    },
+    {
+      "bytes": 61440,
+      "downloadBytes": 61440,
+      "encoding": "identity",
+      "filename": "places.sqlite",
+      "id": "search",
+      "installedBytes": 61440,
+      "required": true,
+      "sha256": "7e28fb9fffebe436fca3b748f8567a1942fd97287ef3c16a4cc5f17cb916c3bb"
+    },
+    {
+      "bytes": 250,
+      "downloadBytes": 250,
+      "encoding": "identity",
+      "filename": "coverage.json",
+      "id": "coverage",
+      "installedBytes": 250,
+      "required": false,
+      "sha256": "93d47ce72ac4b76a488d207a04e6f8806577ff67bcadd0e56d6a2d1061ca236e"
+    },
+    {
+      "bytes": 6207320,
+      "downloadBytes": 6207320,
+      "encoding": "identity",
+      "filename": "base.pmtiles",
+      "id": "basemap",
+      "installedBytes": 6207320,
+      "required": true,
+      "sha256": "790e81a9a0b6859c16976ab2dbc29abe5d1f0f0340d9b1f2f3f35f0ad1d75627",
+      "sourceLayerPOI": "place",
+      "poiClasses": [
+        "campsite",
+        "lodge",
+        "shelter",
+        "visitor_center",
+        "ranger_station",
+        "toilets",
+        "drinking_water",
+        "parking",
+        "outdoor_shop",
+        "trailhead",
+        "viewpoint",
+        "peak",
+        "picnic_site",
+        "spring",
+        "waterfall"
+      ]
+    },
+    {
+      "id": "cartography",
+      "filename": "cartography-tahoe.json",
+      "bytes": 1341900,
+      "downloadBytes": 1341900,
+      "installedBytes": 1341900,
+      "encoding": "identity",
+      "required": false,
+      "sha256": "e449c2b273520edb8e231ac460252e2d796691dd18690eaafdfd7b1e01d544f5"
+    },
+    {
+      "bytes": 27729047,
+      "downloadBytes": 27823539,
+      "encoding": "identity",
+      "filename": "terrain.pmtiles",
+      "id": "terrainTiles",
+      "installedBytes": 27823539,
+      "required": true,
+      "sha256": "f8235007a29f763a448a90e95f79fabdf20c1c4b85d1751ce43ec3936919315c"
+    },
+    {
+      "id": "contours",
+      "filename": "contours.pmtiles",
+      "sourceLayer": "contour",
+      "bytes": 9088175,
+      "sha256": "b3cc3b10c5518a2974b5dfa3681ba1261437396ba829e6335faa395f48006e44",
+      "downloadBytes": 9088175,
+      "installedBytes": 9088175,
+      "encoding": "identity",
+      "required": false,
+      "sourceZoom": 13,
+      "pixelStride": 2,
+      "effectivePixelSizeMetersApprox": 29.7,
+      "intervalMeters": 20,
+      "indexIntervalMeters": 100,
+      "coverage": [
+        -120.455,
+        38.71,
+        -119.915,
+        39.15
+      ]
+    }
+  ],
+  "coverage": [
+    -120.455,
+    38.71,
+    -119.915,
+    39.15
+  ],
+  "name": "Tahoe / Desolation",
+  "packFormat": "stage-a-compact",
+  "regionID": "tahoe-desolation",
+  "revision": "dev-20261228-cartography-v6",
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "attribution": "\u00a9 OpenStreetMap contributors",
+      "license": "ODbL",
+      "sha256": "da909ff1b5d28f3af87a23ad340124fe86bee38bd75def69e12256c6f23fd1c2",
+      "url": "https://download.geofabrik.de/north-america/us/california-latest.osm.pbf"
+    },
+    {
+      "attribution": "USGS 3DEP",
+      "export": {
+        "extent": {
+          "spatialReference": {
+            "latestWkid": 4326,
+            "wkid": 4326
+          },
+          "xmax": -120.036,
+          "xmin": -120.334,
+          "ymax": 39.079,
+          "ymin": 38.781
+        },
+        "height": 2800,
+        "href": "https://elevation.nationalmap.gov/arcgis/rest/directories/elevation_output/3DEPElevation_ImageServer/_ags_ff4417b8_eb92_40c9_838e_9c16916cf72d.tif",
+        "scale": 0,
+        "width": 2800
+      },
+      "sha256": "b1f02cc5cbfbb3b84f8a84225d9e6720d17c56498839d4392d50fe787ac245d4",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
+    },
+    {
+      "id": "usgs-gnis",
+      "attribution": "Geographic names \u00a9 USGS GNIS",
+      "license": "USGS public domain",
+      "url": "https://carto-wfs.nationalmap.gov/arcgis/rest/services/geonames/FeatureServer",
+      "refresh": "Federal names source; GNIS downloads refresh every other month."
+    },
+    {
+      "id": "usgs-nhd",
+      "attribution": "Hydrography \u00a9 USGS NHD",
+      "license": "USGS public domain",
+      "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer",
+      "refresh": "Legacy Tahoe pilot snapshot. NHD maintenance retired in 2023; use 3DHP for new regional builds."
+    },
+    {
+      "id": "contour-elevation",
+      "date": "2026-12-27",
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen",
+      "license": "Public-domain elevation source; Terrarium tile encoding",
+      "sourceType": "z13 Terrarium RGB elevation tiles (AWS elevation-tiles-prod)",
+      "coverage": [
+        -120.455,
+        38.71,
+        -119.915,
+        39.15
+      ],
+      "effectivePixelSizeMetersApprox": 29.7
+    },
+    {
+      "id": "osm-place-services",
+      "date": "2026-12-27",
+      "attribution": "\u00a9 OpenStreetMap contributors",
+      "license": "ODbL-1.0",
+      "sourceType": "Overpass API regional extract",
+      "coverage": [
+        -120.455,
+        38.71,
+        -119.915,
+        39.15
+      ],
+      "refresh": "Named OSM service POIs, named building footprints represented as center points; refresh with the OSM region build."
+    }
+  ],
+  "attribution": "Map data \u00a9 OpenStreetMap contributors \u00b7 Geographic names and water features \u00a9 USGS \u00b7 Boundaries \u00a9 USGS PAD-US \u00b7 Elevation \u00a9 USGS 3DEP"
+}

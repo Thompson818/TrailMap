@@ -1,0 +1,533 @@
+{
+  "generatedAt": "2026-12-28T06:40:10.920371+00:00",
+  "scope": "Small Yosemite route-source pilot; not a production route database build",
+  "sources": {
+    "osmOverpass": {
+      "relationCountIntersectingYosemite": 41,
+      "overpassTimestamp": "2026-12-28T06:38:59Z",
+      "license": "ODbL-1.0"
+    },
+    "yosemiteNpsOpenData": {
+      "itemTitle": "Yosemite National Park - Trails - Open Data",
+      "owner": "YOSE_GIS",
+      "type": "Feature Service",
+      "description": "These data depict Trail Segment Centerlines and attributes for trails that are managed and maintained by Yosemite National Park. These data may include Trail Bridges and Trail Tunnels.",
+      "licenseOrDisclaimer": "The National Park Service shall not be held liable for improper or incorrect use of the data described and/or contained herein. These data and related graphics (i.e. GIF or JPG format files) are not legal documents and are not intended to be used as such. The information contained in these data is dynamic and may change over time. The data are not better than the original sources from which they were derived. It is the responsibility of the data user to use the data appropriately and consistent within the limitations of geospatial data in general and these data in particular. The related graphics are intended to aid the data user in acquiring relevant data; it is not appropriate to use the related graphics as data. The National Park Service gives no warranty, expressed or implied, as to the accuracy, reliability, or completeness of these data. It is strongly recommended that these data are directly acquired from an NPS server and not indirectly through other sources which may have changed the data in some way. Although these data have been processed successfully on computer systems at the National Park Service, no warranty expressed or implied is made regarding the utility of the data on other systems for general or scientific purposes, nor shall the act of distribution constitute any such warranty. This disclaimer applies both to individual use of the data and aggregate use with other data.",
+      "layerStats": {
+        "all": {
+          "featureCount": 1394,
+          "gisMiles": 701.2000000000013
+        },
+        "inParkYes": {
+          "featureCount": 1205,
+          "gisMiles": 675.5000000000011
+        },
+        "hikeYes": {
+          "featureCount": 828,
+          "gisMiles": 603.7000000000008
+        },
+        "openToPublicYes": {
+          "featureCount": 539,
+          "gisMiles": 517.3
+        },
+        "inParkAndHikeYes": {
+          "featureCount": 758,
+          "gisMiles": 590.9000000000008
+        },
+        "distinctTrailNameCount": 150,
+        "namedFeatureCount": 655,
+        "valueDistributions": {
+          "YOSE_Hike": [
+            {
+              "value": null,
+              "featureCount": 3
+            },
+            {
+              "value": "No",
+              "featureCount": 64
+            },
+            {
+              "value": "Unknown",
+              "featureCount": 499
+            },
+            {
+              "value": "Yes",
+              "featureCount": 828
+            }
+          ],
+          "YOSE_InPark": [
+            {
+              "value": null,
+              "featureCount": 3
+            },
+            {
+              "value": "No",
+              "featureCount": 180
+            },
+            {
+              "value": "Unknown",
+              "featureCount": 6
+            },
+            {
+              "value": "Yes",
+              "featureCount": 1205
+            }
+          ],
+          "OPENTOPUBLIC": [
+            {
+              "value": null,
+              "featureCount": 854
+            },
+            {
+              "value": "Unknown",
+              "featureCount": 1
+            },
+            {
+              "value": "Yes",
+              "featureCount": 539
+            }
+          ],
+          "PUBLICDISPLAY": [
+            {
+              "value": "No Public Map Display",
+              "featureCount": 65
+            },
+            {
+              "value": "Public Map Display",
+              "featureCount": 1329
+            }
+          ],
+          "DATAACCESS": [
+            {
+              "value": "Unrestricted",
+              "featureCount": 1394
+            }
+          ]
+        }
+      },
+      "sampleFeatureCount": 42
+    },
+    "longHikes": {
+      "yosemiteRecordCount": 11,
+      "recordsWithLines": 2,
+      "johnMuirGpxValidation": {
+        "file": "external-samples/longhikes/john-muir.gpx",
+        "releaseFile": "external-samples/longhikes/release.txt",
+        "recordFile": "external-samples/longhikes/trail.toml",
+        "license": "ODbL-1.0",
+        "attribution": "OpenStreetMap contributors (ODbL)",
+        "trackPointCount": 6874,
+        "trackSegmentCount": 94,
+        "withinSegmentLengthMeters": 328977.25,
+        "endpointConnectivity": {
+          "componentCount": 1,
+          "largestComponentSegmentCount": 94,
+          "degreeOneEndpointCount": 2,
+          "branchEndpointCount": 0
+        },
+        "fileOrder": {
+          "consecutiveSegmentsTouchingWithin1m": 25,
+          "consecutiveBoundaryCount": 93,
+          "nonTouchingBoundaryCount": 68,
+          "largestFileOrderGapsMeters": [
+            168327.57,
+            151504.02,
+            147025.02,
+            139767.21,
+            124150.29
+          ]
+        },
+        "interpretation": "The GPX is a connected set of 94 OSM way fragments, but it is not serialized as one ordered navigation track; an importer must chain and orient fragments before using it as a route."
+      }
+    },
+    "waymarkedTrails": {
+      "detailApiUsed": true,
+      "gpxExportEndpointStatus": "Tested /geometry/gpx on relation 6451906 and received HTTP 404; detail JSON still embeds geometry.",
+      "bulkDownloadPolicyConcern": "Waymarked usage terms permit visitor convenience downloads but disallow bulk downloading; production builds should derive relations from OSM extracts or replicate the open backend instead."
+    }
+  },
+  "samples": [
+    {
+      "relationId": 6451906,
+      "name": "Mist Trail",
+      "purpose": "short signature day route with an alternative appendix",
+      "waymarkedUrl": "https://hiking.waymarkedtrails.org/api/v1/details/relation/6451906",
+      "npsNamesQueried": [
+        "Mist Trail"
+      ],
+      "osm": {
+        "network": "LOC",
+        "linear": "yes",
+        "officialLengthMeters": null,
+        "apiLengthMeters": 4250,
+        "computedLengthMeters": 4252.56,
+        "lengthDeltaPercent": 0.06,
+        "sectionCount": 2,
+        "wayCount": 8,
+        "lineCount": 1,
+        "pointCount": 435,
+        "gapCount": 0,
+        "reversedWayCount": 0,
+        "memberNames": {
+          "Mist Trail": 5,
+          "John Muir Trail": 3
+        },
+        "memberHighways": {
+          "path": 7,
+          "steps": 1
+        },
+        "memberSacScales": {
+          "mountain_hiking": 7,
+          "hiking": 1
+        },
+        "memberSurfaces": {
+          "ground": 3,
+          "wood": 2,
+          "rock": 1,
+          "asphalt": 2
+        },
+        "appendices": [
+          {
+            "role": "alternative",
+            "lengthMeters": 64,
+            "wayCount": 1,
+            "ways": [
+              {
+                "wayId": 1358501685,
+                "name": "Mist Trail",
+                "note": "blocked by fallen tree, path rerouted",
+                "highway": null,
+                "abandonedHighway": "path",
+                "sacScale": "mountain_hiking"
+              }
+            ]
+          }
+        ],
+        "tags": {
+          "name": "Mist Trail",
+          "type": "route",
+          "route": "hiking",
+          "network": "lwn",
+          "wikidata": "Q6879984"
+        }
+      },
+      "nps": {
+        "featureCount": 4,
+        "lineCount": 4,
+        "totalLengthMeters": 2536.33,
+        "coverageOfOsmWithin15m": {
+          "thresholdMeters": 15.0,
+          "consideredVertices": 435,
+          "coveredVertices": 317,
+          "unmatchedVertices": 118,
+          "coverageRatio": 0.7287,
+          "meanMatchedDistanceMeters": 1.75,
+          "maxDistanceMeters": 12.88
+        }
+      },
+      "trailmapInterchange": {
+        "file": "trailmap-interchange/mist-trail.trailmap-route.json",
+        "gpxFile": "gpx-derived/mist-trail.gpx",
+        "structuralProblems": []
+      }
+    },
+    {
+      "relationId": 16315186,
+      "name": "Half Dome Trail",
+      "purpose": "destination spur with an exact NPS named-centerline counterpart",
+      "waymarkedUrl": "https://hiking.waymarkedtrails.org/api/v1/details/relation/16315186",
+      "npsNamesQueried": [
+        "Half Dome Trail"
+      ],
+      "osm": {
+        "network": "REG",
+        "linear": "yes",
+        "officialLengthMeters": null,
+        "apiLengthMeters": 3225,
+        "computedLengthMeters": 3224.57,
+        "lengthDeltaPercent": 0.013,
+        "sectionCount": 1,
+        "wayCount": 4,
+        "lineCount": 1,
+        "pointCount": 233,
+        "gapCount": 0,
+        "reversedWayCount": 0,
+        "memberNames": {
+          "Half Dome Trail": 3,
+          "The Cables": 1
+        },
+        "memberHighways": {
+          "path": 4
+        },
+        "memberSacScales": {
+          "mountain_hiking": 1,
+          "demanding_mountain_hiking": 3
+        },
+        "memberSurfaces": {
+          "ground": 3,
+          "rock": 1
+        },
+        "appendices": [],
+        "tags": {
+          "name": "Half Dome Trail",
+          "type": "route",
+          "route": "hiking",
+          "network": "rwn",
+          "wikidata": "Q96053096"
+        }
+      },
+      "nps": {
+        "featureCount": 1,
+        "lineCount": 1,
+        "totalLengthMeters": 3219.91,
+        "coverageOfOsmWithin15m": {
+          "thresholdMeters": 15.0,
+          "consideredVertices": 233,
+          "coveredVertices": 225,
+          "unmatchedVertices": 1,
+          "coverageRatio": 0.9657,
+          "meanMatchedDistanceMeters": 3.14,
+          "maxDistanceMeters": 49.17
+        }
+      },
+      "trailmapInterchange": {
+        "file": "trailmap-interchange/half-dome-trail.trailmap-route.json",
+        "gpxFile": "gpx-derived/half-dome-trail.gpx",
+        "structuralProblems": []
+      }
+    },
+    {
+      "relationId": 16759394,
+      "name": "Clouds Rest Trail",
+      "purpose": "longer backcountry route present in OSM but absent as an exact NPS trail name",
+      "waymarkedUrl": "https://hiking.waymarkedtrails.org/api/v1/details/relation/16759394",
+      "npsNamesQueried": [
+        "Clouds Rest Trail"
+      ],
+      "osm": {
+        "network": "LOC",
+        "linear": "yes",
+        "officialLengthMeters": null,
+        "apiLengthMeters": 15177,
+        "computedLengthMeters": 15177.45,
+        "lengthDeltaPercent": 0.003,
+        "sectionCount": 1,
+        "wayCount": 4,
+        "lineCount": 1,
+        "pointCount": 972,
+        "gapCount": 0,
+        "reversedWayCount": 0,
+        "memberNames": {
+          "Clouds Rest Trail": 4
+        },
+        "memberHighways": {
+          "path": 4
+        },
+        "memberSacScales": {
+          "(untagged)": 4
+        },
+        "memberSurfaces": {
+          "(untagged)": 4
+        },
+        "appendices": [],
+        "tags": {
+          "name": "Clouds Rest Trail",
+          "type": "route",
+          "route": "hiking",
+          "network": "lwn",
+          "operator": "National Park Service"
+        }
+      },
+      "nps": {
+        "featureCount": 0,
+        "lineCount": 0,
+        "totalLengthMeters": 0,
+        "coverageOfOsmWithin15m": {
+          "consideredVertices": 0,
+          "coveredVertices": 0,
+          "coverageRatio": null
+        }
+      },
+      "trailmapInterchange": {
+        "file": "trailmap-interchange/clouds-rest-trail.trailmap-route.json",
+        "gpxFile": "gpx-derived/clouds-rest-trail.gpx",
+        "structuralProblems": []
+      }
+    },
+    {
+      "relationId": 14418361,
+      "name": "Upper Yosemite Fall Trail",
+      "purpose": "steep valley route with NPS/OSM naming differences and an alternative appendix",
+      "waymarkedUrl": "https://hiking.waymarkedtrails.org/api/v1/details/relation/14418361",
+      "npsNamesQueried": [
+        "Yosemite Falls Trail",
+        "Upper Yosemite Fall Trail"
+      ],
+      "osm": {
+        "network": "LOC",
+        "linear": "sorted",
+        "officialLengthMeters": null,
+        "apiLengthMeters": 5295,
+        "computedLengthMeters": 5296.42,
+        "lengthDeltaPercent": 0.027,
+        "sectionCount": 4,
+        "wayCount": 5,
+        "lineCount": 1,
+        "pointCount": 864,
+        "gapCount": 0,
+        "reversedWayCount": 0,
+        "memberNames": {
+          "Upper Yosemite Fall Trail": 5
+        },
+        "memberHighways": {
+          "path": 4,
+          "steps": 1
+        },
+        "memberSacScales": {
+          "(untagged)": 5
+        },
+        "memberSurfaces": {
+          "ground": 4,
+          "rock": 1
+        },
+        "appendices": [
+          {
+            "role": "alternative",
+            "lengthMeters": 226,
+            "wayCount": 1,
+            "ways": [
+              {
+                "wayId": 162322637,
+                "name": "Upper Yosemite Fall Trail",
+                "note": null,
+                "highway": "path",
+                "abandonedHighway": null,
+                "sacScale": null
+              }
+            ]
+          }
+        ],
+        "tags": {
+          "name": "Upper Yosemite Fall Trail",
+          "type": "route",
+          "route": "hiking",
+          "network": "lwn",
+          "website": "https://www.nps.gov/yose/planyourvisit/yosemitefallstrail.htm"
+        }
+      },
+      "nps": {
+        "featureCount": 1,
+        "lineCount": 1,
+        "totalLengthMeters": 4849.15,
+        "coverageOfOsmWithin15m": {
+          "thresholdMeters": 15.0,
+          "consideredVertices": 864,
+          "coveredVertices": 815,
+          "unmatchedVertices": 49,
+          "coverageRatio": 0.9433,
+          "meanMatchedDistanceMeters": 0.86,
+          "maxDistanceMeters": 14.43
+        }
+      },
+      "trailmapInterchange": {
+        "file": "trailmap-interchange/upper-yosemite-fall-trail.trailmap-route.json",
+        "gpxFile": "gpx-derived/upper-yosemite-fall-trail.gpx",
+        "structuralProblems": []
+      }
+    },
+    {
+      "relationId": 1244828,
+      "name": "John Muir Trail",
+      "purpose": "long-distance trail crossing far beyond the region boundary",
+      "waymarkedUrl": "https://hiking.waymarkedtrails.org/api/v1/details/relation/1244828",
+      "npsNamesQueried": [
+        "John Muir Trail",
+        "Pacific Crest Trail/John Muir Trail"
+      ],
+      "osm": {
+        "network": "REG",
+        "linear": "yes",
+        "officialLengthMeters": 343900.0,
+        "apiLengthMeters": 336554,
+        "computedLengthMeters": 336600.37,
+        "lengthDeltaPercent": 0.014,
+        "sectionCount": 1,
+        "wayCount": 94,
+        "lineCount": 1,
+        "pointCount": 27308,
+        "gapCount": 0,
+        "reversedWayCount": 0,
+        "memberNames": {
+          "John Muir Trail": 94
+        },
+        "memberHighways": {
+          "path": 93,
+          "steps": 1
+        },
+        "memberSacScales": {
+          "hiking": 2,
+          "mountain_hiking": 19,
+          "(untagged)": 73
+        },
+        "memberSurfaces": {
+          "asphalt": 2,
+          "wood": 7,
+          "ground": 30,
+          "(untagged)": 54,
+          "metal": 1
+        },
+        "appendices": [],
+        "tags": {
+          "ref": "JMT",
+          "name": "John Muir Trail",
+          "note": "there is not a single operator but the JMT Conservancy is more specific than the PCTA",
+          "type": "route",
+          "route": "hiking",
+          "network": "rwn",
+          "website": "https://jmtwilderness.org/hiking-the-jmt/",
+          "distance": "343.9 km",
+          "operator": "The JMT Wilderness Conservancy",
+          "wikidata": "Q967917",
+          "roundtrip": "no",
+          "wikipedia": "en:John Muir Trail",
+          "operator:wikidata": "Q134544706"
+        }
+      },
+      "nps": {
+        "featureCount": 36,
+        "lineCount": 36,
+        "totalLengthMeters": 66066.28,
+        "coverageOfOsmWithin15m": {
+          "thresholdMeters": 15.0,
+          "consideredVertices": 4969,
+          "coveredVertices": 4505,
+          "unmatchedVertices": 330,
+          "coverageRatio": 0.9066,
+          "meanMatchedDistanceMeters": 2.25,
+          "maxDistanceMeters": 41.97
+        }
+      },
+      "trailmapInterchange": {
+        "file": "trailmap-interchange/john-muir-trail.trailmap-route.json",
+        "gpxFile": "gpx-derived/john-muir-trail.gpx",
+        "structuralProblems": []
+      }
+    }
+  ],
+  "negativeControls": [
+    {
+      "query": "Cathedral Lakes",
+      "exactOsmRelationPresent": false,
+      "matchingOsmRelationIds": [],
+      "npsNameMatches": {
+        "matchCount": 0,
+        "names": []
+      },
+      "interpretation": "No one-to-one route object was found in the pilot indexes; a user-facing hike must be assembled from JMT/PCT network geometry plus lake spurs."
+    }
+  ],
+  "structuralValidation": {
+    "sampleCount": 5,
+    "interchangeFilesWithNoStructuralProblems": 5
+  }
+}

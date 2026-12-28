@@ -1,0 +1,202 @@
+/* Planner cartography controls; leave the sidebar and existing map tools alone. */
+.map-top-left.cmc {
+  --cmc-bg: #272c2ff5;
+  --cmc-button: #323638;
+  --cmc-border: #585c5c;
+  --cmc-text: #f5f1e8;
+  --cmc-muted: #d1cbc1;
+  --cmc-accent: #f0b180;
+  --cmc-offset: 14px;
+  --cmc-reserved: 144px; /* Probe and zoom/north controls. */
+  position: absolute;
+  inset: var(--cmc-offset) var(--cmc-offset) 54px;
+  z-index: 3;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  color: var(--cmc-text);
+  color-scheme: dark;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.cmc [hidden] { display: none !important; }
+.cmc-actions {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  width: max-content;
+  max-width: calc(100% - var(--cmc-reserved) + var(--cmc-offset));
+  container-type: inline-size;
+}
+
+/* Query the space actually left by the right-hand map tools, not the window width. */
+@supports (container-type: inline-size) {
+  .cmc-actions { width: min(100% - var(--cmc-reserved) + var(--cmc-offset), 416px); }
+}
+
+.cmc-action,
+.cmc-panel-close,
+.cmc-result {
+  border: 1px solid var(--cmc-border);
+  color: var(--cmc-text);
+  background: var(--cmc-button);
+  border-radius: 7px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cmc-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 8px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px #0004;
+  pointer-events: auto;
+}
+
+.cmc-action-maps { flex: 0 1 auto; min-width: 38px; }
+.cmc-action-maps::after { content: ""; flex: none; width: 5px; height: 5px; border: solid var(--cmc-accent); border-width: 0 1px 1px 0; transform: translateY(-2px) rotate(45deg); }
+.cmc-action-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cmc-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cmc-action[aria-expanded="true"],
+.cmc-action[aria-pressed="true"],
+.cmc-result[aria-current="true"] {
+  color: #ffdebd;
+  border-color: var(--cmc-accent);
+  background: #48352d;
+}
+
+.cmc button:hover { border-color: var(--cmc-accent); }
+.cmc :is(button, input):focus-visible { outline: 2px solid var(--cmc-accent); outline-offset: 2px; }
+
+.cmc-panel-stack {
+  min-height: 0;
+  height: 100%;
+  width: min(345px, calc(100% - 42px));
+}
+
+.cmc-panel {
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  background: var(--cmc-bg);
+  border: 1px solid var(--cmc-border);
+  border-radius: 9px;
+  box-shadow: 0 6px 20px #0007;
+  pointer-events: auto;
+}
+
+.cmc-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cmc-panel-heading h2 { margin: 0; font-size: 14px; }
+.cmc-panel-close { width: 32px; height: 32px; padding: 0; font-size: 21px; line-height: 1; }
+.cmc-field-label { display: block; margin-bottom: 4px; font-weight: 700; }
+.cmc-query {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--cmc-border);
+  border-radius: 6px;
+  background: #202426;
+  color: var(--cmc-text);
+  font: inherit;
+}
+.cmc-query::placeholder { color: #a9aaa5; }
+.cmc-caption { margin: 6px 0 0; color: var(--cmc-muted); }
+.cmc-caption:empty { margin: 0; }
+.cmc-results {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cmc-results:empty { margin: 0; }
+.cmc-result { display: grid; gap: 2px; width: 100%; min-height: 38px; padding: 6px 8px; text-align: start; }
+.cmc-result-name { font-weight: 700; overflow-wrap: anywhere; }
+.cmc-result-detail { font-size: 11px; color: var(--cmc-muted); }
+
+.cmc-layer-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.cmc-layer-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 7px;
+  border: 1px solid var(--cmc-border);
+  border-radius: 6px;
+  background: var(--cmc-button);
+  cursor: pointer;
+}
+.cmc-layer-choice input { width: 15px; height: 15px; margin: 0; accent-color: var(--cmc-accent); }
+
+.cmc-camera { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: fit-content; max-width: 100%; }
+.cmc-camera button { font-size: 17px; }
+.cmc-tilt { display: flex; flex: auto; align-items: center; gap: 5px; padding: 0 3px; }
+.cmc-tilt input { width: 80px; min-width: 50px; margin: 0; accent-color: var(--cmc-accent); }
+.cmc-tilt-value { min-width: 3ch; font-variant-numeric: tabular-nums; }
+.cmc-camera-status {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  max-width: min(285px, calc(100% - 42px));
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--cmc-border);
+  border-radius: 6px;
+  background: var(--cmc-bg);
+}
+.cmc-camera-status:empty,
+.cmc:has(.cmc-panel:not(.cmc-camera):not([hidden])) .cmc-camera-status { clip-path: inset(50%); }
+.map-region:has(.print-overlay:not(.hidden)) .cmc :is(.cmc-action, .cmc-panel) { pointer-events: none; }
+
+.cmc-search-marker { pointer-events: none !important; }
+.cmc-search-marker span {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff0d7;
+  border-radius: 50%;
+  background: #bc532d;
+  box-shadow: 0 1px 5px #000b;
+}
+
+@container (max-width: 340px) {
+  .cmc-action:not(.cmc-action-maps) .cmc-action-label { display: none; }
+}
+@container (max-width: 183px) {
+  .cmc-action-maps { padding-inline: 6px; gap: 3px; }
+  .cmc-action-maps .cmc-icon { display: none; }
+}
+@media (max-width: 760px) {
+  .map-top-left.cmc { --cmc-offset: 9px; --cmc-reserved: 132px; }
+  .cmc-query { font-size: 16px; } /* Prevent focus zoom on iOS. */
+}
+@media (pointer: coarse) {
+  .cmc-action, .cmc-panel-close, .cmc-layer-choice, .cmc-result { min-height: 38px; }
+  .cmc-panel-close { width: 38px; }
+}

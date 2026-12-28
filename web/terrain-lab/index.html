@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#23272b" />
+  <title>TrailMap Terrain Lab</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="../styles.css" />
+  <link rel="stylesheet" href="./terrain-lab.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">⌁</span><div><strong>TrailMap</strong><small>BUILT REGION MAPS</small></div></div>
+      <div class="place-label"><span class="live-dot"></span><span id="area-name">Tahoe / Desolation</span><span class="prototype-tag">TERRAIN LAB</span></div>
+      <div class="top-actions"><button class="icon-button" id="locate-btn" type="button" title="Frame Tahoe / Desolation" aria-label="Frame Tahoe / Desolation">⌖</button><button class="icon-button" id="frame-glacier" type="button" title="Frame Glacier National Park" aria-label="Frame Glacier National Park">❄️</button><button class="lab-editor-toggle" id="lab-editor-toggle" type="button" aria-controls="lab-editor" aria-expanded="true">Route editor</button></div>
+    </header>
+    <main class="workspace lab-workspace" id="lab-workspace">
+      <aside class="sidebar" id="lab-editor" aria-label="Route editor">
+        <div class="sidebar-heading"><div><p class="eyebrow">TRAILMAP CREATE</p><h1>Route editor</h1></div><span class="status-pill">LOCAL</span></div>
+        <div class="search-box"><span>⌕</span><input id="search" placeholder="Search places or coordinates" aria-label="Search places" /><kbd>⌘ K</kbd></div>
+        <div class="section-heading"><h2>Built map regions</h2><span>2 MAPS</span></div>
+        <div class="region-list" id="region-list"></div>
+        <div class="divider"></div>
+        <div class="section-heading"><h2>Route details</h2><span class="draft-state" id="route-state" role="status">NEW ROUTE</span></div>
+        <div class="route-tools">
+          <section class="point-editor-panel">
+            <div class="point-editor-heading"><span>ROUTE <select id="route-picker" aria-label="Choose route"></select></span><div><button id="delete-route" type="button">Delete route</button><button id="new-route">＋ New</button><button id="save-route">Save route</button></div></div>
+            <label for="active-route-name">Route name</label><input id="active-route-name" maxlength="80" value="Route 1" aria-label="Route name">
+            <div class="planner-guidance" id="planner-guidance">Choose a pilot region, then double-click or double-tap the map to add your starting point. Magnet follows trails where possible; Line makes only the next connector straight.</div>
+            <p id="map-mode-label" class="lab-hint">Double-click the map to add points.</p>
+            <div class="point-editor-heading"><span>POINTS</span></div>
+            <div class="waypoint-list" id="waypoint-list"><p class="empty-waypoints">Double-click the map to add a point.</p></div>
+            <section class="selected-point-editor" id="selected-point-editor" hidden aria-labelledby="selected-point-title">
+              <div class="selected-point-heading"><h3 id="selected-point-title">Point</h3><button id="selected-point-close" type="button" aria-label="Close point editor">Close</button></div>
+              <label for="selected-point-name">Name</label>
+              <input id="selected-point-name" maxlength="80" autocomplete="off">
+              <span class="selected-point-label" id="selected-point-color-label">Incoming leg color</span>
+              <div class="selected-point-colors" id="selected-point-colors" role="group" aria-labelledby="selected-point-color-label"></div>
+              <div class="selected-coordinate-grid">
+                <label for="selected-point-lat">Latitude<input id="selected-point-lat" inputmode="decimal" autocomplete="off" aria-describedby="selected-point-coordinate-error"></label>
+                <label for="selected-point-lon">Longitude<input id="selected-point-lon" inputmode="decimal" autocomplete="off" aria-describedby="selected-point-coordinate-error"></label>
+              </div>
+              <output id="selected-point-coordinate-error" class="selected-point-error" role="alert"></output>
+              <div class="selected-point-actions">
+                <button id="selected-point-apply" type="button">Apply</button>
+                <button id="selected-point-copy" type="button">Copy coordinates</button>
+                <button id="selected-point-move" type="button">Move</button>
+                <button id="selected-point-delete" type="button" class="selected-point-delete">Delete</button>
+              </div>
+            </section>
+          </section>
+          <div class="unit-row"><label for="units">Distance and elevation units</label><select id="units"><option value="metric">Metric · km / m</option><option value="imperial">Imperial · mi / ft</option></select></div>
+          <div class="route-stats"><div><small>DISTANCE</small><b id="distance">—</b></div><div><small>GAIN / LOSS</small><b id="gain">—</b></div><button id="clear-route" title="Clear route" disabled>×</button></div>
+          <div class="elevation-wrap">
+            <div class="elevation-title"><span>Elevation profiles</span><small id="elevation-note" role="status">Add route points</small></div>
+            <canvas id="profile" height="132" tabindex="0" aria-label="Elevation profiles for all routes. Use arrow keys to move the distance cursor." aria-describedby="profile-readout"></canvas>
+            <output id="profile-readout" aria-live="polite"></output>
+            <button id="retry-elevation" type="button" class="text-button" hidden>Retry elevation</button>
+          </div>
+          <div class="route-data-export-row"><button id="export-route-json" class="text-button route-data-export" type="button">Export TrailMap route · JSON</button><button id="export-route-gpx" class="text-button route-data-export" type="button">Export GPS track · GPX</button></div>
+        </div>
+        <section class="pin-tools" aria-labelledby="pin-heading">
+          <div class="section-heading"><h2 id="pin-heading">Map pins</h2></div>
+          <label for="pin-select">Pin</label>
+          <select id="pin-select"><option value="">New pin</option></select>
+          <label for="pin-name">Name</label>
+          <input id="pin-name" maxlength="80" autocomplete="off" placeholder="Optional name">
+          <label for="pin-icon">Icon</label>
+          <select id="pin-icon"></select>
+          <div class="pin-actions">
+            <button id="delete-pin" type="button" class="text-button" hidden>Delete pin</button>
+          </div>
+          <details class="pin-coordinates">
+            <summary>Enter coordinates</summary>
+            <form id="pin-coordinate-form">
+              <label for="pin-coordinate">Latitude, longitude</label>
+              <input id="pin-coordinate" autocomplete="off" placeholder="38.9, −120.1" required>
+              <button class="text-button" type="submit">Set pin location</button>
+              <output id="pin-message" role="status"></output>
+            </form>
+          </details>
+        </section>
+        <div class="sidebar-bottom"><button class="export-button" id="export-btn"><span>⇧</span> Export geospatial PDF <span class="export-arrow">↗</span></button><p>Online export · Opens offline in TrailMap</p></div>
+      </aside>
+      <section class="map-region"><div id="map" aria-label="Offline regional map"></div>
+        <div class="map-controls lab-map-controls" role="group" aria-label="Map camera">
+          <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="north-up" type="button" title="North up" aria-label="North up"><span id="lab-compass" aria-hidden="true">↑</span></button>
+          <button id="rotate-left" type="button" title="Rotate left" aria-label="Rotate left">↶</button>
+          <button id="rotate-right" type="button" title="Rotate right" aria-label="Rotate right">↷</button>
+          <button id="lab-camera-toggle" type="button" aria-label="Move map" aria-expanded="false" aria-controls="lab-camera-pad" title="Move map">✥</button>
+        </div>
+        <div class="lab-camera-pad" id="lab-camera-pad" hidden role="group" aria-label="Move map">
+          <button type="button" class="lab-pan-north" data-map-pan="0,-120" aria-label="Pan up">↑</button>
+          <button type="button" class="lab-pan-west" data-map-pan="-120,0" aria-label="Pan left">←</button>
+          <button type="button" class="lab-frame" id="lab-frame" aria-label="Frame current map" title="Frame current map">◎</button>
+          <button type="button" class="lab-pan-east" data-map-pan="120,0" aria-label="Pan right">→</button>
+          <button type="button" class="lab-pan-south" data-map-pan="0,120" aria-label="Pan down">↓</button>
+        </div>
+        <button class="layer-menu-button" id="layer-menu-button" title="Map layers" aria-expanded="false">▱ <span>Layers</span></button>
+        <section class="map-layer-menu hidden" id="map-layer-menu" aria-label="Map layers">
+          <div class="layer-menu-title"><b>Map layers</b><button id="close-layer-menu" type="button" aria-label="Close map layers">×</button></div>
+          <label class="map-layer-choice"><span><b>Labels</b><small>Peaks, trails, campsites, services, lakes and rivers</small></span><input id="labels-layer-toggle" type="checkbox" checked></label>
+          <label class="map-layer-choice"><span><b>Topo Lines</b><small id="contour-layer-note">20 m · 100 m index lines</small></span><input id="contours-layer-toggle" type="checkbox" checked></label>
+          <label class="map-layer-choice"><span><b>Smooth close-zoom hillshade</b><small>Fade coarse shading while keeping topo lines.</small></span><input id="terrain-fade-toggle" type="checkbox" checked></label>
+          <label class="map-layer-choice lab-relief-choice"><span><b>Close-up relief</b><small>Compare shading styles without extra map data.</small></span><select id="terrain-relief-style"><option value="balanced">Balanced fade</option><option value="soft">Soft contrast</option><option value="contours">Contours first</option></select></label>
+          <label class="map-layer-choice"><span><b>3D terrain preview</b><small>View only. Editing and export return to 2D.</small></span><input id="terrain-3d-toggle" type="checkbox" disabled></label>
+          <label id="terrain-pitch-control" class="terrain-pitch-control" hidden>Tilt <input id="terrain-pitch" type="range" min="0" max="55" value="45"></label>
+          <p class="layer-menu-footnote" id="layer-menu-footnote">Offline Tahoe vector layers</p>
+        </section>
+        <button class="probe-button" id="probe-tool" title="Probe map and copy coordinates" aria-pressed="false">⌖ <span>Probe</span></button>
+        <div class="probe-banner hidden" id="probe-banner">Probe mode · click the map for feature details and coordinates <button id="stop-probe">Done</button></div>
+        <div class="map-top-left"><span class="map-pill"><i></i> TOPOGRAPHIC</span><span class="scale-label" id="scale-label">OFFLINE REGION DATA</span></div>
+        <div class="lab-route-rail" role="group" aria-label="Route tools">
+          <button id="undo-route" class="lab-map-action" type="button" aria-label="Undo route edit" title="Undo route edit" disabled>↶</button>
+          <button id="add-waypoint" class="lab-map-action" type="button" aria-label="Add point" aria-pressed="false">＋ Point</button>
+          <button id="add-pin" class="lab-map-action" type="button" aria-label="Place pin" aria-pressed="false">Pin</button>
+          <button id="routing-mode" class="lab-map-action lab-routing-mode" type="button" aria-label="Routing mode: Magnet" aria-pressed="true">Magnet</button>
+        </div>
+        <div class="placement-banner hidden" id="placement-banner"><span id="placement-message">Double-click or double-tap the map to place a point.</span><button id="cancel-placement" type="button">Cancel</button></div>
+        <div class="map-bottom-left"><span class="attribution">Topo and PAD-US © USGS · Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></span></div>
+        <div class="map-bottom-right"><button class="print-button" id="print-area"><span>▣</span> Export map area</button></div>
+        <section class="print-overlay hidden" id="print-overlay" aria-labelledby="export-title">
+          <header class="export-toolbar">
+            <div><h2 id="export-title">Export map area</h2><p id="export-help">Drag the box or its corners. The PDF includes route lines and map pins.</p></div>
+            <button id="cancel-print" type="button" aria-label="Close export">×</button>
+          </header>
+          <div class="export-frame" id="export-frame">
+            <button class="export-move" type="button" data-edge="move" aria-label="Move export area" aria-describedby="export-help">Selected area</button>
+            <button class="export-handle" type="button" data-edge="nw" aria-label="Resize top left corner"></button>
+            <button class="export-handle" type="button" data-edge="ne" aria-label="Resize top right corner"></button>
+            <button class="export-handle" type="button" data-edge="sw" aria-label="Resize bottom left corner"></button>
+            <button class="export-handle" type="button" data-edge="se" aria-label="Resize bottom right corner"></button>
+          </div>
+          <footer class="export-toolbar export-footer">
+            <label class="export-option">Letter page <select id="pdf-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
+            <button class="export-download" id="download-geopdf" type="button">Download GeoPDF</button>
+            <p class="export-status" id="export-status" role="status"></p>
+          </footer>
+        </section>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+  <script src="../src/services/elevation.js"></script>
+  <script src="../src/services/routing.js"></script>
+  <script src="./app.js"></script>
+  <script src="./navigation.js"></script>
+</body>
+</html>

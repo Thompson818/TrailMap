@@ -1,0 +1,91 @@
+{
+  "scope": "Five validated Yosemite pilot source-route geometries; not a complete Yosemite route catalog and not consumer hike products.",
+  "methodology": {
+    "distance": "Geodesic length computed in the original pilot from assembled Waymarked/OSM main route geometry in WGS84.",
+    "elevation_profile": "Waymarked Trails way-elevation research endpoint, simplify=100, assembled in route order and smoothed with a centered three-sample moving average.",
+    "gain": "Cumulative positive ascent in the stated one-way direction. Reverse the direction and gain/loss swap.",
+    "caution": "Research estimate only. DEM smoothing, resolution, route direction, and route scope materially change cumulative gain. Production profiles should be sampled from TrailMap pinned terrain/DEM rather than copied from this endpoint."
+  },
+  "units": {
+    "distance_km": "kilometers",
+    "distance_mi": "miles",
+    "gain_m": "meters",
+    "gain_ft": "feet",
+    "loss_m": "meters",
+    "loss_ft": "feet"
+  },
+  "routes": [
+    {
+      "relation": 6451906,
+      "name": "Mist Trail",
+      "direction": "Happy Isles → Nevada Fall area",
+      "distance_km": 4.253,
+      "distance_mi": 2.642690863,
+      "gain_m": 625.8333333333333,
+      "gain_ft": 2053.2590333333333,
+      "loss_m": 33.33333333333326,
+      "loss_ft": 109.36133333333308,
+      "min_elevation_m": 1248,
+      "max_elevation_m": 1847,
+      "points": 49
+    },
+    {
+      "relation": 16315186,
+      "name": "Half Dome Trail",
+      "elevation_status": "rejected",
+      "elevation_note": "Historical estimates only. Sampled maximum 2385 m conflicts with the Half Dome summit elevation of about 2694 m. Do not use this profile or gain for publication.",
+      "direction": "JMT junction → Half Dome summit",
+      "distance_km": 3.225,
+      "distance_mi": 2.0039214750000003,
+      "gain_m": 258.8333333333335,
+      "gain_ft": 849.1907533333339,
+      "loss_m": 36.333333333333485,
+      "loss_ft": 119.20385333333383,
+      "min_elevation_m": 2133,
+      "max_elevation_m": 2385,
+      "points": 34
+    },
+    {
+      "relation": 16759394,
+      "name": "Clouds Rest Trail",
+      "direction": "Tenaya Lake → JMT/Sunrise Creek junction",
+      "distance_km": 15.177,
+      "distance_mi": 9.430547666999999,
+      "gain_m": 623.666666666667,
+      "gain_ft": 2046.1505466666677,
+      "loss_m": 904.166666666667,
+      "loss_ft": 2966.4261666666675,
+      "min_elevation_m": 2210,
+      "max_elevation_m": 2965,
+      "points": 155
+    },
+    {
+      "relation": 14418361,
+      "name": "Upper Yosemite Fall Trail",
+      "direction": "Valley floor → upper trail endpoint",
+      "distance_km": 5.296,
+      "distance_mi": 3.2907808160000003,
+      "gain_m": 807.5,
+      "gain_ft": 2649.2783,
+      "loss_m": 256.0,
+      "loss_ft": 839.89504,
+      "min_elevation_m": 1228,
+      "max_elevation_m": 2023,
+      "points": 57
+    },
+    {
+      "relation": 1244828,
+      "name": "John Muir Trail",
+      "direction": "Happy Isles/Yosemite → Mount Whitney",
+      "distance_km": 336.6,
+      "distance_mi": 209.15347860000003,
+      "gain_m": 14982.666666666686,
+      "gain_ft": 49155.73210666673,
+      "loss_m": 12173.166666666664,
+      "loss_ft": 39938.21212666666,
+      "min_elevation_m": 1248,
+      "max_elevation_m": 4345,
+      "points": 3425
+    }
+  ]
+}

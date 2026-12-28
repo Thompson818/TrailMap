@@ -1,0 +1,56 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "F1A7347C-DC8F-4B61-B0E9-EEA4FEE6BC45",
+        "deviceName" : "iPhone 15 Pro",
+        "exportedFileName" : "B9E8A229-0822-4C12-9F19-614F56D8AB6C.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Location promoted library_0_ACD38184-0ABC-4DA5-8005-3FA8184A7B41.png",
+        "timestamp" : 1798225534.538
+      }
+    ],
+    "testIdentifier" : "TrailMapUITests/testLibraryAlphabeticalAndLocationPromotion()",
+    "testIdentifierURL" : "test://com.apple.xcode/TrailMap/TrailMapUITests/TrailMapUITests/testLibraryAlphabeticalAndLocationPromotion"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "F1A7347C-DC8F-4B61-B0E9-EEA4FEE6BC45",
+        "deviceName" : "iPhone 15 Pro",
+        "exportedFileName" : "751DD3BB-E9FC-4192-A11D-DACFA5912948.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "North-up and zoom_0_C64956BD-5F03-40E1-8574-D71E0651478A.png",
+        "timestamp" : 1798225666.8
+      }
+    ],
+    "testIdentifier" : "TrailMapUITests/testRotationAndScale()",
+    "testIdentifierURL" : "test://com.apple.xcode/TrailMap/TrailMapUITests/TrailMapUITests/testRotationAndScale"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "F1A7347C-DC8F-4B61-B0E9-EEA4FEE6BC45",
+        "deviceName" : "iPhone 15 Pro",
+        "exportedFileName" : "FB7F0C5F-FE14-4B5B-A32F-41AE2ECB5263.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Landscape map viewer_0_8377EA31-09F3-4F67-AF0F-88D673C7A728.png",
+        "timestamp" : 1798225698.018
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "F1A7347C-DC8F-4B61-B0E9-EEA4FEE6BC45",
+        "deviceName" : "iPhone 15 Pro",
+        "exportedFileName" : "197D9E55-F50E-4197-BB7E-E51041F5A770.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Portrait map viewer_0_E9D36F54-26B2-4A63-85AC-4E27A86B8505.png",
+        "timestamp" : 1798225692.569
+      }
+    ],
+    "testIdentifier" : "TrailMapUITests/testViewerControlsAndSwitch()",
+    "testIdentifierURL" : "test://com.apple.xcode/TrailMap/TrailMapUITests/TrailMapUITests/testViewerControlsAndSwitch"
+  }
+]

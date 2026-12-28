@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "id": "tahoe-desolation",
+  "name": "Tahoe / Desolation",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -120.455,
+      38.71,
+      -119.915,
+      39.15
+    ],
+    "note": "Expanded Round-5 footprint shared by base and contours. Advertised footprint per spec coverage contract.",
+    "bufferKm": 2
+  },
+  "gatewayFixtures": [
+    {
+      "name": "Glen Alpine Trailhead",
+      "lon": -120.0819,
+      "lat": 38.8775
+    },
+    {
+      "name": "Emerald Bay",
+      "lon": -120.1096,
+      "lat": 38.9542
+    },
+    {
+      "name": "Echo Lakes",
+      "lon": -120.0434,
+      "lat": 38.8431
+    },
+    {
+      "name": "Mt Tallac",
+      "lon": -120.0989,
+      "lat": 38.906
+    }
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 13
+    },
+    "contours": {
+      "min": 9,
+      "max": 15
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true
+  },
+  "sources": {
+    "osm": {
+      "type": "pbf",
+      "url": "https://download.geofabrik.de/north-america/us/california-latest.osm.pbf",
+      "snapshot": "build/tahoe-dev/california.osm.pbf",
+      "attribution": "\u00a9 OpenStreetMap contributors",
+      "license": "ODbL"
+    },
+    "usfsTrails": {
+      "type": "geojson",
+      "url": "https://services9.arcgis.com/5rkKDrGuFJxI7V5b/arcgis/rest/services/USFS_National_Forest_System_Trails/FeatureServer/0",
+      "snapshot": "build/tahoe-dev/usfs-trails.geojson",
+      "attribution": "USDA Forest Service trails"
+    },
+    "dem": {
+      "type": "3dep-image-server",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+      "snapshot": "build/tahoe-dev/3dep.tif",
+      "note": "Legacy snapshot covers only the OLD extent; use terrarium source for the expanded footprint",
+      "attribution": "USGS 3DEP"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen Terrarium"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_tahoe_pmtiles.py",
+      "args": [
+        "--osm",
+        "{build}/tahoe-dev/california.osm.pbf",
+        "--output",
+        "{build}/tahoe-pmtiles-expanded"
+      ],
+      "artifact": "{build}/tahoe-pmtiles-expanded/base.pmtiles",
+      "notes": "requires python-osmium; retains legacy PBF clip path"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/tahoe-terrain-expanded",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "13",
+        "--name",
+        "TrailMap Tahoe terrain"
+      ],
+      "artifact": "{build}/tahoe-terrain-expanded/terrain.pmtiles",
+      "notes": "Terrarium-sourced so the full expanded footprint is covered (legacy 3dep.tif only covers the old extent). Round-5 artifact already built."
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--download",
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/tahoe-contours/contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "9",
+        "--max-zoom",
+        "15"
+      ],
+      "artifact": "{build}/tahoe-contours/contours.pmtiles",
+      "notes": "Round-5 shipped contours.pmtiles already matches this contract"
+    },
+    "places": {
+      "script": "build_tahoe_places.py",
+      "args": [
+        "--work",
+        "{build}/tahoe-pmtiles-expanded/work",
+        "--output",
+        "{build}/tahoe-places/places.sqlite"
+      ],
+      "artifacts": [
+        "{build}/tahoe-places/places.sqlite"
+      ],
+      "requires": "base staging work dir present"
+    },
+    "routing": {
+      "script": "build_tahoe_development.py",
+      "args": [
+        "--osm",
+        "{build}/tahoe-dev/california.osm.pbf",
+        "--dem",
+        "{build}/tahoe-dev/3dep.tif",
+        "--dem-metadata",
+        "{build}/tahoe-dev/3dep-source.json",
+        "--output",
+        "{build}/tahoe-dev-graph"
+      ],
+      "artifacts": [
+        "{build}/tahoe-dev-graph/graph.json"
+      ],
+      "notes": "graph.json -> graph.sqlite compaction happens via compact_tahoe_pack.py (legacy small-extent contract); full expanded-extent regeneration is a documented follow-up",
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "file": "external-samples/longhikes/john-muir.gpx",
+  "releaseFile": "external-samples/longhikes/release.txt",
+  "recordFile": "external-samples/longhikes/trail.toml",
+  "license": "ODbL-1.0",
+  "attribution": "OpenStreetMap contributors (ODbL)",
+  "trackPointCount": 6874,
+  "trackSegmentCount": 94,
+  "withinSegmentLengthMeters": 328977.25,
+  "endpointConnectivity": {
+    "componentCount": 1,
+    "largestComponentSegmentCount": 94,
+    "degreeOneEndpointCount": 2,
+    "branchEndpointCount": 0
+  },
+  "fileOrder": {
+    "consecutiveSegmentsTouchingWithin1m": 25,
+    "consecutiveBoundaryCount": 93,
+    "nonTouchingBoundaryCount": 68,
+    "largestFileOrderGapsMeters": [
+      168327.57,
+      151504.02,
+      147025.02,
+      139767.21,
+      124150.29
+    ]
+  },
+  "interpretation": "The GPX is a connected set of 94 OSM way fragments, but it is not serialized as one ordered navigation track; an importer must chain and orient fragments before using it as a route."
+}
