@@ -22,6 +22,7 @@ COMMON = [
     "TrailMap/RouteModels.swift",
     "TrailMap/TahoeRouting.swift",
     "TrailMap/RouteBundle.swift",
+    "TrailMap/IncludedRouteCatalog.swift",
 ]
 
 
@@ -53,6 +54,7 @@ def fast(artifacts, cache):
     jobs = [
         ("route-bundle", "Tests/RouteBundleSmoke.swift", [str(artifacts / "smoke.trailmaproute")]),
         ("tahoe-routing", "Tests/TahoeRoutingSmoke.swift", ["TrailMap/TahoeDevelopment", str(artifacts)]),
+        ("included-routes", "Tests/IncludedRouteCatalogSmoke.swift", ["TestFixtures/routes.sqlite"]),
     ]
     toolchain = subprocess.check_output(["xcrun", "swiftc", "--version"], timeout=15)
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], timeout=15)

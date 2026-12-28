@@ -57,7 +57,15 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
             TabView(selection: $tab) {
                 LibraryScreen(showOfflinePacks: { showOfflinePacks = true },
                               openInNavigate: openInNavigate, openInCreate: openInCreate, editRoute: editRoute,
-                              navigateRoute: openSavedRouteInNavigate)
+                              navigateRoute: openSavedRouteInNavigate,
+                              removeMap: { map in
+                                  if map.checksum?.hasPrefix("pack:") == true,
+                                     let pack = packStore.packs.first(where: { $0.id == map.regionID }) {
+                                      packStore.remove(pack)
+                                  } else {
+                                      library.delete(map)
+                                  }
+                              })
                     .tabItem { Label("Library", systemImage: "books.vertical") }
                     .tag(AppTab.library)
                 Group {
@@ -118,9 +126,16 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
             .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
                 library.refreshFreshness()
             }
+            .onChange(of: packStore.packs, initial: true) { _, packs in
+                RegionMapRegistry.registerBuiltIns()
+                packStore.refreshRegisteredSources()
+                library.syncInstalledPacks(packs)
+            }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active {
                     RegionMapRegistry.registerBuiltIns()
+                    packStore.refreshRegisteredSources()
+                    library.syncInstalledPacks(packStore.packs)
                     library.registerBundledTahoe()
                     library.registerBundledGlacier()
                     library.scanImportFolder()
@@ -209,77 +224,147 @@ private struct NavigateBottomSafeAreaKey: PreferenceKey {
     }
 }
 
-/// Searchable route picker used by Navigate. The caller supplies only routes
-/// overlapping the visible map; this view owns search, empty states, selection
-/// chrome, and select-and-dismiss behavior.
+private struct NavigationRouteChoice: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let distanceMeters: Double?
+    let gainMeters: Double?
+    let customRoute: TrailRoute?
+    let includedRoute: IncludedRouteSummary?
+}
+
+private enum RouteDistanceFilter: String, CaseIterable, Identifiable {
+    case any = "Any distance", short = "Under 5 km", medium = "5–15 km", long = "Over 15 km"
+    var id: String { rawValue }
+    func includes(_ value: Double?) -> Bool {
+        guard self != .any else { return true }
+        guard let value else { return false }
+        switch self { case .any: return true; case .short: return value < 5_000; case .medium: return (5_000...15_000).contains(value); case .long: return value > 15_000 }
+    }
+}
+
+private enum RouteGainFilter: String, CaseIterable, Identifiable {
+    case any = "Any gain", low = "Under 300 m", medium = "300–800 m", high = "Over 800 m"
+    var id: String { rawValue }
+    func includes(_ value: Double?) -> Bool {
+        guard self != .any else { return true }
+        guard let value else { return false }
+        switch self { case .any: return true; case .low: return value < 300; case .medium: return (300...800).contains(value); case .high: return value > 800 }
+    }
+}
+
+/// A compact searchable route list. Only trustworthy package metadata is
+/// filterable; difficulty and area remain absent until packages source them.
 private struct NavigationRoutePickerSheet: View {
-    let routes: [TrailRoute]
+    let routes: [NavigationRouteChoice]
     let selectedRouteID: String?
-    let onSelect: (TrailRoute) -> Void
+    let onSelect: (NavigationRouteChoice) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var distanceFilter = RouteDistanceFilter.any
+    @State private var gainFilter = RouteGainFilter.any
 
-    private var filteredRoutes: [TrailRoute] {
+    private var filteredRoutes: [NavigationRouteChoice] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return routes }
-        return routes.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        return routes.filter {
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
+                && distanceFilter.includes($0.distanceMeters)
+                && gainFilter.includes($0.gainMeters)
+        }
+    }
+
+    private func metric(_ route: NavigationRouteChoice) -> String? {
+        var values: [String] = []
+        if let distance = route.distanceMeters { values.append(String(format: "%.1f km", distance / 1000)) }
+        if let gain = route.gainMeters { values.append("+\(Int(gain.rounded()).formatted()) m") }
+        return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if routes.isEmpty {
-                    ContentUnavailableView("No routes on this map", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
-                                           description: Text("Routes that overlap the current map will appear here."))
-                } else if filteredRoutes.isEmpty {
-                    ContentUnavailableView("No matching routes", systemImage: "magnifyingglass",
-                                           description: Text("Try a different route name."))
-                } else {
-                    List(filteredRoutes) { route in
-                        Button {
-                            onSelect(route)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Label(route.name, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                                    .font(.body)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                Spacer(minLength: 12)
-                                if route.id == selectedRouteID {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(Palette.orange)
-                                        .accessibilityHidden(true)
-                                }
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Menu {
+                            Picker("Distance", selection: $distanceFilter) {
+                                ForEach(RouteDistanceFilter.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+                        } label: {
+                            Label(distanceFilter == .any ? "Distance" : distanceFilter.rawValue,
+                                  systemImage: "arrow.left.and.right")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(route.name)
-                        .accessibilityValue(route.id == selectedRouteID ? "Selected" : "")
-                        .accessibilityHint(route.id == selectedRouteID ? "Current route" : "Selects this route")
-                        .accessibilityIdentifier("navigate.route.\(route.id)")
-                        .accessibilityAddTraits(route.id == selectedRouteID ? .isSelected : [])
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("navigate.distanceFilter")
+
+                        Menu {
+                            Picker("Elevation gain", selection: $gainFilter) {
+                                ForEach(RouteGainFilter.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            Label(gainFilter == .any ? "Elevation gain" : gainFilter.rawValue,
+                                  systemImage: "mountain.2")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("navigate.gainFilter")
+
+                        if distanceFilter != .any || gainFilter != .any {
+                            Button("Clear") { distanceFilter = .any; gainFilter = .any }
+                                .buttonStyle(.bordered)
+                        }
+                    }.padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                Divider()
+                Group {
+                    if routes.isEmpty {
+                        ContentUnavailableView("No routes on this map", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                                               description: Text("Custom and included routes will appear here."))
+                    } else if filteredRoutes.isEmpty {
+                        ContentUnavailableView("No matching routes", systemImage: "magnifyingglass",
+                                               description: Text("Try a different search or clear a filter."))
+                    } else {
+                        List(filteredRoutes) { route in
+                            Button {
+                                onSelect(route)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: route.includedRoute == nil ? "point.topleft.down.to.point.bottomright.curvepath" : "map.fill")
+                                        .foregroundStyle(Palette.orange).frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(route.name).font(.body.weight(.medium)).lineLimit(1)
+                                        if let metric = metric(route) {
+                                            Text(metric + " · " + (route.includedRoute == nil ? "Custom" : "Included"))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        } else {
+                                            Text(route.includedRoute == nil ? "Custom" : "Included")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    if route.id == selectedRouteID {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.orange)
+                                    }
+                                }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(route.name)
+                            .accessibilityValue(route.id == selectedRouteID ? "Selected" : "")
+                            .accessibilityIdentifier("navigate.route.\(route.id)")
+                            .accessibilityAddTraits(route.id == selectedRouteID ? .isSelected : [])
+                        }.listStyle(.plain)
                     }
-                    .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Select route")
+            .navigationTitle("Select Route")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search routes")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.large])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .accessibilityIdentifier("navigate.routePickerSheet")
     }
 }
-
 private struct MapCreationScreen: View {
     @EnvironmentObject var library: MapLibrary
     let openMap: (MapRecord) -> Void
@@ -602,6 +687,7 @@ struct LibraryScreen: View {
     let openInCreate: (MapRecord) -> Void
     let editRoute: (TrailRoute) -> Void
     let navigateRoute: (TrailRoute) -> Bool
+    let removeMap: (MapRecord) -> Void
     @EnvironmentObject var library: MapLibrary
     @AppStorage("metricScale") private var metric = false
     @State private var importing = false
@@ -614,24 +700,36 @@ struct LibraryScreen: View {
     @State private var routeDetails: TrailRoute?
     @State private var deletingRoute: TrailRoute?
     @State private var shareItem: RouteShareItem?
+    @State private var expandedMaps: Set<UUID> = []
+    @State private var expandedRouteGroups: Set<String> = []
+    @State private var unassignedRoutesExpanded = false
+    @State private var includedBrowserMap: MapRecord?
+    private func routesLinked(to map: MapRecord) -> [TrailRoute] {
+        library.routes.filter { library.linkedMap(for: $0)?.id == map.id }
+    }
+    private func routeMatchesSearch(_ route: TrailRoute) -> Bool {
+        search.isEmpty || route.name.localizedCaseInsensitiveContains(search)
+    }
     private var visible: [MapRecord] {
-        library.sortedMaps.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        library.sortedMaps.filter { map in
+            guard !search.isEmpty else { return true }
+            if map.name.localizedCaseInsensitiveContains(search) { return true }
+            if routesLinked(to: map).contains(where: routeMatchesSearch) { return true }
+            return library.includedRouteSummaries(for: map).contains { $0.name.localizedCaseInsensitiveContains(search) }
+        }
     }
     /// Routes linked to `map`, sorted by name and filtered by the search field.
     private func routesFor(_ map: MapRecord) -> [TrailRoute] {
-        library.routes
-            .filter { library.linkedMap(for: $0)?.id == map.id }
-            .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        routesLinked(to: map)
+            .filter { search.isEmpty || map.name.localizedCaseInsensitiveContains(search) || routeMatchesSearch($0) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
-    /// Routes with no installed linked map, plus routes whose map is hidden by
-    /// the current search filter, so nothing silently disappears.
-    private var otherRoutes: [TrailRoute] {
-        let visibleIDs = Set(visible.map(\.id))
-        return library.routes
+    /// Custom routes with no association or whose installed map/package is missing.
+    private var unassignedRoutes: [TrailRoute] {
+        library.routes
             .filter { route in
                 guard let linked = library.linkedMap(for: route) else { return true }
-                return !visibleIDs.contains(linked.id)
+                return !library.maps.contains(where: { $0.id == linked.id })
             }
             .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -676,8 +774,9 @@ struct LibraryScreen: View {
                                 .padding(24).background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
                                 .padding(.top, 24)
                         } else {
-                            TextField("Search maps", text: $search)
+                            TextField("Search maps and routes", text: $search)
                                 .padding(12).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+                                .accessibilityIdentifier("library.search")
                             let nearby = visible.filter { library.isAtLocation($0) }
                             let other = visible.filter { !library.isAtLocation($0) }
                             if !nearby.isEmpty {
@@ -685,19 +784,18 @@ struct LibraryScreen: View {
                                     .font(.headline).foregroundStyle(Palette.orange)
                                 ForEach(nearby) { map in
                                     mapRow(map, nearby: true)
-                                    routeRows(for: map)
+                                    if expandedMaps.contains(map.id) || !search.isEmpty { routeRows(for: map) }
                                 }
                             }
                             if !other.isEmpty {
                                 Text("Library").font(.headline)
                                 ForEach(other) { map in
                                     mapRow(map, nearby: false)
-                                    routeRows(for: map)
+                                    if expandedMaps.contains(map.id) || !search.isEmpty { routeRows(for: map) }
                                 }
                             }
-                            if !otherRoutes.isEmpty {
-                                Text("Other routes").font(.headline)
-                                ForEach(otherRoutes) { route in routeRow(route) }
+                            if !unassignedRoutes.isEmpty {
+                                unassignedRoutesSection
                             }
                         }
                     }.padding(20)
@@ -725,10 +823,14 @@ struct LibraryScreen: View {
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
              .confirmationDialog("Delete map?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-                Button("Delete map", role: .destructive) { if let map = deleting { library.delete(map) }; deleting = nil }
+                Button("Delete map", role: .destructive) { if let map = deleting { removeMap(map) }; deleting = nil }
                 Button("Cancel", role: .cancel) { deleting = nil }
             } message: {
-                Text("Delete \(deleting?.name ?? "this map")? The imported map and its local cache will be removed.")
+                if deleting?.checksum?.hasPrefix("pack:") == true {
+                    Text("Delete \(deleting?.name ?? "this map")? Included package routes will be removed with it. Your custom routes will be preserved and relink if the package is installed again.")
+                } else {
+                    Text("Delete \(deleting?.name ?? "this map")? The imported map and its local cache will be removed. Custom routes will be preserved.")
+                }
             }
             .confirmationDialog("Delete route?", isPresented: Binding(get: { deletingRoute != nil }, set: { if !$0 { deletingRoute = nil } }), titleVisibility: .visible) {
                 Button("Delete route", role: .destructive) { if let route = deletingRoute { library.deleteRoute(route) }; deletingRoute = nil }
@@ -810,14 +912,102 @@ struct LibraryScreen: View {
             .sheet(item: $shareItem) { item in
                 ActivityShareSheet(url: item.url) { shareItem = nil }
             }
+            .sheet(item: $includedBrowserMap) { map in
+                let summaries = library.includedRouteSummaries(for: map)
+                NavigationRoutePickerSheet(routes: summaries.map {
+                    NavigationRouteChoice(id: $0.typedID, name: $0.name,
+                                          distanceMeters: $0.distanceMeters, gainMeters: $0.gainMeters,
+                                          customRoute: nil, includedRoute: $0)
+                }, selectedRouteID: nil) { choice in
+                    guard let summary = choice.includedRoute, let regionID = map.regionID,
+                          let route = summary.trailRoute(regionID: regionID, revision: library.includedCatalog(for: map)?.revision) else { return }
+                    _ = navigateRoute(route)
+                }
+                .preferredColorScheme(.dark)
+            }
         }
     }
-    /// Routes belonging to a map, indented beneath its row.
+    private func routeGroupHeader(_ title: String, count: Int, key: String, systemImage: String) -> some View {
+        let expanded = expandedRouteGroups.contains(key)
+        return Button {
+            if expanded { expandedRouteGroups.remove(key) } else { expandedRouteGroups.insert(key) }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: systemImage).foregroundStyle(Palette.orange).frame(width: 20)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                Text("\(count)").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
+                Spacer()
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Palette.secondary)
+            }
+            .padding(.horizontal, 10).frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("library.routeGroup.\(key)")
+    }
+
+    /// Routes belonging to a map, hidden behind collapsed Custom and Included groups.
     private func routeRows(for map: MapRecord) -> some View {
-        ForEach(routesFor(map)) { route in
-            routeRow(route).padding(.leading, 28)
+        let custom = routesFor(map)
+        let included = library.includedRouteSummaries(for: map)
+            .filter { search.isEmpty || map.name.localizedCaseInsensitiveContains(search) || $0.name.localizedCaseInsensitiveContains(search) }
+        let customKey = "custom-\(map.id.uuidString)"
+        let includedKey = "included-\(map.id.uuidString)"
+        return VStack(alignment: .leading, spacing: 5) {
+            if !custom.isEmpty {
+                routeGroupHeader("Custom Routes", count: custom.count, key: customKey, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                if expandedRouteGroups.contains(customKey) || !search.isEmpty {
+                    ForEach(custom) { route in routeRow(route).padding(.leading, 28) }
+                }
+            }
+            if !included.isEmpty {
+                routeGroupHeader("Included Routes", count: included.count, key: includedKey, systemImage: "map.fill")
+                if expandedRouteGroups.contains(includedKey) || !search.isEmpty {
+                    Button { includedBrowserMap = map } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(Palette.orange).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Browse included routes").font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
+                                Text("Search and filter package routes").font(.caption).foregroundStyle(Palette.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 28)
+                    .accessibilityIdentifier("library.browseIncluded.\(map.id.uuidString)")
+                }
+            }
         }
     }
+
+    private var unassignedRoutesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { unassignedRoutesExpanded.toggle() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "map").foregroundStyle(.orange).frame(width: 20)
+                    Text("Unassigned Routes").font(.headline).foregroundStyle(Palette.text)
+                    Text("\(unassignedRoutes.count)").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
+                    Spacer()
+                    Image(systemName: unassignedRoutesExpanded ? "chevron.up" : "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Palette.secondary)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Unassigned Routes, \(unassignedRoutes.count)")
+            .accessibilityValue(unassignedRoutesExpanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("library.unassignedRoutes.header")
+            if unassignedRoutesExpanded || !search.isEmpty {
+                ForEach(unassignedRoutes) { route in routeRow(route) }
+            }
+        }.padding(.top, 6)
+    }
+
     private func routeRow(_ route: TrailRoute) -> some View {
         Button { routeDetails = route } label: {
             HStack(spacing: 12) {
@@ -850,6 +1040,7 @@ struct LibraryScreen: View {
                 }.accessibilityLabel("Actions for route \(route.name)")
             }.padding(10).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }.buttonStyle(.plain)
+        .accessibilityIdentifier("library.route.\(route.id)")
     }
     private func mapRow(_ map: MapRecord, nearby: Bool) -> some View {
         HStack(spacing: 12) {
@@ -867,6 +1058,22 @@ struct LibraryScreen: View {
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
+            let customCount = routesLinked(to: map).count
+            let includedCount = library.includedRouteSummaries(for: map).count
+            if customCount + includedCount > 0 {
+                Button {
+                    if expandedMaps.contains(map.id) { expandedMaps.remove(map.id) } else { expandedMaps.insert(map.id) }
+                } label: {
+                    Image(systemName: expandedMaps.contains(map.id) ? "chevron.down" : "chevron.right")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Palette.secondary)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((expandedMaps.contains(map.id) ? "Hide routes for " : "Show routes for ") + map.name)
+                .accessibilityValue(expandedMaps.contains(map.id) ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("library.mapRoutes.\(map.id.uuidString)")
+            }
             Menu {
                 Button("Open in Navigate", systemImage: "location") { openInNavigate(map) }
                 Button("Open in Create", systemImage: "map") { openInCreate(map) }
@@ -878,6 +1085,7 @@ struct LibraryScreen: View {
             }.accessibilityLabel("Actions for \(map.name)")
         }
         .padding(12)
+        .accessibilityIdentifier("library.map.\(map.id.uuidString)")
         .background(nearby ? Palette.orange.opacity(0.19) : Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(nearby ? Palette.orange : .clear, lineWidth: 1))
     }
@@ -986,7 +1194,10 @@ private struct TahoePlacePicker: View {
             }
             .padding(.horizontal, 16).frame(minHeight: 48)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(place.name)
+        .accessibilityHint(place.kind ?? "Place")
     }
 }
 
@@ -1447,9 +1658,28 @@ struct ActiveMap: View {
         return library.routesOverlapping(map)
     }
 
+    private var navigationRouteChoices: [NavigationRouteChoice] {
+        guard !isPreview else { return [] }
+        let custom = overlappingNavigationRoutes.map {
+            NavigationRouteChoice(id: $0.id, name: $0.name,
+                                  distanceMeters: $0.summaryDistanceMeters, gainMeters: $0.summaryGainMeters,
+                                  customRoute: $0, includedRoute: nil)
+        }
+        let included = library.includedRouteSummaries(for: map).map {
+            NavigationRouteChoice(id: $0.typedID, name: $0.name,
+                                  distanceMeters: $0.distanceMeters, gainMeters: $0.gainMeters,
+                                  customRoute: nil, includedRoute: $0)
+        }
+        return (custom + included).sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
     private var activeNavigationRoute: TrailRoute? {
         guard !isPreview, let activeRouteID = library.activeRouteID else { return nil }
         return overlappingNavigationRoutes.first { $0.id == activeRouteID }
+            ?? library.includedTrailRoute(typedID: activeRouteID)
     }
 
     private var navigationOverlay: [CanvasRouteSegment] {
@@ -1488,10 +1718,12 @@ struct ActiveMap: View {
         commands.view?.frameRoute(navigationRouteCoordinates, bottomInset: navigationFrameBottomInset)
     }
 
-    private func selectNavigationRoute(_ route: TrailRoute) {
-        guard overlappingNavigationRoutes.contains(where: { $0.id == route.id }) else { return }
-        library.activeRouteID = route.id
+    private func selectNavigationRoute(_ choice: NavigationRouteChoice) {
+        guard navigationRouteChoices.contains(where: { $0.id == choice.id }) else { return }
+        guard choice.customRoute != nil || choice.includedRoute?.trailRoute(regionID: map.regionID ?? "", revision: library.includedCatalog(for: map)?.revision) != nil else { return }
+        library.activeRouteID = choice.id
         navigationScrubDistance = nil
+        setRouteBlockExpanded(false)
         guard !navigationRouteCoordinates.isEmpty else { return }
         if commands.view != nil {
             pendingActiveRouteFrame = false
@@ -1736,14 +1968,14 @@ struct ActiveMap: View {
                             presenting: leavePrompt) { prompt in
             switch prompt {
             case .close:
-                Button("Save and close", systemImage: "square.and.arrow.down") { confirmLeave(save: true) }
-                Button("Discard unsaved changes", systemImage: "trash", role: .destructive) { confirmLeave(save: false) }
-                Button("Delete all points and pins", systemImage: "trash.fill", role: .destructive) { deleteAllPointsAndPins() }
+                Button("Save and close") { confirmLeave(save: true) }
+                Button("Discard unsaved changes", role: .destructive) { confirmLeave(save: false) }
+                Button("Delete all points and pins", role: .destructive) { deleteAllPointsAndPins() }
             case .switchMap:
-                Button("Save and switch", systemImage: "square.and.arrow.down") { confirmLeave(save: true) }
-                Button("Discard current route", systemImage: "trash", role: .destructive) { confirmLeave(save: false) }
+                Button("Save and switch") { confirmLeave(save: true) }
+                Button("Discard current route", role: .destructive) { confirmLeave(save: false) }
             }
-            Button("Keep editing", role: .cancel) { leavePrompt = nil }
+            Button("Keep editing") { leavePrompt = nil }
         } message: { prompt in
             switch prompt {
             case .close:
@@ -2187,14 +2419,24 @@ struct ActiveMap: View {
             showRoutePicker = true
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                Image(systemName: activeNavigationRoute == nil ? "magnifyingglass" : "point.topleft.down.to.point.bottomright.curvepath")
                     .foregroundStyle(Palette.orange)
                     .accessibilityHidden(true)
-                Text(activeNavigationRoute?.name ?? "Select route")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(Palette.text)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(activeNavigationRoute?.name ?? "Search routes")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(Palette.text)
+                    if let route = activeNavigationRoute,
+                       let distance = route.summaryDistanceMeters {
+                        let gain = route.summaryGainMeters
+                        Text(String(format: "%.1f km", distance / 1000) + (gain.map { " · +\(Int($0.rounded()).formatted()) m" } ?? ""))
+                            .font(.caption2)
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.up")
                     .font(.caption2.weight(.bold))
@@ -2206,13 +2448,13 @@ struct ActiveMap: View {
             .pillGlass()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(activeNavigationRoute?.name ?? "Select route")
+        .accessibilityLabel(activeNavigationRoute?.name ?? "Search routes")
         .accessibilityValue(activeNavigationRoute?.name ?? "No route selected")
         .accessibilityHint("Search and choose a route overlapping this map")
         .accessibilityIdentifier("navigate.routePicker")
         .sheet(isPresented: $showRoutePicker) {
-            NavigationRoutePickerSheet(routes: overlappingNavigationRoutes,
-                                       selectedRouteID: activeNavigationRoute?.id,
+            NavigationRoutePickerSheet(routes: navigationRouteChoices,
+                                       selectedRouteID: library.activeRouteID,
                                        onSelect: selectNavigationRoute)
                 .preferredColorScheme(.dark)
         }
@@ -2269,46 +2511,74 @@ struct ActiveMap: View {
         }
     }
 
-    private var navigateRouteBlock: some View {
-        VStack(spacing: routeBlockExpanded ? 8 : 1) {
-            Button { setRouteBlockExpanded(!routeBlockExpanded) } label: {
-                // The visible grabber stays small and close to the route pill;
-                // its full-width 34 pt strip remains a generous hit target.
-                Capsule()
-                    .fill(.white.opacity(0.42))
-                    .frame(width: 30, height: 4)
-                    .padding(.bottom, 2)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .bottom)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .simultaneousGesture(routeBlockDragGesture)
-            .accessibilityLabel(routeBlockExpanded ? "Collapse route details" : "Expand route details")
-            .accessibilityHint("Shows or hides route elevation details")
-            .accessibilityIdentifier("navigate.routeBlock.toggle")
-
+    @ViewBuilder private var navigateRouteBlock: some View {
+        if activeNavigationRoute == nil {
             navigationRoutePicker
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: NavigateRouteBlockHeightKey.self, value: proxy.size.height)
+                    }
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("navigate.routeBlock")
+                .onPreferenceChange(NavigateRouteBlockHeightKey.self) { height in
+                    guard height.isFinite, height > 0 else { return }
+                    navigateRouteBlockHeight = height
+                }
+        } else {
+            VStack(spacing: routeBlockExpanded ? 8 : 1) {
+                Button { setRouteBlockExpanded(!routeBlockExpanded) } label: {
+                    Capsule()
+                        .fill(.white.opacity(0.42))
+                        .frame(width: 30, height: 4)
+                        .padding(.bottom, 2)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .bottom)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(routeBlockDragGesture)
+                .accessibilityLabel(routeBlockExpanded ? "Collapse route details" : "Expand route details")
+                .accessibilityHint("Shows or hides route elevation details")
+                .accessibilityIdentifier("navigate.routeBlock.toggle")
 
-            if routeBlockExpanded {
-                navigationElevationContent
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                HStack(spacing: 6) {
+                    navigationRoutePicker
+                    Button {
+                        library.activeRouteID = nil
+                        setRouteBlockExpanded(false)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Palette.secondary)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear route")
+                    .accessibilityHint("Deselects the current route without opening another menu")
+                    .accessibilityIdentifier("navigate.routePicker.clear")
+                }
+
+                if routeBlockExpanded {
+                    navigationElevationContent
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, routeBlockExpanded ? 4 : 0)
-        .padding(.bottom, routeBlockExpanded ? 12 : 4)
-        .glassSurface()
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: NavigateRouteBlockHeightKey.self, value: proxy.size.height)
+            .padding(.horizontal, 12)
+            .padding(.top, routeBlockExpanded ? 4 : 0)
+            .padding(.bottom, routeBlockExpanded ? 12 : 4)
+            .glassSurface()
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: NavigateRouteBlockHeightKey.self, value: proxy.size.height)
+                }
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("navigate.routeBlock")
+            .onPreferenceChange(NavigateRouteBlockHeightKey.self) { height in
+                guard height.isFinite, height > 0 else { return }
+                navigateRouteBlockHeight = height
             }
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("navigate.routeBlock")
-        .onPreferenceChange(NavigateRouteBlockHeightKey.self) { height in
-            guard height.isFinite, height > 0 else { return }
-            navigateRouteBlockHeight = height
         }
     }
 

@@ -1154,6 +1154,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var qaCameraMoving = false
     private var qaFullyRendered = false
     private var qaLastStatus: String?
+    private var qaProbeView: UIView?
 #endif
 
     convenience init(styleJSON: String) {
@@ -1165,10 +1166,20 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         delegate = self
 #if DEBUG
         if qaProbeEnabled {
-            isAccessibilityElement = true
-            accessibilityIdentifier = "qa.mapProbe"
-            accessibilityLabel = "QA map status"
-            accessibilityValue = "pending"
+            // MapLibre owns and periodically rewrites the map view's accessibility
+            // value (for example "Zoom 15x"). Keep the machine-readable probe on a
+            // separate window-level view so test synchronization cannot race that.
+            // In QA mode the map canvas itself is not exposed as a container leaf;
+            // otherwise UIKit could suppress the probe from the accessibility tree.
+            isAccessibilityElement = false
+            let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            probe.isUserInteractionEnabled = false
+            probe.isAccessibilityElement = true
+            probe.accessibilityIdentifier = "qa.mapProbe"
+            probe.accessibilityLabel = "QA map status"
+            probe.accessibilityValue = "pending"
+            probe.backgroundColor = .clear
+            qaProbeView = probe
             qaLastStatus = "pending"
         }
 #endif
@@ -1198,6 +1209,20 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+#if DEBUG
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard qaProbeEnabled, let probe = qaProbeView else { return }
+        probe.removeFromSuperview()
+        if let window {
+            // A window-level sibling remains visible to XCUITest even though
+            // MapLibre treats the map canvas as an accessibility container.
+            window.addSubview(probe)
+            probe.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        }
+    }
+#endif
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let result = super.hitTest(point, with: event)
@@ -1668,7 +1693,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 #if DEBUG
         if qaProbeEnabled {
             qaCameraMoving = false
-            if qaFullyRendered { refreshQaStatus() }
+            refreshQaStatus()
         }
         debugContourProbe()
 #endif
@@ -1678,10 +1703,11 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 #if DEBUG
         guard qaProbeEnabled else { return }
         qaFullyRendered = fullyRendered
-        guard fullyRendered, !qaCameraMoving else {
-            setQaStatus("pending")
-            return
-        }
+        // visibleFeatures is meaningful for partial frames too. Publishing on
+        // every render callback lets the probe transition from zero-feature
+        // camera readiness to positive feature counts as tiles arrive, instead
+        // of depending on MapLibre's much stricter fullyRendered bit on a cold
+        // simulator.
         refreshQaStatus()
 #endif
     }
@@ -1690,7 +1716,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private func setQaStatus(_ status: String) {
         guard qaProbeEnabled, qaLastStatus != status else { return }
         qaLastStatus = status
-        accessibilityValue = status
+        qaProbeView?.accessibilityValue = status
     }
 
     private func qaVisibleFeatureCount(_ identifier: String) -> Int {
@@ -1699,7 +1725,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     private func refreshQaStatus() {
-        guard qaProbeEnabled, qaFullyRendered, !qaCameraMoving else { return }
+        guard qaProbeEnabled else { return }
         let center = centerCoordinate
         let regularCount = qaVisibleFeatureCount("contour-lines")
         let indexCount = qaVisibleFeatureCount("contour-lines-index")

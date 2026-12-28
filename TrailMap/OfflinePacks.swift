@@ -29,6 +29,13 @@ struct RegionPackManifest: Codable, Identifiable {
         var downloadBytes: Int64?
         var installedBytes: Int64?
         var encoding: String?
+        var schemaVersion: Int?
+        var regionID: String?
+        var catalogRevision: String?
+        var compatibleMapRevision: String?
+        var dependencies: [String: String]?
+        var minZoom: Double?
+        var maxZoom: Double?
     }
 
     var schemaVersion: Int
@@ -85,6 +92,7 @@ final class OfflinePackStore: ObservableObject {
             packs = installed.filter { fileManager.fileExists(atPath: root.appendingPathComponent($0.id, isDirectory: true).path) }
         }
         try? fileManager.removeItem(at: stageURL)
+        for pack in packs { registerSource(for: pack) }
     }
 
     func install(from url: URL) throws {
@@ -113,15 +121,45 @@ final class OfflinePackStore: ObservableObject {
                   !artifact.filename.hasPrefix("."),
                   artifact.bytes >= 0,
                   artifact.sha256.range(of: "^[A-Fa-f0-9]{64}$", options: .regularExpression) != nil else { throw PackError.path }
+            if artifact.id == "includedRoutes" {
+                guard artifact.filename == "routes.sqlite",
+                      artifact.encoding == "identity",
+                      artifact.schemaVersion == 2,
+                      artifact.regionID == manifest.regionID,
+                      artifact.catalogRevision?.isEmpty == false,
+                      artifact.compatibleMapRevision == manifest.revision,
+                      artifact.dependencies?.isEmpty == false else { throw PackError.invalidManifest }
+                for (dependency, expected) in artifact.dependencies ?? [:] {
+                    let aliases: [String]
+                    switch dependency {
+                    case "routing": aliases = ["routing", "routingGraph"]
+                    case "terrain", "elevation": aliases = ["terrain", "terrainTiles"]
+                    case "cartography": aliases = ["cartography"]
+                    case "map", "basemap": aliases = ["map", "basemap", "baseTiles"]
+                    default: aliases = [dependency]
+                    }
+                    if let sibling = manifest.artifacts.first(where: { $0.id != artifact.id && aliases.contains($0.id) }),
+                       expected.lowercased() != sibling.sha256.lowercased() {
+                        throw PackError.invalidManifest
+                    }
+                }
+            }
             let file = unpackURL.appendingPathComponent(artifact.filename)
             guard fileManager.fileExists(atPath: file.path) else {
-                if artifact.required { throw PackError.size }
+                if artifact.required || artifact.id == "includedRoutes" { throw PackError.size }
                 continue
             }
             let attrs = try fileManager.attributesOfItem(atPath: file.path)
             guard (attrs[.size] as? NSNumber)?.int64Value == artifact.bytes else { throw PackError.size }
             let digest = try sha256(of: file)
             guard digest == artifact.sha256.lowercased() else { throw PackError.checksum }
+            if artifact.id == "includedRoutes" {
+                guard IncludedRouteCatalogLoader.validate(file, regionID: manifest.regionID,
+                                                          catalogRevision: artifact.catalogRevision,
+                                                          compatibleMapRevision: artifact.compatibleMapRevision) else {
+                    throw PackError.invalidManifest
+                }
+            }
             total += artifact.bytes
         }
 
@@ -134,6 +172,8 @@ final class OfflinePackStore: ObservableObject {
             if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
             try fileManager.moveItem(at: revisionURL, to: destination)
             try save(packs.filter { $0.id != installed.id } + [installed])
+            IncludedRouteCatalogLoader.clearCache()
+            registerSource(for: installed)
         } catch {
             try? fileManager.removeItem(at: revisionURL)
             throw error
@@ -144,7 +184,50 @@ final class OfflinePackStore: ObservableObject {
         do {
             try fileManager.removeItem(at: root.appendingPathComponent(pack.id, isDirectory: true))
             try save(packs.filter { $0.id != pack.id })
+            RegionMapRegistry.unregister(regionID: pack.id)
+            IncludedRouteCatalogLoader.clearCache()
+            RegionMapRegistry.registerBuiltIns()
         } catch { message = error.localizedDescription }
+    }
+
+    func packageDirectory(for pack: InstalledRegionPack) -> URL {
+        root.appendingPathComponent(pack.id, isDirectory: true)
+    }
+
+    func refreshRegisteredSources() {
+        for pack in packs { registerSource(for: pack) }
+    }
+
+    private func registerSource(for pack: InstalledRegionPack) {
+        let directory = packageDirectory(for: pack)
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
+              let manifest = try? JSONDecoder().decode(RegionPackManifest.self, from: data) else { return }
+        func artifactURL(ids: Set<String>, extensions: Set<String> = []) -> URL? {
+            guard let artifact = manifest.artifacts.first(where: { ids.contains($0.id) }) else { return nil }
+            let url = directory.appendingPathComponent(artifact.filename)
+            guard fileManager.fileExists(atPath: url.path) else { return nil }
+            guard extensions.isEmpty || extensions.contains(url.pathExtension.lowercased()) else { return nil }
+            return url
+        }
+        guard let base = artifactURL(ids: ["map", "basemap", "baseTiles"], extensions: ["pmtiles", "pdf"]) else { return }
+        let terrain = artifactURL(ids: ["terrainTiles", "terrain"])
+        let contours = artifactURL(ids: ["contours"])
+        let routes = artifactURL(ids: ["includedRoutes"], extensions: ["sqlite"])
+        let bounds = (west: manifest.coverage.west, south: manifest.coverage.south,
+                      east: manifest.coverage.east, north: manifest.coverage.north)
+        let baseArtifact = manifest.artifacts.first(where: { ["map", "basemap", "baseTiles"].contains($0.id) })
+        RegionMapRegistry.register(RegionMapSource(
+            regionID: manifest.regionID,
+            name: manifest.name,
+            pmtilesURL: base.pathExtension.lowercased() == "pmtiles" ? base : nil,
+            terrainURL: terrain?.pathExtension.lowercased() == "pmtiles" ? terrain : nil,
+            contoursURL: contours,
+            coverageBounds: bounds,
+            routesCatalogURL: routes,
+            styleVariant: manifest.regionID == "glacier-national-park" ? "glacier" : nil,
+            minNativeZoom: baseArtifact?.minZoom ?? 0,
+            maxNativeZoom: baseArtifact?.maxZoom ?? 22
+        ))
     }
 
     func contains(_ pack: InstalledRegionPack, latitude: Double, longitude: Double) -> Bool {

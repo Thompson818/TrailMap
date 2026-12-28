@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import struct
 import zlib
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,46 @@ def routing_graph(path, _revision):
     return body, gzip.compress(body, compresslevel=3, mtime=0)
 
 
+def decode_route_json(encoding, blob):
+    if blob is None:
+        return None
+    if isinstance(blob, str):
+        blob = blob.encode()
+    if encoding == 'identity-json':
+        data = blob
+    elif encoding == 'zlib-json':
+        data = zlib.decompress(blob)
+    else:
+        raise ValueError('unsupported route JSON encoding')
+    return json.loads(data.decode('utf-8'))
+
+
+def route_catalog(db):
+    meta = {key: value for key, value in db.execute('SELECT key,value FROM meta')}
+    if int(db.execute('PRAGMA user_version').fetchone()[0]) != 2:
+        raise ValueError('unsupported route catalog schema')
+    if meta.get('schemaVersion') != '2' or not meta.get('regionID') or not meta.get('catalogRevision'):
+        raise ValueError('route catalog metadata incomplete')
+    return meta
+
+
+def route_summary(row):
+    (route_id, name, trip_type, distance, gain, loss, west, south, east, north,
+     revision, updated_at) = row
+    return {
+        'id': route_id,
+        'typedID': route_id,
+        'name': name,
+        'tripType': trip_type,
+        'distanceMeters': distance,
+        'gainMeters': gain,
+        'lossMeters': loss,
+        'bounds': {'west': west, 'south': south, 'east': east, 'north': north},
+        'routeRevision': revision,
+        'updatedAt': updated_at,
+    }
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     terrain = ROOT / 'TrailMap/TahoeDevelopment/elevation.sqlite'
     pack_dir = PACK_DIR
@@ -99,10 +140,92 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_places()
         if path in ('/api/v1/routing-graph/tahoe', '/api/v1/routing-graph/glacier'):
             return self.send_routing_graph(path.rsplit('/', 1)[-1])
+        route_match = re.fullmatch(r'/api/v1/regions/([A-Za-z0-9.-]+)/included-routes(?:/([^/]+))?', path)
+        if route_match:
+            return self.send_included_routes(route_match.group(1), route_match.group(2))
         if path.startswith('/pack/'):
             name = path[len('/pack/'):]
             return self.send_pack_file(name)
         return super().do_GET()
+
+
+    def send_body_json(self, body, status=200, etag=None):
+        raw = json.dumps(body, separators=(',', ':'), allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        if etag:
+            self.send_header('ETag', etag)
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def send_included_routes(self, region_id, route_id):
+        sqlite_path = self.pack_dir / 'routes.sqlite'
+        if not sqlite_path.is_file():
+            return self.send_error(404)
+        try:
+            with sqlite3.connect(f'file:{sqlite_path}?mode=ro', uri=True) as db:
+                meta = route_catalog(db)
+                if meta['regionID'] != region_id:
+                    return self.send_error(404)
+                columns = ('id,name,trip_type,distance_m,gain_m,loss_m,west,south,east,north,'
+                           'route_revision,updated_at')
+                if route_id:
+                    row = db.execute(
+                        f'SELECT {columns} FROM routes WHERE id=? AND status=\'published\'', (route_id,)).fetchone()
+                    if not row:
+                        return self.send_error(404)
+                    detail = db.execute(
+                        'SELECT geometry_encoding,geometry_blob,profile_encoding,profile_blob,provenance_json,warnings_json '
+                        'FROM route_details WHERE route_id=?', (route_id,)).fetchone()
+                    if not detail:
+                        return self.send_error(503, 'Included route detail unavailable')
+                    body = route_summary(row)
+                    body['geometry'] = decode_route_json(detail[0], detail[1])
+                    if detail[2] and detail[3] is not None:
+                        body['profile'] = decode_route_json(detail[2], detail[3])
+                    body['provenance'] = json.loads(detail[4] or '{}')
+                    body['warnings'] = json.loads(detail[5] or '[]')
+                else:
+                    query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    where = ["status='published'"]
+                    arguments = []
+                    text = query.get('query', [''])[0].strip().lower()
+                    if text:
+                        where.append('normalized_name LIKE ?')
+                        arguments.append('%' + text + '%')
+                    for parameter, column in (('tripType', 'trip_type'), ('difficulty', 'difficulty'), ('area', 'area')):
+                        value = query.get(parameter, [''])[0]
+                        if value:
+                            where.append(f'{column}=?')
+                            arguments.append(value)
+                    try:
+                        for parameter, column, operator in (
+                            ('minDistanceM', 'distance_m', '>='), ('maxDistanceM', 'distance_m', '<='),
+                            ('minGainM', 'gain_m', '>='), ('maxGainM', 'gain_m', '<=')):
+                            value = query.get(parameter, [''])[0]
+                            if value:
+                                where.append(f'{column}{operator}?')
+                                arguments.append(float(value))
+                        limit = min(500, max(1, int(query.get('limit', ['200'])[0])))
+                        offset = max(0, int(query.get('offset', ['0'])[0]))
+                    except ValueError:
+                        return self.send_error(400)
+                    sql = (f'SELECT {columns} FROM routes WHERE ' + ' AND '.join(where) +
+                           ' ORDER BY normalized_name LIMIT ? OFFSET ?')
+                    rows = [route_summary(row) for row in db.execute(sql, (*arguments, limit, offset))]
+                    body = {
+                        'schemaVersion': 2,
+                        'regionID': meta['regionID'],
+                        'catalogRevision': meta['catalogRevision'],
+                        'compatibleMapRevision': meta.get('compatibleMapRevision'),
+                        'count': len(rows),
+                        'routes': rows,
+                    }
+        except (OSError, sqlite3.Error, ValueError, json.JSONDecodeError, zlib.error):
+            return self.send_error(503, 'Included route catalog unavailable')
+        return self.send_body_json(body, etag=f'"{meta["catalogRevision"]}"')
 
     def send_json(self, path):
         try:

@@ -164,6 +164,9 @@ enum RouteMapCoverage: Equatable {
         if Self.testMode && ProcessInfo.processInfo.arguments.contains("-reset-test-data") {
             try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
             defaults.removePersistentDomain(forName: "TrailMapUITest")
+            for key in ["metricScale", "mapLabelsVisible", "mapContoursVisible", "mapHiddenLayerGroups"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
         }
         #endif
         super.init()
@@ -238,6 +241,53 @@ enum RouteMapCoverage: Equatable {
         RegionMapRegistry.registerBuiltIns()
         restore()
     }
+
+    private static func deterministicUUID(_ seed: String) -> UUID {
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x50
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        let formatted = "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
+        return UUID(uuidString: formatted) ?? UUID()
+    }
+
+    /// Keep package-backed maps in the library using deterministic IDs. The
+    /// stable ID lets custom routes relink after a package is removed and
+    /// installed again. Package map bytes are owned by OfflinePackStore, never
+    /// by this library index.
+    func syncInstalledPacks(_ packs: [InstalledRegionPack]) {
+        let packIDs = Set(packs.map(\.id))
+        var updated = maps.filter { map in
+            guard map.checksum?.hasPrefix("pack:") == true else { return true }
+            guard let regionID = map.regionID else { return false }
+            return packIDs.contains(regionID)
+        }
+        var changed = updated.count != maps.count
+        for pack in packs {
+            guard let source = RegionMapRegistry.source(for: pack.id), let bounds = source.coverageBounds else { continue }
+            let id = Self.deterministicUUID("trailmap-pack:\(pack.id)")
+            if let index = updated.firstIndex(where: { $0.regionID == pack.id }) {
+                if updated[index].id != id || updated[index].name != pack.name {
+                    updated[index] = MapRecord(id: id, name: pack.name, reference: GeoReference(bounds: bounds),
+                                               checksum: "pack:\(pack.id)", originalFilename: "manifest.json", regionID: pack.id)
+                    changed = true
+                }
+            } else {
+                updated.append(MapRecord(id: id, name: pack.name, reference: GeoReference(bounds: bounds),
+                                         checksum: "pack:\(pack.id)", originalFilename: "manifest.json", regionID: pack.id))
+                changed = true
+            }
+        }
+        guard changed else { return }
+        do {
+            try save(updated)
+            if let active, !updated.contains(where: { $0.id == active.id }) { home() }
+            updateMatches()
+            pruneActiveRoute(includePackaged: true)
+        } catch { message = "The installed map package could not be added to the library." }
+    }
+
     func url(_ map: MapRecord) -> URL {
         if map.regionID == "tahoe-desolation", let url = TahoeResources.map { return url }
         if let source = RegionMapRegistry.source(for: map.regionID), let url = source.pmtilesURL {
@@ -289,6 +339,42 @@ enum RouteMapCoverage: Equatable {
         return links[route.id] != nil && linkedMap(for: route) == nil
     }
 
+
+    /// Package-owned route metadata for a region map. Metadata rows are kept
+    /// hot; geometry/profile details remain in SQLite until a route is opened.
+    func includedCatalog(for map: MapRecord) -> IncludedRouteCatalog? {
+        guard let regionID = map.regionID,
+              let source = RegionMapRegistry.source(for: regionID),
+              let url = source.routesCatalogURL else { return nil }
+        return IncludedRouteCatalogLoader.catalog(for: regionID, url: url)
+    }
+
+    func includedRouteSummaries(for map: MapRecord) -> [IncludedRouteSummary] {
+        guard let catalog = includedCatalog(for: map), let bounds = RegionMapRegistry.source(for: map.regionID)?.coverageBounds else {
+            return includedCatalog(for: map)?.routes ?? []
+        }
+        return catalog.routes.filter { $0.overlaps(bounds) }
+    }
+
+    func includedRouteSummary(typedID: String) -> (map: MapRecord, summary: IncludedRouteSummary)? {
+        let parts = typedID.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "included" else { return nil }
+        let regionID = String(parts[1])
+        let routeID = String(parts[2])
+        guard let map = maps.first(where: { $0.regionID == regionID }),
+              let summary = includedRouteSummaries(for: map).first(where: { $0.routeID == routeID }) else { return nil }
+        return (map, summary)
+    }
+
+    func includedTrailRoute(typedID: String) -> TrailRoute? {
+        guard let found = includedRouteSummary(typedID: typedID), let regionID = found.map.regionID else { return nil }
+        return found.summary.trailRoute(regionID: regionID, revision: includedCatalog(for: found.map)?.revision)
+    }
+
+    func hasIncludedRoute(typedID: String) -> Bool {
+        includedRouteSummary(typedID: typedID) != nil
+    }
+
     private static let activeRouteKey = "navigateActiveRouteID"
     private static let legacyRouteVisibilityKey = "navigateVisibleRouteIDs"
     /// The single route shown in Navigate. Persisted across launches; legacy
@@ -303,9 +389,13 @@ enum RouteMapCoverage: Equatable {
             objectWillChange.send()
         }
     }
-    private func pruneActiveRoute(notify: Bool = true) {
+    private func pruneActiveRoute(notify: Bool = true, includePackaged: Bool = false) {
         guard let activeRouteID = defaults.string(forKey: Self.activeRouteKey) else { return }
-        guard !routes.contains(where: { $0.id == activeRouteID }) else { return }
+        if activeRouteID.hasPrefix("included:") {
+            guard includePackaged, !hasIncludedRoute(typedID: activeRouteID) else { return }
+        } else {
+            guard !routes.contains(where: { $0.id == activeRouteID }) else { return }
+        }
         defaults.removeObject(forKey: Self.activeRouteKey)
         if notify { objectWillChange.send() }
     }
@@ -493,6 +583,17 @@ enum RouteMapCoverage: Equatable {
             } else {
                 saveRoute(seeded)
             }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-link-seeded-routes"),
+           let bear = maps.first(where: { $0.name == "Bear Lake" }) {
+            for seeded in [alpine, lake, partial, crossing] {
+                linkRoute(seeded.id, to: bear)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-link-seeded-tahoe") {
+            var links = defaults.dictionary(forKey: "routeMapLinks") as? [String: String] ?? [:]
+            links[alpine.id] = "91F7DC60-EE90-411C-9A2F-E597F04B870E"
+            defaults.set(links, forKey: "routeMapLinks")
         }
     }
     #endif
@@ -704,9 +805,14 @@ enum RouteMapCoverage: Equatable {
     }
     func delete(_ map: MapRecord) {
         do {
-            if map.regionID == "tahoe-desolation" {
+            if RegionMapRegistry.source(for: map.regionID) != nil {
                 try save(maps.filter { $0.id != map.id })
-                if active?.id == map.id { home() }
+                if map.regionID == "tahoe-desolation" { defaults.removeObject(forKey: "tahoeDevelopmentRegistered") }
+                if map.regionID == "glacier-national-park" { defaults.removeObject(forKey: "glacierNationalParkRegistered") }
+                if active?.id == map.id {
+                    activeRouteID = nil
+                    home()
+                }
                 updateMatches()
                 return
             }
@@ -734,7 +840,12 @@ enum RouteMapCoverage: Equatable {
                 if !ignored.contains(checksum) { ignored.append(checksum) }
                 defaults.set(ignored, forKey: "ignoredImports")
             }
-            if active?.id == map.id { home() }
+            if map.regionID == "tahoe-desolation" { defaults.removeObject(forKey: "tahoeDevelopmentRegistered") }
+            if map.regionID == "glacier-national-park" { defaults.removeObject(forKey: "glacierNationalParkRegistered") }
+            if active?.id == map.id {
+                activeRouteID = nil
+                home()
+            }
             updateMatches()
         } catch { message = "Could not update the library." }
     }

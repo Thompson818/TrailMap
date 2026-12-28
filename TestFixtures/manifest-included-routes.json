@@ -1,0 +1,27 @@
+{
+  "artifacts": [
+    {
+      "bytes": 45056,
+      "catalogRevision": "fixture-routes-1",
+      "compatibleMapRevision": "fixture-map-1",
+      "dependencies": {
+        "cartography": "fixture-cartography-sha256",
+        "routing": "fixture-routing-sha256",
+        "terrain": "fixture-terrain-sha256"
+      },
+      "downloadBytes": 45056,
+      "encoding": "identity",
+      "filename": "routes.sqlite",
+      "id": "includedRoutes",
+      "installedBytes": 45056,
+      "regionID": "tahoe-desolation",
+      "required": false,
+      "schemaVersion": 2,
+      "sha256": "8241f6946a7c47e287de5c7aeaf68a7e9e61bbabe1f0c30016f954945f28f6a5"
+    }
+  ],
+  "name": "Fixture Tahoe Routes",
+  "regionID": "tahoe-desolation",
+  "revision": "fixture-map-1",
+  "schemaVersion": 1
+}
