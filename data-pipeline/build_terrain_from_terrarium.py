@@ -147,6 +147,29 @@ def write_mbtiles(path, tiles, metadata):
     db.close()
 
 
+def missing_source_tiles(source: Path, bounds) -> int:
+    """Count z13 source tiles required for bounds but absent from a cache."""
+    west, south, east, north = bounds
+    with sqlite3.connect(source) as db:
+        row = db.execute('SELECT MAX(zoom_level) FROM tiles').fetchone()
+        if row is None or row[0] is None:
+            return 1
+        zoom = int(row[0])
+        x0, y0 = tile_xy(west, north, zoom)
+        x1, y1 = tile_xy(east, south, zoom)
+        missing = 0
+        n = 1 << zoom
+        for x in range(x0, x1 + 1):
+            for y in range(y0, y1 + 1):
+                tms_y = n - 1 - y
+                found = db.execute(
+                    'SELECT 1 FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row IN (?,?) LIMIT 1',
+                    (zoom, x, tms_y, y)).fetchone()
+                if not found:
+                    missing += 1
+        return missing
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bounds', required=True, help='west,south,east,north')
@@ -164,11 +187,16 @@ def main():
 
     # 1. fetch/cache z13 terrarium source
     source = output / 'terrarium-source.mbtiles'
+    if source.exists():
+        missing = missing_source_tiles(source, bounds)
+        if missing:
+            print(f'cached {source} is missing {missing} required tiles; refreshing cache', flush=True)
+            source.unlink()
+        else:
+            print(f'reusing cached {source}', flush=True)
     if not source.exists():
         print('downloading Terrarium z13 source tiles...', flush=True)
         make_download_mbtiles(source, bounds)
-    else:
-        print(f'reusing cached {source}', flush=True)
 
     # 2. mosaic
     print('loading elevation mosaic...', flush=True)
