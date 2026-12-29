@@ -34,7 +34,7 @@
       "discoveryUrl": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
       "serviceUrl": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer",
       "attribution": "USGS GAP PAD-US; retain managing agency, designation, source date and access fields",
-      "license": "Follow PAD-US distribution terms and retain the source metadata supplied with each release",
+      "license": "CC0-1.0 public domain; cite the PAD-US release and retain source metadata",
       "refresh": "Refresh from a newly published PAD-US release; preserve source release date in every derived feature.",
       "prototypeUse": "The web prototype queries the live manager-name service for pilot bounds."
     },

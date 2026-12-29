@@ -184,8 +184,9 @@ def main() -> int:
         {
             "id": "boundary",
             "sourceType": "PAD-US Manager_Name_PADUS FeatureServer materialized object-ID snapshot",
-            "attribution": "USGS Protected Areas Database of the United States (PAD-US)",
-            "license": "Verify PAD-US/provider redistribution terms before publication",
+            "attribution": "U.S. Geological Survey (USGS) Gap Analysis Project (GAP), Protected Areas Database of the United States (PAD-US) 4.1",
+            "license": "CC0-1.0 public domain",
+            "citation": "https://doi.org/10.5066/P96WBCHS",
             "snapshot": config["footprint"]["boundarySource"],
             "date": today,
         },
