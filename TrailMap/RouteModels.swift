@@ -99,6 +99,28 @@ struct TrailElevationSample: Codable, Equatable, Sendable {
     var elevationMeters: Double?
     var coordinates: [Double]? = nil
 }
+
+extension TrailElevationSample {
+    private enum CodingKeys: String, CodingKey { case distanceMeters, elevationMeters, coordinates }
+
+    init(from decoder: Decoder) throws {
+        if var tuple = try? decoder.unkeyedContainer() {
+            distanceMeters = try tuple.decode(Double.self)
+            elevationMeters = try tuple.decode(Double?.self)
+            let longitude = try tuple.decode(Double.self)
+            let latitude = try tuple.decode(Double.self)
+            guard tuple.isAtEnd else {
+                throw DecodingError.dataCorruptedError(in: tuple, debugDescription: "Elevation sample tuple has extra values")
+            }
+            coordinates = [longitude, latitude]
+            return
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        distanceMeters = try values.decode(Double.self, forKey: .distanceMeters)
+        elevationMeters = try values.decodeIfPresent(Double.self, forKey: .elevationMeters)
+        coordinates = try values.decodeIfPresent([Double].self, forKey: .coordinates)
+    }
+}
 struct TrailPin: Codable, Identifiable, Equatable {
     var id: String
     var name: String

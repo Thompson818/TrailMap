@@ -1,0 +1,187 @@
+{
+  "bounds": [
+    -114.25,
+    48.4,
+    -113.12,
+    49.02
+  ],
+  "components": [
+    {
+      "bytes": 1581119,
+      "downloadBytes": 1581119,
+      "encoding": "identity",
+      "filename": "cartography-glacier.json",
+      "installedBytes": 1581119,
+      "required": false,
+      "role": "cartography",
+      "sha256": "bbc633dcd2bd09cb61ab83aa6a417c38dbc86167c00450e0bc10e8345f7685ea"
+    },
+    {
+      "bytes": 13691062,
+      "downloadBytes": 13691062,
+      "encoding": "identity",
+      "filename": "glacier-national-park-base.pmtiles",
+      "installedBytes": 13691062,
+      "required": true,
+      "role": "baseTiles",
+      "sha256": "96478ad5c59d56ddd2c702e15c2204e4bce866082d768d81721930aae34dfaba"
+    },
+    {
+      "bytes": 26396735,
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "downloadBytes": 26396735,
+      "encoding": "terrarium",
+      "filename": "glacier-terrain.pmtiles",
+      "installedBytes": 26396735,
+      "maxZoom": 12,
+      "minZoom": 8,
+      "overzoomNote": "Terrarium z8\u201312 package; source z13 remains in the build cache and z12 tiles overzoom above z12.",
+      "required": false,
+      "role": "terrainTiles",
+      "sha256": "798cb680bcf8c281643b7c958285e435466722644fd72a68cdd52662ce759a56",
+      "sourceMaxZoom": 13
+    },
+    {
+      "bytes": 24217428,
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "downloadBytes": 24217428,
+      "effectivePixelSizeMetersApprox": 25.2,
+      "encoding": "identity",
+      "filename": "glacier-contours.pmtiles",
+      "indexIntervalMeters": 100,
+      "installedBytes": 24217428,
+      "intervalMeters": 20,
+      "maxZoom": 14,
+      "minZoom": 10,
+      "overzoomNote": "Contours generalized from z13 terrain at 25.2 m effective sampling; the z14 maximum is overzoomed above z14. Full z8\u201315 candidate is retained in data-pipeline/build/glacier/glacier-contours-z8-15-full-resolution.pmtiles for visual comparison.",
+      "pixelStride": 2,
+      "required": false,
+      "role": "contours",
+      "sha256": "ba93967ae2ad836b1961ddde47ed30685d0d279f6393195ed23d8d9faa7896db",
+      "sourceLayer": "contour",
+      "sourceZoom": 13
+    },
+    {
+      "bytes": 9031680,
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "downloadBytes": 9031680,
+      "encoding": "sqlite",
+      "filename": "graph.sqlite",
+      "installedBytes": 9031680,
+      "required": false,
+      "role": "routingGraph",
+      "sha256": "88456ab921f9affd5f3ddfa1c86e24ed82e50d551f4f69ff1e92ee66e3eb9be6"
+    },
+    {
+      "bytes": 163840,
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "downloadBytes": 163840,
+      "encoding": "sqlite",
+      "filename": "places.sqlite",
+      "installedBytes": 163840,
+      "required": false,
+      "role": "places",
+      "sha256": "5a735441dd465114845d660be1c06fc0fa0f811ed7ad67d72d6bb9d27db0881d"
+    },
+    {
+      "bytes": 42340352,
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "downloadBytes": 42340352,
+      "encoding": "deflate-blocks",
+      "filename": "elevation.sqlite",
+      "installedBytes": 42340352,
+      "required": true,
+      "role": "terrain",
+      "sha256": "81d0cf987aed88bb0ab157193301866a002d2c53c6ae82e031cde7c2549899c4"
+    },
+    {
+      "bytes": 289,
+      "downloadBytes": 289,
+      "encoding": "identity",
+      "filename": "coverage.json",
+      "installedBytes": 289,
+      "required": false,
+      "role": "coverage",
+      "sha256": "5867e5581a5142daaf201975f9aa0073fef7c47eca1ad2e853ea00bc14493eb2"
+    },
+    {
+      "bytes": 815104,
+      "catalogRevision": "glacier-routes-2026-12-28-approved-50-a",
+      "compatibleMapRevision": "7-landcover-included-routes-50-01",
+      "dependencies": {
+        "elevationSha256": "81d0cf987aed88bb0ab157193301866a002d2c53c6ae82e031cde7c2549899c4",
+        "elevationSourceRevision": "glacier-terrarium-z13-20261227",
+        "profileAlgorithm": "trailmap-median-3m-v1",
+        "profileSpacingMeters": 25,
+        "routingRevision": "glacier-osm-31d107ae79",
+        "routingSha256": "88456ab921f9affd5f3ddfa1c86e24ed82e50d551f4f69ff1e92ee66e3eb9be6",
+        "verticalDatum": "NAVD88"
+      },
+      "downloadBytes": 815104,
+      "encoding": "identity",
+      "filename": "routes.sqlite",
+      "installedBytes": 815104,
+      "regionID": "glacier-national-park",
+      "required": false,
+      "role": "includedRoutes",
+      "routeCount": 50,
+      "schemaVersion": 2,
+      "sha256": "ba78bee2e25f6cae3445a40db812d5ef2c0beb0f32570d770a137df6a2e85282"
+    }
+  ],
+  "id": "glacier-national-park",
+  "maxNativeZoom": 15,
+  "minZoom": 6,
+  "name": "Glacier National Park",
+  "regionID": "glacier-national-park",
+  "revision": "7-landcover-included-routes-50-01",
+  "sources": [
+    {
+      "attribution": "\u00a9 OpenStreetMap contributors",
+      "date": "2026-12-27",
+      "id": "osm",
+      "license": "ODbL-1.0",
+      "sourceType": "Overpass API extract (bounding-box clip of Glacier National Park, MT; landcover ways and multipolygons refreshed 2026-12-28)"
+    },
+    {
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen",
+      "coverage": [
+        -114.25,
+        48.4,
+        -113.12,
+        49.02
+      ],
+      "date": "2026-12-27",
+      "effectivePixelSizeMetersApprox": 25.2,
+      "id": "elevation",
+      "license": "Public-domain elevation source; Terrarium tile encoding",
+      "sourceType": "z13 Terrarium RGB elevation tiles (AWS elevation-tiles-prod)"
+    }
+  ],
+  "styleID": "trailmap-topo-v1"
+}

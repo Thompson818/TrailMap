@@ -110,13 +110,10 @@ enum RegionResources {
         struct CartographySearch: Decodable { let search: [TahoeResources.Place] }
 
         let directory = directory(for: regionID)
-        let sidecar: String
-        switch regionID {
-        case "tahoe-desolation": sidecar = "cartography-tahoe.json"
-        case "glacier-national-park": sidecar = "cartography-glacier.json"
-        default: return TahoeResources.places(in: directory)
+        guard let url = RegionMapRegistry.source(for: regionID)?.cartographyURL else {
+            return TahoeResources.places(in: directory)
         }
-        if let url = directory?.appendingPathComponent(sidecar, isDirectory: false),
+        if FileManager.default.fileExists(atPath: url.path),
            let data = try? Data(contentsOf: url, options: .mappedIfSafe),
            let cartography = try? JSONDecoder().decode(CartographySearch.self, from: data) {
             let places = cartography.search.filter {

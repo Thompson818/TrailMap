@@ -2,6 +2,7 @@ import XCTest
 
 final class TrailMapUITests: XCTestCase {
     private var app: XCUIApplication!
+    private let tahoeMapID = "91F7DC60-EE90-411C-9A2F-E597F04B870E"
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
@@ -18,6 +19,9 @@ final class TrailMapUITests: XCTestCase {
     private func navigateMapPicker() -> XCUIElement {
         app.buttons["navigate.mapPicker"]
     }
+    private func locationSection() -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "At Your Location")).firstMatch
+    }
     private func navigateRouteBlock() -> XCUIElement {
         app.descendants(matching: .any)["navigate.routeBlock"]
     }
@@ -32,6 +36,9 @@ final class TrailMapUITests: XCTestCase {
     }
     private func elevationUnavailable() -> XCUIElement {
         app.descendants(matching: .any)["navigate.elevationUnavailable"]
+    }
+    private func saveStatus() -> XCUIElement {
+        app.descendants(matching: .any)["planner.saveStatus"]
     }
     private func currentLocationButton() -> XCUIElement {
         app.buttons["Current location"]
@@ -51,8 +58,8 @@ final class TrailMapUITests: XCTestCase {
                                            file: StaticString = #filePath, line: UInt = #line) {
         let block = navigateRouteBlock()
         XCTAssertTrue(block.waitForExistence(timeout: 5), "Collapsed Route Block is missing", file: file, line: line)
-        XCTAssertLessThan(block.frame.height, 100,
-                          "Collapsed Route Block should remain materially shorter than the prior 112-point layout", file: file, line: line)
+        XCTAssertLessThan(block.frame.height, 135,
+                          "Collapsed Route Block should stay compact while still showing the explicit elevation disclosure row", file: file, line: line)
         XCTAssertGreaterThan(block.frame.minY, app.frame.midY,
                              "Route Block should be anchored in the lower half of the screen", file: file, line: line)
         let picker = navigateRoutePicker()
@@ -65,19 +72,25 @@ final class TrailMapUITests: XCTestCase {
         } else {
             let toggle = navigateRouteToggle()
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Route Block expand toggle is missing", file: file, line: line)
-            XCTAssertEqual(toggle.label, "Expand route details", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(toggle.frame.height, 34,
-                                        "Route Block toggle must keep the compact full-width hit target", file: file, line: line)
+            XCTAssertEqual(toggle.label, "Elevation profile", file: file, line: line)
+            waitForValue("Collapsed", element: toggle, timeout: 5)
+            XCTAssertGreaterThanOrEqual(toggle.frame.height, 44,
+                                        "Route Block elevation disclosure must keep a full 44-point hit target", file: file, line: line)
         }
         XCTAssertFalse(elevationProfile().exists, "Collapsed Route Block must hide the elevation graph", file: file, line: line)
         XCTAssertFalse(elevationUnavailable().exists, "Collapsed Route Block must hide the elevation empty state", file: file, line: line)
     }
-    private func selectNavigateRoute(_ name: String, timeout: TimeInterval = 5) {
+    private func selectNavigateRoute(_ name: String, timeout: TimeInterval = 5, searchQuery: String? = nil) {
         let picker = navigateRoutePicker()
         XCTAssertTrue(picker.waitForExistence(timeout: timeout))
         picker.tap()
         XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: timeout),
                       "Route picker should open the searchable Select route sheet")
+        if let searchQuery {
+            let search = routeSearchField(timeout: timeout)
+            search.tap()
+            search.typeText(searchQuery)
+        }
         let choice = routeRow(named: name)
         XCTAssertTrue(choice.waitForExistence(timeout: timeout), "Missing route sheet row \"\(name)\"")
         choice.tap()
@@ -123,8 +136,7 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5), "Library search is missing")
         search.tap()
         search.typeText("Tahoe")
-        let tahoeID = "91F7DC60-EE90-411C-9A2F-E597F04B870E"
-        let group = app.buttons["library.routeGroup.custom-\(tahoeID)"]
+        let group = app.buttons["library.routeGroup.custom-\(tahoeMapID)"]
         XCTAssertTrue(group.waitForExistence(timeout: 8), "Custom Routes group is missing below Tahoe")
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 8), "Saved route \(name) is not visible below Tahoe")
     }
@@ -137,7 +149,7 @@ final class TrailMapUITests: XCTestCase {
     }
     func testLibraryAlphabeticalAndLocationPromotion() {
         launch(["-location-bear"])
-        XCTAssertTrue(app.staticTexts["At Your Location"].waitForExistence(timeout: 12))
+        XCTAssertTrue(locationSection().waitForExistence(timeout: 12))
         XCTAssertFalse(navigateMapPicker().exists)
         XCTAssertTrue(app.staticTexts["Covers your location"].exists)
         XCTAssertTrue(app.staticTexts["Bear Lake"].exists)
@@ -202,7 +214,7 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Maps"].waitForExistence(timeout: 5))
     }
     func testNavigateRouteVisibilityFilteringAndPersistence() {
-        launch(["-seed-navigation-routes"])
+        launch(["-seed-navigation-routes", "-link-seeded-routes"])
         open("10T41")
         assertNoLegacyRoutesUI()
         assertCollapsedRouteBlock(pickerValue: "No route selected", expectPlaceholder: true)
@@ -264,7 +276,7 @@ final class TrailMapUITests: XCTestCase {
     }
 
     func testNavigateRouteSearchNarrowsResultsAndSelectsCorrectRoute() {
-        launch(["-seed-navigation-routes"])
+        launch(["-seed-navigation-routes", "-link-seeded-routes"])
         open("Bear Lake")
         let picker = navigateRoutePicker()
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
@@ -299,9 +311,83 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Select Route"].waitForNonExistence(timeout: 5))
     }
 
+    func testNavigatePickerGroupsOwnershipAndCustomOnlyFilter() {
+        launch(["-seed-navigation-routes", "-link-seeded-tahoe", "-seed-included-routes"])
+        open("Tahoe / Desolation")
+        navigateRoutePicker().tap()
+        XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: 8))
+
+        let customHeader = app.staticTexts["Custom Routes"]
+        let includedHeader = app.staticTexts["Included Routes"]
+        XCTAssertTrue(customHeader.waitForExistence(timeout: 5))
+        XCTAssertTrue(includedHeader.waitForExistence(timeout: 5))
+        XCTAssertLessThan(customHeader.frame.minY, includedHeader.frame.minY,
+                          "Custom Routes must be the first ownership group")
+        let custom = routeRow(named: "QA Alpine Loop")
+        let included = routeRow(named: "QA Included Echo")
+        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        XCTAssertTrue(included.waitForExistence(timeout: 5))
+        XCTAssertLessThan(custom.frame.minY, included.frame.minY,
+                          "A custom route must sort before included package routes")
+
+        let customOnly = app.buttons["navigate.customOnlyFilter"]
+        XCTAssertTrue(customOnly.waitForExistence(timeout: 5))
+        XCTAssertEqual(customOnly.value as? String, "Off")
+        customOnly.tap()
+        waitForValue("On", element: customOnly, timeout: 3)
+        XCTAssertTrue(custom.exists)
+        XCTAssertTrue(included.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(includedHeader.waitForNonExistence(timeout: 3))
+
+        app.buttons["Clear"].tap()
+        waitForValue("Off", element: customOnly, timeout: 3)
+        XCTAssertTrue(routeRow(named: "QA Included Echo").waitForExistence(timeout: 3),
+                      "Clear must restore the included routes without changing route selection")
+        app.navigationBars["Select Route"].buttons["Cancel"].tap()
+    }
+
+    func testCreateElevationDisclosureKeepsEditingControlsReachable() {
+        launch(["-qa-map-probe"])
+        openCreateMap("Tahoe / Desolation")
+        let toggle = app.buttons["planner.elevationProfile.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertEqual(toggle.label, "Elevation profile")
+        waitForValue("Expanded", element: toggle, timeout: 3)
+        let placeholder = app.descendants(matching: .any)["planner.profilePlaceholder"]
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 5))
+
+        var railFrames: [CGRect] = []
+        for name in ["Undo", "Add point", "Add pin", "Routing mode: Magnet"] {
+            let control = app.buttons[name]
+            XCTAssertTrue(control.waitForExistence(timeout: 5), "Missing Create rail control \(name)")
+            XCTAssertEqual(control.frame.height, 44, accuracy: 1.5, "\(name) must remain at least a 44-point target")
+            railFrames.append(control.frame)
+        }
+        if let firstRail = railFrames.first {
+            XCTAssertTrue(railFrames.allSatisfy { abs($0.minY - firstRail.minY) < 2 },
+                          "Create editing controls must share one bottom row")
+            XCTAssertGreaterThan(firstRail.minY, placeholder.frame.maxY - 2,
+                                 "Create editing controls must sit below the full-width elevation plot")
+        }
+
+        toggle.tap()
+        waitForValue("Collapsed", element: toggle, timeout: 3)
+        XCTAssertTrue(placeholder.waitForNonExistence(timeout: 3),
+                      "Closing the Create elevation disclosure must hide the plot placeholder")
+        for name in ["Undo", "Add point", "Add pin", "Routing mode: Magnet"] {
+            XCTAssertTrue(app.buttons[name].exists,
+                          "\(name) must remain reachable while the elevation plot is closed")
+        }
+
+        toggle.tap()
+        waitForValue("Expanded", element: toggle, timeout: 3)
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 3))
+    }
+
     func testLibraryRouteGroupsAndUnassignedRoutes() {
         launch(["-seed-navigation-routes", "-link-seeded-routes", "-seed-included-routes"])
         XCTAssertTrue(app.staticTexts["Maps"].waitForExistence(timeout: 10))
+        attach("Library flat map rows")
 
         XCTAssertFalse(app.staticTexts["Custom Routes"].exists,
                        "Custom route groups must be hidden behind the map disclosure")
@@ -310,6 +396,10 @@ final class TrailMapUITests: XCTestCase {
 
         let bearDisclosure = app.buttons["Show routes for Bear Lake"]
         XCTAssertTrue(bearDisclosure.waitForExistence(timeout: 8))
+        let bearTitle = app.staticTexts["Bear Lake"].firstMatch
+        XCTAssertTrue(bearTitle.exists)
+        XCTAssertLessThan(bearDisclosure.frame.maxX, bearTitle.frame.minX,
+                          "Map route disclosure must be an independent leading control before the thumbnail/title")
         bearDisclosure.tap()
         XCTAssertTrue(app.staticTexts["Custom Routes"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["QA Alpine Loop"].exists,
@@ -323,13 +413,16 @@ final class TrailMapUITests: XCTestCase {
         let tahoeDisclosure = app.buttons["Show routes for Tahoe / Desolation"]
         XCTAssertTrue(tahoeDisclosure.waitForExistence(timeout: 8))
         tahoeDisclosure.tap()
-        XCTAssertTrue(app.staticTexts["Included Routes"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["QA Included Echo"].exists,
                        "Package route rows must not render directly in the Library list")
-        let includedGroup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Included Routes")).firstMatch
-        XCTAssertTrue(includedGroup.waitForExistence(timeout: 5))
-        includedGroup.tap()
-        XCTAssertTrue(app.staticTexts["Browse included routes"].waitForExistence(timeout: 5))
+        let includedBrowser = app.buttons["library.browseIncluded.\(tahoeMapID)"]
+        XCTAssertTrue(includedBrowser.waitForExistence(timeout: 5),
+                      "Included Routes must open the route browser directly")
+        XCTAssertTrue(includedBrowser.label.contains("Included Routes"))
+        includedBrowser.tap()
+        XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: 8))
+        app.navigationBars["Select Route"].buttons["Cancel"].tap()
+        XCTAssertTrue(app.navigationBars["Select Route"].waitForNonExistence(timeout: 5))
 
         let unassigned = app.descendants(matching: .any)["library.unassignedRoutes.header"]
         XCTAssertTrue(unassigned.waitForExistence(timeout: 8))
@@ -385,15 +478,13 @@ final class TrailMapUITests: XCTestCase {
         let disclosure = app.buttons["Show routes for Tahoe / Desolation"]
         XCTAssertTrue(disclosure.waitForExistence(timeout: 8))
         disclosure.tap()
-        let includedGroup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Included Routes")).firstMatch
-        XCTAssertTrue(includedGroup.waitForExistence(timeout: 5))
-        includedGroup.tap()
-        let browse = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Browse included routes")).firstMatch
+        let browse = app.buttons["library.browseIncluded.\(tahoeMapID)"]
         XCTAssertTrue(browse.waitForExistence(timeout: 5))
         browse.tap()
         XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["navigate.distanceFilter"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["navigate.gainFilter"].exists)
+        XCTAssertTrue(app.buttons["navigate.routeSort"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["navigate.customOnlyFilter"].exists,
+                       "The included-route browser shares rows and formatting but not Navigate's custom-only filter")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Difficulty")).firstMatch.exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Area")).firstMatch.exists)
 
@@ -451,56 +542,62 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertFalse(navigateRouteToggle().exists)
     }
 
-    func testNavigatePickerDistanceAndGainFilters() {
+    func testNavigatePickerSort() {
         launch(["-seed-included-routes"])
         open("Tahoe / Desolation")
         navigateRoutePicker().tap()
         XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: 8))
-        XCTAssertTrue(routeRow(named: "QA Included Echo").waitForExistence(timeout: 5))
-        XCTAssertTrue(routeRow(named: "QA Included Loop").exists)
+        let echo = routeRow(named: "QA Included Echo")
+        let loop = routeRow(named: "QA Included Loop")
+        XCTAssertTrue(echo.waitForExistence(timeout: 5))
+        XCTAssertTrue(loop.exists)
 
-        app.buttons["navigate.distanceFilter"].tap()
-        let medium = app.buttons["5–15 km"].firstMatch
-        XCTAssertTrue(medium.waitForExistence(timeout: 3))
-        medium.tap()
-        XCTAssertFalse(routeRow(named: "QA Included Echo").exists)
-        XCTAssertTrue(routeRow(named: "QA Included Loop").waitForExistence(timeout: 3))
+        func assertOrder(_ first: XCUIElement, _ second: XCUIElement, _ label: String) {
+            XCTAssertLessThan(first.frame.minY, second.frame.minY,
+                              "\(label) should list \(first.label) before \(second.label)")
+        }
 
-        app.buttons["navigate.gainFilter"].tap()
-        let lowGain = app.buttons["Under 300 m"].firstMatch
-        XCTAssertTrue(lowGain.waitForExistence(timeout: 3))
-        lowGain.tap()
-        XCTAssertTrue(routeRow(named: "QA Included Loop").exists)
-        app.buttons["Clear"].tap()
-        XCTAssertTrue(routeRow(named: "QA Included Echo").waitForExistence(timeout: 3))
+        assertOrder(echo, loop, "Name")
+        app.buttons["navigate.routeSort"].tap()
+        app.buttons["Longest"].tap()
+        assertOrder(loop, echo, "Longest")
+        app.buttons["navigate.routeSort"].tap()
+        app.buttons["Least elevation gain"].tap()
+        assertOrder(loop, echo, "Least elevation gain")
+        app.buttons["navigate.routeSort"].tap()
+        app.buttons["Most elevation gain"].tap()
+        assertOrder(echo, loop, "Most elevation gain")
+        app.buttons["navigate.routeSort"].tap()
+        app.buttons["Shortest"].tap()
+        assertOrder(echo, loop, "Shortest")
         app.navigationBars["Select Route"].buttons["Cancel"].tap()
     }
 
     func testRouteBlockExpandCollapseAndElevationStates() {
-        launch(["-seed-navigation-routes"])
+        launch(["-seed-navigation-routes", "-link-seeded-routes"])
         open("Bear Lake")
         selectNavigateRoute("QA Alpine Loop")
         assertCollapsedRouteBlock(pickerValue: "QA Alpine Loop")
 
         let toggle = navigateRouteToggle()
         toggle.tap()
-        waitForLabel("Collapse route details", element: toggle, timeout: 5)
+        waitForValue("Expanded", element: toggle, timeout: 5)
         XCTAssertTrue(elevationProfile().waitForExistence(timeout: 5),
                       "Expanding QA Alpine Loop should show its elevation graph")
         XCTAssertFalse(elevationUnavailable().exists)
         attach("Navigate Route Block expanded")
 
         toggle.tap()
-        waitForLabel("Expand route details", element: toggle, timeout: 5)
+        waitForValue("Collapsed", element: toggle, timeout: 5)
         XCTAssertTrue(elevationProfile().waitForNonExistence(timeout: 3),
                       "Collapsing the Route Block must hide the elevation graph")
         XCTAssertFalse(elevationUnavailable().exists)
 
         toggle.tap()
-        waitForLabel("Collapse route details", element: toggle, timeout: 5)
+        waitForValue("Expanded", element: toggle, timeout: 5)
         XCTAssertTrue(elevationProfile().waitForExistence(timeout: 5))
         selectNavigateRoute("QA Lake Traverse")
-        waitForLabel("Expand route details", element: toggle, timeout: 5)
+        waitForValue("Collapsed", element: toggle, timeout: 5)
         XCTAssertFalse(elevationProfile().exists,
                        "Selecting a replacement route must return to the compact summary")
         XCTAssertFalse(elevationUnavailable().exists)
@@ -511,7 +608,7 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertFalse(elevationProfile().exists)
 
         toggle.tap()
-        waitForLabel("Expand route details", element: toggle, timeout: 5)
+        waitForValue("Collapsed", element: toggle, timeout: 5)
         XCTAssertTrue(elevationUnavailable().waitForNonExistence(timeout: 3),
                       "Collapsing the Route Block must hide the elevation empty state")
         XCTAssertFalse(elevationProfile().exists)
@@ -527,7 +624,7 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Maps"].waitForExistence(timeout: 5))
         app.terminate()
         launch(["-location-bear"], reset: false)
-        XCTAssertTrue(app.staticTexts["At Your Location"].waitForExistence(timeout: 10))
+        XCTAssertTrue(locationSection().waitForExistence(timeout: 10))
         XCTAssertFalse(navigateMapPicker().exists)
     }
     func testCurrentLocationDoesNotAutoSwitchToMatchingMap() {
@@ -561,7 +658,7 @@ final class TrailMapUITests: XCTestCase {
     }
     func testOverlappingMapsDoNotRequireChoice() {
         launch(["-location-bear", "-overlapping-maps"])
-        XCTAssertTrue(app.staticTexts["At Your Location"].waitForExistence(timeout: 12))
+        XCTAssertTrue(locationSection().waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["Bear Lake East"].exists)
         XCTAssertFalse(navigateMapPicker().exists)
         open("10T41")
@@ -626,7 +723,8 @@ final class TrailMapUITests: XCTestCase {
         launch()
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Imperial · mi / ft"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Miles (mi)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Feet (ft)"].exists)
 
         func assertSourceDetail(_ fragment: String, timeout: TimeInterval = 5) {
             let element = app.descendants(matching: .any)
@@ -655,8 +753,8 @@ final class TrailMapUITests: XCTestCase {
         let storage = app.buttons["Storage used"]
         XCTAssertTrue(storage.waitForExistence(timeout: 10))
         storage.tap()
-        XCTAssertTrue(app.navigationBars["Storage"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["TrailMap storage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Offline Maps and Route Storage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Offline maps and route storage"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Offline maps"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Tahoe / Desolation"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "UUID")).firstMatch.exists)
@@ -714,8 +812,8 @@ final class TrailMapUITests: XCTestCase {
         attach("Tahoe route and local two-segment elevation")
         save.tap()
         app.tabBars.buttons["Library"].tap()
-        revealTahoeCustomRoute(named: "New Route")
-        app.staticTexts["New Route"].tap()
+        revealTahoeCustomRoute(named: "Untitled Route")
+        app.staticTexts["Untitled Route"].tap()
         XCTAssertTrue(app.navigationBars["Route details"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Edit route"].waitForExistence(timeout: 5))
         let share = app.buttons["Share route"]
@@ -726,11 +824,13 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(savedProfile.waitForExistence(timeout: 5))
         app.terminate()
         launch(reset: false)
-        revealTahoeCustomRoute(named: "New Route")
-        app.staticTexts["New Route"].tap()
+        revealTahoeCustomRoute(named: "Untitled Route")
+        app.staticTexts["Untitled Route"].tap()
         XCTAssertTrue(app.buttons["Edit route"].waitForExistence(timeout: 5))
         app.buttons["Edit route"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["planner.liveProfile"].firstMatch.waitForExistence(timeout: 10))
+        // Reopening a persisted route must show the saved status dot.
+        waitForValue("Saved", element: saveStatus(), timeout: 5)
     }
 
     func testCreatePointPinUndoAndEditor() {
@@ -742,6 +842,7 @@ final class TrailMapUITests: XCTestCase {
         let undo = app.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 10))
         XCTAssertFalse(undo.isEnabled)
+        waitForValue("Unsaved changes", element: saveStatus(), timeout: 5)
         // A plain map tap no longer adds a point.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.38)).tap()
         XCTAssertFalse(undo.isEnabled)
@@ -911,11 +1012,58 @@ final class TrailMapUITests: XCTestCase {
         }
     }
 
-    func testCreateMapDoesNotOfferNavigateTerrainMode() {
+    func testCreateMapOffersTerrainModeAndKeepsEditingControls() {
         launch()
         openCreateMap("Glacier National Park")
-        XCTAssertTrue(app.buttons["Add point"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["navigate.terrain.mode"].firstMatch.exists)
+
+        let mode = app.buttons["navigate.terrain.mode"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
+                                              object: mode)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed,
+                       "Glacier's Create terrain toggle never became enabled")
+
+        func assertCreateEditingControls(in mapMode: String) {
+            for identifier in ["planner.point", "planner.pin", "planner.elevationProfile.toggle"] {
+                let control = app.buttons[identifier]
+                XCTAssertTrue(control.waitForExistence(timeout: 5), "\(identifier) is missing in Create \(mapMode)")
+                XCTAssertTrue(control.isHittable, "\(identifier) is not reachable in Create \(mapMode)")
+            }
+        }
+
+        waitForLabel("Map mode, 2D", element: mode)
+        assertCreateEditingControls(in: "2D")
+        mode.tap()
+        waitForLabel("Map mode, 3D", element: mode, timeout: 10)
+        assertCreateEditingControls(in: "3D")
+        mode.tap()
+        waitForLabel("Map mode, 2D", element: mode, timeout: 10)
+        assertCreateEditingControls(in: "restored 2D")
+    }
+
+    /// GeoPDF maps have no vector routing or elevation sidecar: the routing
+    /// rail and elevation disclosure must present disabled straight-line state,
+    /// and Settings must reach the map repository list.
+    func testCreateGeoPDFCapabilitiesAndRepositorySettings() {
+        launch(["-qa-map-probe"])
+        openCreateMap("Bear Lake")
+        let elevation = app.buttons["planner.elevationProfile.toggle"]
+        let mode = app.buttons["planner.routingMode"]
+        XCTAssertTrue(elevation.waitForExistence(timeout: 8))
+        XCTAssertFalse(elevation.isEnabled)
+        XCTAssertEqual(elevation.value as? String, "Unavailable")
+        XCTAssertFalse(mode.isEnabled)
+        XCTAssertEqual(mode.value as? String, "Line")
+        let status = app.descendants(matching: .any)["planner.saveStatus"].firstMatch
+        waitForValue("Unsaved changes", element: status, timeout: 4)
+        attach("GeoPDF disabled controls - unsaved")
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["settings.mapRepositories"].tap()
+        XCTAssertTrue(app.navigationBars["Map Repositories"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["TrailMap Official"].exists)
+        XCTAssertTrue(app.staticTexts["Updates"].exists
+                      || app.descendants(matching: .any)
+                          .matching(NSPredicate(format: "label CONTAINS %@", "Updates")).firstMatch.exists)
+        attach("Map Repositories")
     }
 
     /// Both contour tiers must render at pinned cameras and disappear when
@@ -941,6 +1089,175 @@ final class TrailMapUITests: XCTestCase {
                 app.terminate()
             }
         }
+    }
+
+    /// Native-vector evidence for production direction chevrons. The draft is
+    /// intentionally rebuilt from the start/turnaround/start control points of
+    /// the bundled "Eagle Falls Trailhead to Eagle Lake" out-and-back package
+    /// route, then reopened at fixed QA cameras. This keeps the structural
+    /// probe on MapLibre Native instead of the Navigate terrain WebView.
+    func testNativeRouteDirectionChevronRenderEvidence() {
+        let start = (lat: 38.951938, lon: -120.113084)
+        let turnaround = (lat: 38.943491, lon: -120.121100)
+        let centerLat = (start.lat + turnaround.lat) / 2
+        let centerLon = (start.lon + turnaround.lon) / 2
+        let probe = ["-qa-map-probe"]
+
+        XCTContext.runActivity(named: "Create the out-and-back draft from bundled-route control points") { _ in
+            launch(probe)
+            openCreateMap("Tahoe / Desolation")
+            addPointAtCoordinate(latitude: start.lat, longitude: start.lon)
+            addPointAtCoordinate(latitude: turnaround.lat, longitude: turnaround.lon)
+            awaitRouteReady(timeout: 20)
+            addPointAtCoordinate(latitude: start.lat, longitude: start.lon)
+            awaitRouteReady(timeout: 20)
+            XCTAssertEqual(app.buttons["Undo"].value as? String, "3 edits available")
+            attach("Native direction draft control points")
+            app.terminate()
+        }
+
+        XCTContext.runActivity(named: "Hiking-zoom native vector arrows") { _ in
+            launch(probe + ["-debug-camera", String(centerLon), String(centerLat), "14.6"], reset: false)
+            openCreateMap("Tahoe / Desolation")
+            awaitRouteReady(timeout: 20)
+            let camera: (MapProbe) -> Bool = {
+                abs($0.lat - centerLat) < 0.0005 && abs($0.lon - centerLon) < 0.0005 && abs($0.zoom - 14.6) < 0.12
+            }
+            waitForMap { camera($0) && $0.directionArrows > 0 }
+            let reading = currentMapProbe()
+            XCTAssertGreaterThan(reading?.directionArrows ?? 0, 0,
+                                 "The native vector probe should count rendered direction chevrons at hiking zoom")
+            attach("Native vector direction chevrons z14.6 count \(reading?.directionArrows ?? -1)")
+            app.terminate()
+        }
+
+        XCTContext.runActivity(named: "Zoom-gated native vector arrows") { _ in
+            launch(probe + ["-debug-camera", String(centerLon), String(centerLat), "13.4"], reset: false)
+            openCreateMap("Tahoe / Desolation")
+            awaitRouteReady(timeout: 20)
+            let camera: (MapProbe) -> Bool = {
+                abs($0.lat - centerLat) < 0.0005 && abs($0.lon - centerLon) < 0.0005 && abs($0.zoom - 13.4) < 0.12
+            }
+            waitForMap { camera($0) && $0.trails > 0 }
+            // Give the restored route overlay time to install before treating zero
+            // as zoom-gate evidence rather than merely "overlay not loaded yet".
+            Thread.sleep(forTimeInterval: 2)
+            let reading = currentMapProbe()
+            XCTAssertEqual(reading?.directionArrows ?? -1, 0,
+                           "The native vector probe must not count direction chevrons below minzoom 13.5")
+            attach("Native vector direction chevrons z13.4 gated count \(reading?.directionArrows ?? -1)")
+            app.terminate()
+        }
+    }
+
+    /// Visual evidence for the real bundled package route in Navigate's terrain
+    /// renderer. Chevrons are decorative and intentionally inaccessible, so the
+    /// screenshots are the acceptance artifact; structural native-vector proof
+    /// lives in testNativeRouteDirectionChevronRenderEvidence.
+    func testNavigateIncludedRouteDirectionChevronVisualEvidence() {
+        launch()
+        open("Tahoe / Desolation")
+        selectNavigateRoute("Eagle Falls Trailhead to Eagle Lake", searchQuery: "Eagle Lake")
+        assertCollapsedRouteBlock(pickerValue: "Eagle Falls Trailhead to Eagle Lake")
+
+        let mode = app.buttons["navigate.terrain.mode"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: mode)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 18), .completed,
+                       "Tahoe Navigate terrain mode never became ready")
+        waitForLabel("Map mode, 2D", element: mode, timeout: 8)
+
+        // Automatic route framing intentionally stays near the 2,000 ft scale;
+        // the attachment records which sparse direction tier is visible there.
+        Thread.sleep(forTimeInterval: 6)
+        let framedScale = mapScaleAccessibilityLabel()
+        attach("Navigate included Eagle Lake framed zoom direction gate")
+
+        app.pinch(withScale: 2.0, velocity: 1)
+        Thread.sleep(forTimeInterval: 4)
+        let hikingScale = mapScaleAccessibilityLabel()
+        XCTAssertNotNil(framedScale, "Navigate should expose the framed map scale")
+        XCTAssertNotNil(hikingScale, "Navigate should expose the hiking-zoom map scale")
+        if let framedScale, let hikingScale {
+            XCTAssertNotEqual(hikingScale, framedScale, "Pinching to hiking zoom should change the Navigate map scale")
+        }
+        attach("Navigate included Eagle Lake hiking zoom 2D direction chevrons")
+
+        // Rotate the same rendered route before terrain mode. The chevron images
+        // are decorative, so the compass value is the structural rotation check
+        // and the attachment is the directional visual artifact.
+        let compass = app.buttons["Reset map to north up"]
+        XCTAssertTrue(compass.waitForExistence(timeout: 5), "Navigate compass control is missing")
+        app.rotate(0.65, withVelocity: 1)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertNotEqual(compass.value as? String, "0 degrees", "Rotate gesture should change the Navigate camera bearing")
+        attach("Navigate included Eagle Lake rotated hiking zoom 2D direction chevrons")
+        compass.tap()
+        waitForValue("0 degrees", element: compass, timeout: 5)
+
+        mode.tap()
+        waitForLabel("Map mode, 3D", element: mode, timeout: 12)
+        // Terrain is a separate WebKit renderer path and may still be materializing
+        // after the status flips. Keep a diagnostic screenshot, but do not treat
+        // decorative chevrons' lack of accessibility exposure as a failure.
+        Thread.sleep(forTimeInterval: 12)
+        attach("Navigate included Eagle Lake hiking zoom 3D renderer probe")
+    }
+
+    func testGeoPDFRouteDirectionChevronVisualEvidence() {
+        launch(["-seed-navigation-routes", "-link-seeded-routes", "-seed-pdf-direction-route"])
+        open("Bear Lake")
+        selectNavigateRoute("QA PDF Out and Back", searchQuery: "PDF Out")
+        assertCollapsedRouteBlock(pickerValue: "QA PDF Out and Back")
+
+        let canvas = app.otherElements["mapCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8), "GeoPDF canvas is missing")
+        func scaleReading() -> Double? {
+            guard let text = canvas.value as? String, let first = text.split(separator: " ").first else { return nil }
+            return Double(first)
+        }
+        func waitForScale(_ matches: @escaping (Double) -> Bool, timeout: TimeInterval = 5) -> Double? {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if let value = scaleReading(), matches(value) { return value }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            return nil
+        }
+        guard let hikingScale = waitForScale({ $0 > 0 && $0 <= 12 }) else {
+            XCTFail("GeoPDF route framing did not reach the direction-arrow scale gate; probe value was \(canvas.value as? String ?? "nil")")
+            return
+        }
+        attach("GeoPDF out-and-back hiking zoom direction chevrons")
+
+        let zoomOut = app.buttons["qa.directionZoomOut"]
+        XCTAssertTrue(zoomOut.waitForExistence(timeout: 5), "QA direction zoom control is missing")
+        zoomOut.tap()
+        guard let zoomedOutScale = waitForScale({ $0 > 12 }) else {
+            XCTFail("GeoPDF zoom focus did not cross the direction-arrow scale gate; probe value was \(canvas.value as? String ?? "nil")")
+            return
+        }
+        XCTAssertGreaterThan(zoomedOutScale, hikingScale)
+        let scaleEvidence = "hikingScale=\(hikingScale)\nzoomedOutScale=\(zoomedOutScale)\ngate=12 metersPerPoint\n"
+        let scaleAttachment = XCTAttachment(data: Data(scaleEvidence.utf8), uniformTypeIdentifier: "public.plain-text")
+        scaleAttachment.name = "GeoPDF direction scale gate probe values"
+        scaleAttachment.lifetime = .keepAlways
+        add(scaleAttachment)
+        attach("GeoPDF zoomed out direction gate")
+
+        let frame = app.buttons["Frame route"]
+        XCTAssertTrue(frame.waitForExistence(timeout: 5), "Frame route control is missing")
+        frame.tap()
+        Thread.sleep(forTimeInterval: 2)
+        attach("GeoPDF reframed hiking zoom direction chevrons")
+
+        let compass = app.buttons["Reset map to north up"]
+        XCTAssertTrue(compass.waitForExistence(timeout: 5), "GeoPDF compass control is missing")
+        app.rotate(0.65, withVelocity: 1)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertNotEqual(compass.value as? String, "0 degrees", "Rotate gesture should change the GeoPDF camera bearing")
+        attach("GeoPDF rotated out-and-back direction chevrons")
+        compass.tap()
+        waitForValue("0 degrees", element: compass, timeout: 5)
     }
 
     func testEchoLakeMixedRoute() {
@@ -974,6 +1291,10 @@ final class TrailMapUITests: XCTestCase {
             attach("Echo Lake mixed draft")
         }
 
+        XCTContext.runActivity(named: "Save status tracks persisted state") { _ in
+            waitForValue("Unsaved changes", element: saveStatus(), timeout: 5)
+        }
+
         XCTContext.runActivity(named: "Recover the mixed draft and open the saved route in Navigate") { _ in
             app.terminate()
             launch(flags, reset: false)
@@ -981,8 +1302,15 @@ final class TrailMapUITests: XCTestCase {
             awaitRouteReady()
             assertStraightLeg()
             app.buttons["Save route"].tap()
+            waitForValue("Saved", element: saveStatus(), timeout: 8)
             app.tabBars.buttons["Library"].tap()
-            let route = app.staticTexts["New Route"].firstMatch
+            let tahoeDisclosure = app.buttons["Show routes for Tahoe / Desolation"]
+            XCTAssertTrue(tahoeDisclosure.waitForExistence(timeout: 8))
+            tahoeDisclosure.tap()
+            let customGroup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Custom Routes")).firstMatch
+            XCTAssertTrue(customGroup.waitForExistence(timeout: 5))
+            customGroup.tap()
+            let route = app.staticTexts["Untitled Route"].firstMatch
             XCTAssertTrue(route.waitForExistence(timeout: 8))
             route.tap()
             let navigate = app.buttons["Open in Navigate"]
@@ -991,7 +1319,7 @@ final class TrailMapUITests: XCTestCase {
             assertNavigateMap("Tahoe / Desolation")
             let routePicker = navigateRoutePicker()
             XCTAssertTrue(routePicker.waitForExistence(timeout: 8))
-            waitForValue("New Route", element: routePicker, timeout: 8)
+            waitForValue("Untitled Route", element: routePicker, timeout: 8)
             XCTAssertTrue(app.buttons["Frame route"].exists)
             for control in ["Add point", "Add pin", "Save route", "Close route editor"] {
                 XCTAssertFalse(app.buttons[control].exists, "\(control) must not appear in Navigate")
@@ -1000,13 +1328,13 @@ final class TrailMapUITests: XCTestCase {
             routePicker.tap()
             XCTAssertTrue(app.navigationBars["Select Route"].waitForExistence(timeout: 5),
                           "Route selection should use the searchable Select route sheet")
-            let newRouteChoice = routeRow(named: "New Route")
+            let newRouteChoice = routeRow(named: "Untitled Route")
             XCTAssertTrue(newRouteChoice.waitForExistence(timeout: 5))
             XCTAssertFalse(app.navigationBars["Routes"].exists,
                            "Route selection must use the searchable sheet, not the removed Routes sheet")
             newRouteChoice.tap()
             XCTAssertTrue(app.navigationBars["Select Route"].waitForNonExistence(timeout: 5))
-            waitForValue("New Route", element: routePicker, timeout: 5)
+            waitForValue("Untitled Route", element: routePicker, timeout: 5)
             attach("Echo Lake in Navigate")
 
             app.terminate()
@@ -1014,7 +1342,7 @@ final class TrailMapUITests: XCTestCase {
             assertNavigateMap("Tahoe / Desolation", timeout: 10)
             let persistedRoutePicker = navigateRoutePicker()
             XCTAssertTrue(persistedRoutePicker.waitForExistence(timeout: 8))
-            waitForValue("New Route", element: persistedRoutePicker, timeout: 8)
+            waitForValue("Untitled Route", element: persistedRoutePicker, timeout: 8)
         }
     }
 
@@ -1025,13 +1353,17 @@ final class TrailMapUITests: XCTestCase {
         let regular: Int
         let index: Int
         let trails: Int
+        let directionArrows: Int
 
         init?(_ value: String?) {
-            guard let fields = value?.split(separator: " "), fields.count == 7, fields[0] == "ready",
+            // Seven fields is the original contour probe contract; newer DEBUG
+            // builds append rendered route-direction arrows as an optional eighth field.
+            guard let fields = value?.split(separator: " "), fields.count >= 7, fields[0] == "ready",
                   let lat = Double(fields[1]), let lon = Double(fields[2]), let zoom = Double(fields[3]),
                   let regular = Int(fields[4]), let index = Int(fields[5]), let trails = Int(fields[6]) else { return nil }
             self.lat = lat; self.lon = lon; self.zoom = zoom
             self.regular = regular; self.index = index; self.trails = trails
+            self.directionArrows = fields.count > 7 ? Int(fields[7]) ?? 0 : 0
         }
     }
 
@@ -1043,7 +1375,14 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 8))
     }
 
-    private func waitForMap(_ matches: @escaping (MapProbe) -> Bool) {
+    private func currentMapProbe() -> MapProbe? {
+        let map = app.descendants(matching: .any)["qa.mapProbe"].firstMatch
+        guard map.exists else { return nil }
+        return MapProbe(map.value as? String)
+    }
+
+    @discardableResult
+    private func waitForMap(_ matches: @escaping (MapProbe) -> Bool) -> MapProbe? {
         let map = app.descendants(matching: .any)["qa.mapProbe"].firstMatch
         let event = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             guard map.exists, let reading = MapProbe(map.value as? String) else { return false }
@@ -1052,7 +1391,9 @@ final class TrailMapUITests: XCTestCase {
         let result = XCTWaiter.wait(for: [event], timeout: 24)
         if result != .completed {
             XCTFail("Map did not reach the expected camera/render state (\(result)); probe exists=\(map.exists), raw value=\(map.value as? String ?? "nil")")
+            return nil
         }
+        return currentMapProbe()
     }
 
     private func findPlace(_ name: String, result: String, latitude: Double, longitude: Double) {
@@ -1072,10 +1413,34 @@ final class TrailMapUITests: XCTestCase {
         waitForMap { abs($0.lat - latitude) < 0.0003 && abs($0.lon - longitude) < 0.0003 }
     }
 
-    private func awaitRouteReady() {
+    private func addPointAtCoordinate(latitude: Double, longitude: Double) {
+        let text = String(format: "%.6f,%.6f", latitude, longitude)
+        findPlace(text, result: "Coordinates", latitude: latitude, longitude: longitude)
+        // Route snapping is sensitive enough that the generic search-camera
+        // tolerance is too coarse for package-route control points. Wait for
+        // the focus animation to settle within a few meters before using the
+        // crosshair as the input point.
+        waitForMap { abs($0.lat - latitude) < 0.00007 && abs($0.lon - longitude) < 0.00007 }
+        let addPoint = app.buttons["Add point"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: addPoint)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed,
+                       "Add point did not become enabled at \(text)")
+        XCTAssertTrue(addPoint.isHittable)
+        addPoint.tap()
+    }
+
+    private func mapScaleAccessibilityLabel() -> String? {
+        let scale = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Map scale:"))
+            .firstMatch
+        guard scale.exists else { return nil }
+        return scale.label
+    }
+
+    private func awaitRouteReady(timeout: TimeInterval = 10) {
         let save = app.buttons["Save route"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed)
     }
 
     private func assertStraightLeg() {
@@ -1104,12 +1469,15 @@ final class TrailMapUITests: XCTestCase {
         let frame = app.buttons["Frame route"]
         let north = app.buttons["Reset map to north up"]
         let layers = app.buttons["Map layers"]
+        let location = app.buttons["Current location"]
+        let mode = app.buttons["navigate.terrain.mode"]
         let graph = app.descendants(matching: .any)["planner.liveProfile"].firstMatch
         let tabs = app.tabBars.firstMatch
         XCTAssertFalse(app.buttons["Map information"].exists)
         for (name, item) in [("save", save), ("map picker", picker), ("close", close),
                              ("search", search), ("frame", frame), ("north", north),
-                             ("layers", layers), ("graph", graph), ("tabs", tabs)] {
+                             ("layers", layers), ("location", location), ("mode", mode),
+                             ("graph", graph), ("tabs", tabs)] {
             XCTAssertTrue(item.waitForExistence(timeout: 5), "Missing Create UI element: \(name)")
             XCTAssertTrue(app.frame.contains(item.frame), "\(name) is outside the phone screen")
         }
@@ -1136,7 +1504,7 @@ final class TrailMapUITests: XCTestCase {
                                "Route controls overlap: \(rail[first].label) / \(rail[second].label)")
             }
         }
-        let mapControls = [close, picker, save, search, frame, north, layers]
+        let mapControls = [close, picker, save, search, frame, north, layers, location, mode]
         for first in mapControls.indices {
             for second in mapControls.indices where second > first {
                 XCTAssertFalse(mapControls[first].frame.intersects(mapControls[second].frame),
@@ -1153,7 +1521,8 @@ final class TrailMapUITests: XCTestCase {
         let landscapeBounds = app.frame
         for (name, item) in [("close", close), ("save", save), ("map picker", picker),
                              ("search", search), ("frame", frame), ("north", north),
-                             ("layers", layers), ("graph", graph), ("tabs", tabs)] {
+                             ("layers", layers), ("location", location), ("mode", mode),
+                             ("graph", graph), ("tabs", tabs)] {
             XCTAssertTrue(landscapeBounds.contains(item.frame), "\(name) frame \(item.frame) is outside landscape screen \(landscapeBounds)")
         }
         XCTAssertFalse(graph.frame.intersects(tabs.frame), "Elevation graph overlaps app navigation in landscape")

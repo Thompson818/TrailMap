@@ -2,6 +2,165 @@ import Foundation
 import CoreLocation
 import SQLite3
 
+/// Optional WGS84 coverage, separate from the rectangular acquisition bounds.
+/// Producers must supply topologically valid, non-overlapping polygons.
+struct RegionFootprint: Codable, Hashable {
+    let type: String
+    let coordinates: [[[[Double]]]]
+
+    private static let maskExterior = [[-179.9, -85.0], [179.9, -85.0], [179.9, 85.0],
+                                       [-179.9, 85.0], [-179.9, -85.0]]
+    private static let tolerance = 1e-10
+
+    func fits(_ bounds: RegionPackManifest.Coverage) -> Bool {
+        guard type == "MultiPolygon", (1...64).contains(coordinates.count) else { return false }
+        var total = 0
+        for polygon in coordinates {
+            guard !polygon.isEmpty else { return false }
+            for ring in polygon {
+                total += ring.count
+                guard total <= 12_000, ring.count >= 4, ring.first == ring.last,
+                      ring.allSatisfy({ point in
+                          point.count == 2 && point.allSatisfy(\.isFinite)
+                              && point[0] > -179.9 && point[0] < 179.9
+                              && point[1] > -85 && point[1] < 85
+                              && (bounds.west...bounds.east).contains(point[0])
+                              && (bounds.south...bounds.north).contains(point[1])
+                      }), abs(Self.signedArea(ring)) > 0 else { return false }
+            }
+        }
+        return true
+    }
+
+    private static func signedArea(_ ring: [[Double]]) -> Double {
+        let origin = ring[0]
+        return zip(ring, ring.dropFirst()).reduce(0) { sum, edge in
+            let (a, b) = edge
+            return sum + (a[0] - origin[0]) * (b[1] - origin[1]) - (b[0] - origin[0]) * (a[1] - origin[1])
+        }
+    }
+
+    private enum RingPosition { case inside, outside, boundary }
+
+    private static func position(_ point: [Double], in ring: [[Double]]) -> RingPosition {
+        let (x, y) = (point[0], point[1])
+        var inside = false
+        for (a, b) in zip(ring, ring.dropFirst()) {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1])
+            let cross = (x - a[0]) * dy - (y - a[1]) * dx
+            if abs(cross) <= tolerance * hypot(dx, dy),
+               (min(a[0], b[0]) - tolerance...max(a[0], b[0]) + tolerance).contains(x),
+               (min(a[1], b[1]) - tolerance...max(a[1], b[1]) + tolerance).contains(y) { return .boundary }
+            if (a[1] > y) != (b[1] > y), x < a[0] + (y - a[1]) * dx / dy { inside.toggle() }
+        }
+        return inside ? .inside : .outside
+    }
+
+    func contains(_ point: [Double]) -> Bool {
+        guard point.count == 2, point.allSatisfy(\.isFinite) else { return false }
+        return coordinates.contains { polygon in
+            guard let shell = polygon.first, Self.position(point, in: shell) != .outside else { return false }
+            return !polygon.dropFirst().contains { Self.position(point, in: $0) == .inside }
+        }
+    }
+
+    /// Split at boundary crossings so routes through concavities or holes
+    /// are not reported as fully covered merely because their vertices are.
+    func segmentCoverage(_ a: [Double], _ b: [Double]) -> (overlaps: Bool, complete: Bool) {
+        guard a.count == 2, b.count == 2, a.allSatisfy(\.isFinite), b.allSatisfy(\.isFinite) else {
+            return (false, false)
+        }
+        if a == b {
+            let covered = contains(a)
+            return (covered, covered)
+        }
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1])
+        var cuts = [0.0, 1.0]
+        for polygon in coordinates {
+            for ring in polygon {
+                for (p, q) in zip(ring, ring.dropFirst()) {
+                    let (rx, ry) = (q[0] - p[0], q[1] - p[1])
+                    let denominator = dx * ry - dy * rx
+                    if denominator == 0 {
+                        let px = p[0] - a[0], py = p[1] - a[1]
+                        if abs(px * dy - py * dx) <= Self.tolerance * hypot(dx, dy) {
+                            let projection = abs(dx) > abs(dy)
+                                ? [px / dx, (q[0] - a[0]) / dx]
+                                : [py / dy, (q[1] - a[1]) / dy]
+                            cuts.append(contentsOf: projection.filter { (0...1).contains($0) })
+                        }
+                        continue
+                    }
+                    let px = p[0] - a[0], py = p[1] - a[1]
+                    let t = (px * ry - py * rx) / denominator
+                    let u = (px * dy - py * dx) / denominator
+                    if (0...1).contains(t), (0...1).contains(u) { cuts.append(t) }
+                }
+            }
+        }
+        cuts.sort()
+        let endsCovered = contains(a) && contains(b)
+        var overlaps = cuts.count > 2 || contains(a) || contains(b)
+        var complete = endsCovered
+        for (start, end) in zip(cuts, cuts.dropFirst()) where start < end {
+            let t = (start + end) / 2
+            let covered = contains([a[0] + t * dx, a[1] + t * dy])
+            overlaps = overlaps || covered
+            complete = complete && covered
+        }
+        return (overlaps, complete)
+    }
+
+    var inverse: RegionFootprint {
+        func oriented(_ ring: [[Double]], outer: Bool) -> [[Double]] {
+            (Self.signedArea(ring) > 0) == outer ? ring : Array(ring.reversed())
+        }
+        let innerRings = coordinates.flatMap { Array($0.dropFirst()) }
+        var mask = [[Self.maskExterior]] + innerRings.map { [oriented($0, outer: true)] }
+        for polygon in coordinates {
+            let shell = polygon[0]
+            // An island inside another polygon's hole belongs to that hole's
+            // mask, rather than overlapping a cutout from the world polygon.
+            let owner = innerRings.indices
+                .filter { Self.position(shell[0], in: innerRings[$0]) == .inside }
+                .min { abs(Self.signedArea(innerRings[$0])) < abs(Self.signedArea(innerRings[$1])) }
+            mask[owner.map { $0 + 1 } ?? 0].append(oriented(shell, outer: false))
+        }
+        return Self(type: "MultiPolygon", coordinates: mask)
+    }
+
+    var maskGeoJSON: [String: Any] {
+        ["type": "Feature", "properties": [String: String](),
+         "geometry": ["type": "MultiPolygon", "coordinates": inverse.coordinates]]
+    }
+}
+
+/// Optional rendering profile declared by a version-1 region manifest.
+/// Unknown optional values are normalized by the source; an unknown tile
+/// schema is rejected before a source is registered.
+struct RegionRendering: Codable, Equatable {
+    var tileSchema: String?
+    var relief: String?
+    var attribution: String?
+
+    var normalizedTileSchema: String? {
+        guard let tileSchema else { return "ranked-v1" }
+        switch tileSchema.lowercased() {
+        case "ranked-v1": return "ranked-v1"
+        case "hydro-v1": return "hydro-v1"
+        default: return nil
+        }
+    }
+
+    var normalizedRelief: String {
+        switch relief?.lowercased() {
+        case "soft": return "soft"
+        case "high-detail": return "high-detail"
+        default: return "balanced"
+        }
+    }
+}
+
 /// A single map region and its vector-tile resources.
 ///
 /// Regions are resolved independently of the GeoPDF library, so adding a new
@@ -37,6 +196,51 @@ struct RegionMapSource: Equatable {
     /// allowed but blurry). Informational; the view keeps a small overzoom
     /// margin on top of it.
     var maxNativeZoom: Double = 22
+    /// Optional GeoJSON cartography sidecar declared by the pack manifest.
+    var cartographyURL: URL? = nil
+    /// Optional GeoPDF basemap retained for PDF-backed library/fallback paths.
+    var pdfURL: URL? = nil
+    /// Optional manifest rendering profile. When present it supersedes the
+    /// legacy `styleVariant` for schema/relief selection.
+    var rendering: RegionRendering? = nil
+    /// Optional pack revision used to invalidate renderer state when files are
+    /// replaced under the same region ID.
+    var revision: String? = nil
+    var footprint: RegionFootprint? = nil
+
+    /// Resolved vector schema: `ranked-v1` for ranked Tahoe-style tiles and
+    /// `hydro-v1` for OSM/NHD hydrography tiles. Manifest rendering wins;
+    /// legacy variants map only here for back-compat.
+    var resolvedTileSchema: String {
+        if let rendering { return rendering.normalizedTileSchema ?? "ranked-v1" }
+        return styleVariant == "glacier" || styleVariant == "yosemite" ? "hydro-v1" : "ranked-v1"
+    }
+
+    /// Resolved hillshade/relief profile. Unknown optional relief normalizes to
+    /// `balanced`; legacy Glacier/Yosemite variants keep their shipped profiles.
+    var resolvedRelief: String {
+        if let rendering { return rendering.normalizedRelief }
+        switch styleVariant {
+        case "glacier": return "soft"
+        case "yosemite": return "high-detail"
+        default: return "balanced"
+        }
+    }
+
+    /// Attribution declared by the manifest/rendering profile, falling back to
+    /// the legacy regional strings and finally a generic OSM credit.
+    var resolvedAttribution: String {
+        if let attribution = rendering?.attribution?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !attribution.isEmpty { return attribution }
+        switch styleVariant {
+        case "glacier":
+            return "Map data © OpenStreetMap contributors · NHD · Elevation © USGS 3DEP / Mapzen Terrarium"
+        case "yosemite":
+            return "Map data © OpenStreetMap contributors · Elevation © USGS 3DEP / Mapzen Terrarium"
+        default:
+            return "Map data © OpenStreetMap contributors"
+        }
+    }
 
     static func == (lhs: RegionMapSource, rhs: RegionMapSource) -> Bool {
         lhs.regionID == rhs.regionID
@@ -45,6 +249,11 @@ struct RegionMapSource: Equatable {
             && lhs.terrainURL == rhs.terrainURL
             && lhs.contoursURL == rhs.contoursURL
             && lhs.routesCatalogURL == rhs.routesCatalogURL
+            && lhs.cartographyURL == rhs.cartographyURL
+            && lhs.pdfURL == rhs.pdfURL
+            && lhs.rendering == rhs.rendering
+            && lhs.revision == rhs.revision
+            && lhs.footprint == rhs.footprint
             && lhs.coverageBounds?.west == rhs.coverageBounds?.west
             && lhs.coverageBounds?.south == rhs.coverageBounds?.south
             && lhs.coverageBounds?.east == rhs.coverageBounds?.east
@@ -52,6 +261,163 @@ struct RegionMapSource: Equatable {
             && lhs.styleVariant == rhs.styleVariant
             && lhs.minNativeZoom == rhs.minNativeZoom
             && lhs.maxNativeZoom == rhs.maxNativeZoom
+    }
+}
+
+struct RegionPackManifest: Codable, Identifiable {
+    struct Coverage: Codable, Equatable {
+        var west: Double
+        var south: Double
+        var east: Double
+        var north: Double
+    }
+
+    struct Artifact: Codable, Identifiable {
+        enum DependencyValue: Codable {
+            case text(String)
+            case number(Double)
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let value = try? container.decode(String.self) {
+                    self = .text(value)
+                } else if let value = try? container.decode(Double.self) {
+                    self = .number(value)
+                } else {
+                    throw DecodingError.typeMismatch(DependencyValue.self, DecodingError.Context(
+                        codingPath: decoder.codingPath, debugDescription: "Expected string or number dependency value"))
+                }
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case .text(let value): try container.encode(value)
+                case .number(let value): try container.encode(value)
+                }
+            }
+
+            var textValue: String? {
+                if case .text(let value) = self { return value }
+                return nil
+            }
+        }
+
+        var id: String
+        var filename: String
+        var bytes: Int64
+        var sha256: String
+        var required: Bool
+        var downloadBytes: Int64?
+        var installedBytes: Int64?
+        var encoding: String?
+        var schemaVersion: Int?
+        var regionID: String?
+        var catalogRevision: String?
+        var compatibleMapRevision: String?
+        var dependencies: [String: DependencyValue]?
+        var minZoom: Double?
+        var maxZoom: Double?
+    }
+
+    var schemaVersion: Int
+    var regionID: String
+    var revision: String
+    var name: String
+    var coverage: Coverage
+    var artifacts: [Artifact]
+    var attribution: String?
+    var rendering: RegionRendering? = nil
+    var footprint: RegionFootprint? = nil
+    var id: String { regionID }
+}
+
+extension RegionPackManifest {
+    /// Resolve the declared, already-unpacked files into the app's region
+    /// source model. This is deliberately Foundation-only so host-side pack
+    /// smoke tests exercise the same role/file rules as installation.
+    func mapSource(in directory: URL) -> RegionMapSource? {
+        guard schemaVersion == 1,
+              !regionID.isEmpty,
+              regionID.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              [coverage.west, coverage.south, coverage.east, coverage.north].allSatisfy(\.isFinite),
+              (-180...180).contains(coverage.west), (-180...180).contains(coverage.east),
+              (-85...85).contains(coverage.south), (-85...85).contains(coverage.north),
+              coverage.west < coverage.east, coverage.south < coverage.north else { return nil }
+        if let rendering, rendering.tileSchema != nil, rendering.normalizedTileSchema == nil { return nil }
+        if let footprint, !footprint.fits(coverage) { return nil }
+
+        func validFilename(_ filename: String) -> Bool {
+            !filename.isEmpty && filename == (filename as NSString).lastPathComponent &&
+                !filename.hasPrefix(".") && !filename.contains("\\")
+        }
+        func regularFile(_ url: URL) -> Bool {
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+                  values.isRegularFile == true else { return false }
+            return true
+        }
+        func file(for artifact: Artifact) -> URL? {
+            guard validFilename(artifact.filename) else { return nil }
+            let url = directory.appendingPathComponent(artifact.filename, isDirectory: false)
+            return regularFile(url) ? url : nil
+        }
+        func artifactFile(ids: Set<String>, extensions allowed: Set<String>) -> (url: URL, artifact: Artifact)? {
+            for artifact in artifacts where ids.contains(artifact.id) {
+                let ext = (artifact.filename as NSString).pathExtension.lowercased()
+                guard allowed.contains(ext), let url = file(for: artifact) else { continue }
+                return (url, artifact)
+            }
+            return nil
+        }
+
+        let baseIDs: Set<String> = ["map", "basemap", "baseTiles"]
+        var vectorBase: (url: URL, artifact: Artifact)?
+        var pdfBase: (url: URL, artifact: Artifact)?
+        for artifact in artifacts where baseIDs.contains(artifact.id) {
+            let ext = (artifact.filename as NSString).pathExtension.lowercased()
+            guard ext == "pmtiles" || ext == "pdf", let url = file(for: artifact) else { continue }
+            if ext == "pmtiles", vectorBase == nil { vectorBase = (url, artifact) }
+            if ext == "pdf", pdfBase == nil { pdfBase = (url, artifact) }
+        }
+        guard vectorBase != nil || pdfBase != nil else { return nil }
+        let base = vectorBase ?? pdfBase!
+
+        var renderingProfile = rendering
+        if renderingProfile == nil {
+            switch regionID {
+            case "glacier-national-park":
+                renderingProfile = RegionRendering(tileSchema: "hydro-v1", relief: "soft")
+            case "yosemite-national-park":
+                renderingProfile = RegionRendering(tileSchema: "hydro-v1", relief: "high-detail")
+            default:
+                break
+            }
+        }
+        if renderingProfile != nil,
+           renderingProfile?.attribution?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            renderingProfile?.attribution = attribution
+        } else if renderingProfile == nil, let attribution,
+                  !attribution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            renderingProfile = RegionRendering(attribution: attribution)
+        }
+
+        return RegionMapSource(
+            regionID: regionID,
+            name: name,
+            pmtilesURL: vectorBase?.url,
+            terrainURL: artifactFile(ids: ["terrainTiles", "terrain"], extensions: ["pmtiles"])?.url,
+            contoursURL: artifactFile(ids: ["contours"], extensions: ["pmtiles"])?.url,
+            coverageBounds: (west: coverage.west, south: coverage.south, east: coverage.east, north: coverage.north),
+            routesCatalogURL: artifactFile(ids: ["includedRoutes"], extensions: ["sqlite"])?.url,
+            styleVariant: nil,
+            minNativeZoom: base.artifact.minZoom ?? 0,
+            maxNativeZoom: base.artifact.maxZoom ?? 22,
+            cartographyURL: artifactFile(ids: ["cartography"], extensions: ["json"])?.url,
+            pdfURL: pdfBase?.url,
+            rendering: renderingProfile,
+            revision: revision,
+            footprint: footprint
+        )
     }
 }
 
@@ -132,6 +498,15 @@ private func ensureTestIncludedRouteCatalog() -> URL? {
 }
 #endif
 
+/// Read-only location of one bundled region resource directory. The storage
+/// snapshot owns byte enumeration; this inventory only records the real owner
+/// and directory so callers do not reconstruct bundle layout independently.
+struct RegionResourceInventory: Equatable {
+    var regionID: String
+    var name: String
+    var directory: URL
+}
+
 /// Registry of map regions and their vector-tile resources.
 ///
 /// Built-in regions are registered at launch. Downloadable region packs add
@@ -139,6 +514,7 @@ private func ensureTestIncludedRouteCatalog() -> URL? {
 /// single place a new map name is added — no tile rebuild, no style change.
 enum RegionMapRegistry {
     static private(set) var sources: [String: RegionMapSource] = [:]
+    static private var bundledInventoryByRegion: [String: RegionResourceInventory] = [:]
 
     static func register(_ source: RegionMapSource) {
         sources[source.regionID] = source
@@ -170,46 +546,60 @@ enum RegionMapRegistry {
         return (source.minNativeZoom, source.maxNativeZoom)
     }
 
-    /// Register the regions bundled with the app. Called once at launch.
-    static func registerBuiltIns() {
-        // --- Tahoe / Desolation (existing bundled dev pack) ---
-        if let directory = TahoeResources.directory {
-            register(RegionMapSource(
-                regionID: "tahoe-desolation",
-                name: "Tahoe / Desolation",
-                pmtilesURL: TahoeResources.vectorMap,
-                terrainURL: TahoeResources.terrainTiles,
-                contoursURL: TahoeResources.contours,
-                coverageBounds: TahoeResources.coverageBounds,
-                routesCatalogURL: registeredRoutesCatalogURL(in: directory),
-                minNativeZoom: 6,
-                maxNativeZoom: 15
-            ))
+    /// Bundled resource locations remain known even when an installed pack with
+    /// the same region ID temporarily overrides the active rendering source.
+    /// They represent embedded bytes only; installed copies are inventoried by
+    /// `OfflinePackStore` separately.
+    static var bundledResourceInventories: [RegionResourceInventory] {
+        bundledInventoryByRegion.values.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.regionID < $1.regionID : order == .orderedAscending
         }
-        // --- Glacier National Park (bundled vector region pack) ---
-        if let url = Bundle.main.resourceURL?
-                .appendingPathComponent("GlacierNationalPark/glacier-national-park-base.pmtiles",
-                                        isDirectory: false),
-           FileManager.default.fileExists(atPath: url.path) {
-            let glacierDirectory = url.deletingLastPathComponent()
-            let terrainURL = glacierDirectory.appendingPathComponent("glacier-terrain.pmtiles")
-            let contoursURL = glacierDirectory.appendingPathComponent("glacier-contours.pmtiles")
-            register(RegionMapSource(
-                regionID: "glacier-national-park",
-                name: "Glacier National Park",
-                pmtilesURL: url,
-                terrainURL: FileManager.default.fileExists(atPath: terrainURL.path) ? terrainURL : nil,
-                contoursURL: FileManager.default.fileExists(atPath: contoursURL.path) ? contoursURL : nil,
-                coverageBounds: (-114.25, 48.40, -113.12, 49.02),
-                routesCatalogURL: {
-                    let url = glacierDirectory.appendingPathComponent("routes.sqlite")
-                    return FileManager.default.fileExists(atPath: url.path) ? url : nil
-                }(),
-                styleVariant: "glacier",
-                // glacier-national-park-base.pmtiles is built at minzoom 6.
-                minNativeZoom: 6,
-                maxNativeZoom: 15
-            ))
+    }
+
+    private static func registerBuiltIn(_ source: RegionMapSource, directory explicitDirectory: URL? = nil) {
+        if let directory = explicitDirectory ?? source.pmtilesURL?.deletingLastPathComponent() {
+            bundledInventoryByRegion[source.regionID] = RegionResourceInventory(
+                regionID: source.regionID, name: source.name, directory: directory)
+        }
+        register(source)
+    }
+
+    /// Register bundled region packs discovered from immediate resource
+    /// directories containing a version-1 `manifest.json`. Directory order is
+    /// stabilized by pathname so catalog output does not depend on filesystem
+    /// enumeration order.
+    static func registerBuiltIns() {
+        bundledInventoryByRegion.removeAll()
+        guard let root = Bundle.main.resourceURL else { return }
+        let keys: [URLResourceKey] = [.isDirectoryKey]
+        let directories = ((try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [])
+            .filter { url in (try? url.resourceValues(forKeys: Set(keys)).isDirectory) == true }
+            .sorted { $0.path < $1.path }
+        let decoder = JSONDecoder()
+        for directory in directories {
+            let manifestURL = directory.appendingPathComponent("manifest.json", isDirectory: false)
+            guard let data = try? Data(contentsOf: manifestURL, options: .mappedIfSafe),
+                  let manifest = try? decoder.decode(RegionPackManifest.self, from: data),
+                  var source = manifest.mapSource(in: directory) else { continue }
+            switch source.regionID {
+            case "tahoe-desolation":
+                source.routesCatalogURL = registeredRoutesCatalogURL(in: directory) ?? source.routesCatalogURL
+                if source.minNativeZoom == 0 { source.minNativeZoom = 6 }
+                if source.maxNativeZoom == 22 { source.maxNativeZoom = 15 }
+            case "glacier-national-park":
+                source.styleVariant = "glacier"
+                if source.minNativeZoom == 0 { source.minNativeZoom = 6 }
+                if source.maxNativeZoom == 22 { source.maxNativeZoom = 15 }
+            case "yosemite-national-park":
+                source.styleVariant = "yosemite"
+                if source.minNativeZoom == 0 { source.minNativeZoom = 6 }
+                if source.maxNativeZoom == 22 { source.maxNativeZoom = 15 }
+            default:
+                break
+            }
+            registerBuiltIn(source, directory: directory)
         }
     }
 }

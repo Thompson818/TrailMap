@@ -13,17 +13,6 @@ struct MapReadout: Equatable {
     var metersPerPoint: Double = 0
 }
 
-struct CanvasRouteSegment: Identifiable, Equatable {
-    var id: String
-    var color: String
-    var coordinates: [[Double]]
-    var pointCoordinates: [[Double]]
-    var visible: Bool = true
-    var dashed: Bool = false
-    var pointLabels: [String] = []
-    var pointColors: [String] = []
-}
-
 struct CanvasMapPin: Identifiable, Equatable {
     var id: String
     var icon: String
@@ -59,6 +48,10 @@ private final class RouteOverlayView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        let inverseScale = 1 / max(mapScale, 0.1)
+
+        // 1. Route ink. Keep every route stroke below every direction chevron;
+        // control points and pins are drawn after arrows regardless of segment order.
         for segment in segments where segment.visible {
             guard let color = Self.color(segment.color) else { continue }
             let points = segment.coordinates.compactMap { coordinate -> CGPoint? in
@@ -66,18 +59,27 @@ private final class RouteOverlayView: UIView {
                 return CGPoint(x: p.x-reference.box.minX, y: reference.box.maxY-p.y)
             }
             if points.count > 1 {
-                context.setStrokeColor(color.cgColor); context.setLineWidth(3 / max(mapScale, 0.1)); context.setLineCap(.round); context.setLineJoin(.round)
-                context.setLineDash(phase: 0, lengths: segment.dashed ? [6 / max(mapScale, 0.1), 4 / max(mapScale, 0.1)] : [])
+                context.setStrokeColor(color.cgColor); context.setLineWidth(3 * inverseScale); context.setLineCap(.round); context.setLineJoin(.round)
+                context.setLineDash(phase: 0, lengths: segment.dashed ? [6 * inverseScale, 4 * inverseScale] : [])
                 context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
             }
-            context.setLineDash(phase: 0, lengths: [])
+        }
+        context.setLineDash(phase: 0, lengths: [])
+
+        // 2. Direction arrows, clipped and projected in the same PDF-sheet
+        // coordinate system as the route ink.
+        drawDirectionChevrons(in: context, inverseScale: inverseScale)
+
+        // 3. Route edit/control points.
+        for segment in segments where segment.visible {
+            guard let color = Self.color(segment.color) else { continue }
             for (index, coordinate) in segment.pointCoordinates.enumerated() {
                 guard coordinate.count == 2, let p = reference.point(latitude: coordinate[1], longitude: coordinate[0]) else { continue }
                 let center = CGPoint(x: p.x-reference.box.minX, y: reference.box.maxY-p.y)
-                let radius = 5 / max(mapScale, 0.1)
+                let radius = 5 * inverseScale
                 let pointColor = index < segment.pointColors.count
                     ? (Self.color(segment.pointColors[index]) ?? color) : color
-                context.setFillColor(pointColor.cgColor); context.setStrokeColor(UIColor.white.cgColor); context.setLineWidth(1.5 / max(mapScale, 0.1))
+                context.setFillColor(pointColor.cgColor); context.setStrokeColor(UIColor.white.cgColor); context.setLineWidth(1.5 * inverseScale)
                 context.fillEllipse(in: CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2))
                 context.strokeEllipse(in: CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2))
                 if index < segment.pointLabels.count {
@@ -86,15 +88,17 @@ private final class RouteOverlayView: UIView {
                 }
             }
         }
+
+        // 4. Pins and selection affordances remain above the decorative arrows.
         for pin in pins {
             guard pin.coordinates.count == 2,
                   let p = reference.point(latitude: pin.coordinates[1], longitude: pin.coordinates[0]) else { continue }
             let center = CGPoint(x: p.x-reference.box.minX, y: reference.box.maxY-p.y)
-            let radius = 10 / max(mapScale, 0.1)
+            let radius = 10 * inverseScale
             // Dark circular badge with white ring + emoji glyph — matches the
             // web app's `.hiking-pin` visual and the vector-tile pin badges.
             context.setFillColor(UIColor(red: 49/255, green: 52/255, blue: 56/255, alpha: 1).cgColor)
-            context.setStrokeColor(UIColor.white.cgColor); context.setLineWidth(1.5 / max(mapScale, 0.1))
+            context.setStrokeColor(UIColor.white.cgColor); context.setLineWidth(1.5 * inverseScale)
             let circle = CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2)
             context.fillEllipse(in: circle); context.strokeEllipse(in: circle)
             let glyph: String
@@ -108,20 +112,20 @@ private final class RouteOverlayView: UIView {
             }
             let text = glyph as NSString
             text.draw(in: CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2),
-                      withAttributes: [.font: UIFont.systemFont(ofSize: 11 / max(mapScale, 0.1)), .foregroundColor: UIColor.white,
+                      withAttributes: [.font: UIFont.systemFont(ofSize: 11 * inverseScale), .foregroundColor: UIColor.white,
                                        .paragraphStyle: Self.centered])
         }
         // Selection marker: rounded-rectangle double ring — dark outline behind
         // an orange accent ring so it reads over any basemap.
         func drawSelectionRing(at center: CGPoint, color: UIColor) {
-            let radius = 15 / max(mapScale, 0.1)
+            let radius = 15 * inverseScale
             let ring = CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2)
             let path = UIBezierPath(roundedRect: ring, cornerRadius: radius*0.45)
             context.setStrokeColor(UIColor(red: 28/255, green: 33/255, blue: 38/255, alpha: 0.9).cgColor)
-            context.setLineWidth(5 / max(mapScale, 0.1))
+            context.setLineWidth(5 * inverseScale)
             context.addPath(path.cgPath); context.strokePath()
             context.setStrokeColor(color.cgColor)
-            context.setLineWidth(2.5 / max(mapScale, 0.1))
+            context.setLineWidth(2.5 * inverseScale)
             context.addPath(path.cgPath); context.strokePath()
         }
         if let selectedPointCoordinate, selectedPointCoordinate.count == 2,
@@ -133,6 +137,134 @@ private final class RouteOverlayView: UIView {
            let p = reference.point(latitude: selectedPinCoordinate[1], longitude: selectedPinCoordinate[0]) {
             let center = CGPoint(x: p.x-reference.box.minX, y: reference.box.maxY-p.y)
             drawSelectionRing(at: center, color: UIColor(red: 206/255, green: 95/255, blue: 50/255, alpha: 1))
+        }
+    }
+
+    private func localPoint(latitude: Double, longitude: Double, insidePage: Bool) -> CGPoint? {
+        guard latitude.isFinite, longitude.isFinite,
+              let point = reference.point(latitude: latitude, longitude: longitude) else { return nil }
+        if insidePage, !reference.box.contains(point) { return nil }
+        return CGPoint(x: point.x-reference.box.minX, y: reference.box.maxY-point.y)
+    }
+
+    private func sheetUnitsPerMeter() -> Double {
+        guard let coordinate = segments.lazy.flatMap(\.coordinates).first(where: { $0.count == 2 && $0[0].isFinite && $0[1].isFinite }),
+              let base = reference.point(latitude: coordinate[1], longitude: coordinate[0]) else { return 1 }
+        let latitudeDelta = 0.00001
+        guard let shifted = reference.point(latitude: coordinate[1] + latitudeDelta, longitude: coordinate[0]) else { return 1 }
+        let sheetDistance = hypot(shifted.x-base.x, shifted.y-base.y)
+        let meters = latitudeDelta * 111_132.954
+        guard sheetDistance.isFinite, sheetDistance > 0 else { return 1 }
+        return Double(sheetDistance) / meters
+    }
+
+    private func drawDirectionChevrons(in context: CGContext, inverseScale: CGFloat) {
+        func planar(_ point: CGPoint) -> RouteDirectionPlanarPoint {
+            RouteDirectionPlanarPoint(x: Double(point.x), y: Double(point.y))
+        }
+        func projectedInside(_ coordinate: [Double]) -> CGPoint? {
+            guard coordinate.count == 2 else { return nil }
+            return localPoint(latitude: coordinate[1], longitude: coordinate[0], insidePage: true)
+        }
+
+        // Feed one fragment per canvas segment and encode invalid/off-page
+        // projections as non-finite holes. The standalone planar adapter splits
+        // at those holes instead of bridging them, while hidden/guide rows keep
+        // their ordinal positions so they still break continuity.
+        let invalid = RouteDirectionPlanarPoint(x: Double.nan, y: Double.nan)
+        let fragments: [RouteDirectionPlanarFragment] = segments.map { segment in
+            let points = segment.coordinates.map { coordinate -> RouteDirectionPlanarPoint in
+                guard let projected = projectedInside(coordinate) else { return invalid }
+                return planar(projected)
+            }
+            return RouteDirectionPlanarFragment(
+                id: segment.id,
+                traversalID: CanvasRouteDirectionAdapter.defaultTraversalID,
+                points: points,
+                colorHex: segment.color,
+                visible: segment.visible,
+                role: CanvasRouteDirectionAdapter.directionRole(segment.directionRole),
+                continuityBefore: segment.joinsPrevious ? .continuous : .broken
+            )
+        }
+
+        var protected: [RouteDirectionPlanarExclusion] = []
+        var emittedProtected = Set<String>()
+        func appendProtected(_ coordinate: [Double], id: String) {
+            guard let projected = projectedInside(coordinate) else { return }
+            let point = planar(projected)
+            let key = "\(point.x.bitPattern):\(point.y.bitPattern)"
+            guard emittedProtected.insert(key).inserted else { return }
+            protected.append(RouteDirectionPlanarExclusion(id: id, point: point,
+                                                           radius: 24 * Double(inverseScale)))
+        }
+        for segment in segments where segment.visible && segment.directionRole == .route {
+            for (index, coordinate) in segment.directionProtectedCoordinates.enumerated() {
+                appendProtected(coordinate, id: "control:\(segment.id):\(index)")
+            }
+        }
+        for (index, pin) in pins.enumerated() {
+            appendProtected(pin.coordinates, id: "pin:\(pin.id):\(index)")
+        }
+        if let selectedPointCoordinate { appendProtected(selectedPointCoordinate, id: "selected-point") }
+        if let selectedPinCoordinate { appendProtected(selectedPinCoordinate, id: "selected-pin") }
+
+        // Spacing, endpoint clearance, lateral separation, and symbol size are
+        // specified in stable screen points and inverse-scaled into sheet units.
+        // Near-coincident corridor detection remains metric and is converted
+        // through the PDF sheet's local affine scale, so zooming cannot make a
+        // switchback look more or less like a retraced corridor.
+        let inverse = Double(inverseScale)
+        let unitsPerMeter = sheetUnitsPerMeter()
+        let metersPerPoint = 1 / max(unitsPerMeter * Double(mapScale), Double.leastNonzeroMagnitude)
+        guard metersPerPoint.isFinite, metersPerPoint <= 21 else { return }
+        let options = RouteDirectionOptions(
+            anchorSpacingMeters: 110 * inverse,
+            endpointMarginMeters: 24 * inverse,
+            corridorLateralToleranceMeters: max(0.05, 2.5 * unitsPerMeter),
+            opposedTangentDotThreshold: -0.94,
+            minimumSharedCorridorLengthMeters: max(0.1, 30 * unitsPerMeter),
+            corridorProbeSpacingMeters: max(0.25, 5 * unitsPerMeter),
+            sharedCorridorOffsetMeters: 4 * inverse,
+            anchorYieldRadiusMeters: 2.5 * inverse,
+            minimumEdgeLengthMeters: 0.001,
+            joinToleranceMeters: 0.05
+        )
+        let anchors = RouteDirectionPlanarAnalyzer.analyze(
+            fragments: fragments,
+            exclusions: protected,
+            options: options
+        ).anchors
+
+        let size = 8.5 * 1.3 * inverseScale
+        let outline = UIColor(red: 27/255, green: 32/255, blue: 37/255, alpha: 0.95).cgColor
+        let fill = UIColor(red: 247/255, green: 247/255, blue: 242/255, alpha: 0.96).cgColor
+        for anchor in anchors {
+            let center = CGPoint(x: anchor.x, y: anchor.y)
+            // Anchors are generated only from on-page pieces. This final clip
+            // guard also drops lateral offsets that land just outside the sheet.
+            guard center.x >= 0, center.y >= 0,
+                  center.x <= reference.box.width, center.y <= reference.box.height else { continue }
+            context.saveGState()
+            context.translateBy(x: center.x, y: center.y)
+            // The sheet transform already carries map rotation. Use only the
+            // local tangent in sheet coordinates; never add the viewport angle.
+            context.rotate(by: atan2(CGFloat(anchor.tangentX), CGFloat(-anchor.tangentY)))
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: -size * 0.41, y: size * 0.41))
+            path.addLine(to: CGPoint(x: 0, y: -size * 0.18))
+            path.addLine(to: CGPoint(x: size * 0.41, y: size * 0.41))
+            context.addPath(path)
+            context.setStrokeColor(outline)
+            context.setLineWidth(2.65 * 1.3 * inverseScale)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.drawPath(using: .stroke)
+            context.addPath(path)
+            context.setStrokeColor(fill)
+            context.setLineWidth(1.45 * 1.3 * inverseScale)
+            context.drawPath(using: .stroke)
+            context.restoreGState()
         }
     }
     private static let centered: NSParagraphStyle = { let style = NSMutableParagraphStyle(); style.alignment = .center; return style }()
@@ -341,6 +473,11 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         }
         let meters = coordinate(center).distance(from: coordinate(right))
         let readout = MapReadout(northAngle: north+angle, metersPerPoint: meters.isFinite ? meters : 0)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-trailmap-ui-testing") {
+            accessibilityValue = String(format: "%.6f metersPerPoint", readout.metersPerPoint)
+        }
+        #endif
         let u = center.x/ref.box.width, v = 1-center.y/ref.box.height
         let centerLonLat = [ref.lon0+ref.lonX*u+ref.lonY*v, ref.lat0+ref.latX*u+ref.latY*v]
         DispatchQueue.main.async { [weak self] in

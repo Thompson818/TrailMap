@@ -11,6 +11,106 @@
   let reconcileQueued = false, dropRequested = false, tiltBlocked = false;
   let lastState;
   let cameraReportQueued = false;
+  // Unit state is independent of camera/overlay state. `appliedElevationUnit`
+  // records the expression baked into the constructed style; updates arriving
+  // before style.load are applied once the style exists rather than dropped.
+  let elevationUnit = 'ft', appliedElevationUnit = 'ft', styleLoaded = false;
+
+  // Battery-test experiment switches. skipUnchangedOverlayUpdates defaults on
+  // only to preserve the production renderer's existing output-identical
+  // memoization. A diagnostic renderer explicitly resets every switch off for
+  // its reference arm before overlays are delivered; the treated arm then turns
+  // exactly one switch back on. The other candidates default off everywhere.
+  const treatments = {
+    skipUnchangedOverlayUpdates: true,
+    stopIdleMapChecks: false,
+    combineRedundantMapUpdates: false
+  };
+  // Swift supplies a monotonic epoch so an asynchronous write that was already
+  // in flight cannot reapply a treatment after reference behavior is restored.
+  let treatmentEpoch = 0;
+  const treatmentKeys = {
+    'skip-unchanged-overlay-updates': 'skipUnchangedOverlayUpdates',
+    'stop-idle-map-checks': 'stopIdleMapChecks',
+    'combine-redundant-map-updates': 'combineRedundantMapUpdates'
+  };
+  const treatmentSnapshot = () => Object.fromEntries(Object.entries(treatmentKeys)
+    .map(([name, key]) => [name, treatments[key]]));
+
+  // Renderer instrumentation. Events are counted where they happen and carried
+  // as exact deltas, either piggybacked on the next camera report or in one
+  // throttled standalone metrics message. Both arms pay the same accounting and
+  // transport cost for every message actually emitted; no display-link or
+  // periodic timer is created while the renderer is idle.
+  const monotonicNow = () => typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now() : Date.now();
+  const textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+  const jsonByteCount = text => textEncoder ? textEncoder.encode(text).length : text.length;
+  const emptyMetrics = () => ({
+    staticWriteBytes: [], transientWriteBytes: [], reconcileInvocations: 0, markerLatencies: []
+  });
+  let pendingMetrics = emptyMetrics();
+  let metricsPushQueued = false, lastMetricsPush = 0;
+  let instrumentationEnabled = false;
+  function hasPendingMetrics() {
+    return pendingMetrics.staticWriteBytes.length + pendingMetrics.transientWriteBytes.length +
+      pendingMetrics.markerLatencies.length > 0 || pendingMetrics.reconcileInvocations > 0;
+  }
+  function drainMetrics() {
+    if (!hasPendingMetrics()) return null;
+    const snapshot = pendingMetrics;
+    pendingMetrics = emptyMetrics();
+    return snapshot;
+  }
+  function restoreMetrics(snapshot) {
+    if (!snapshot) return;
+    pendingMetrics.staticWriteBytes.unshift(...snapshot.staticWriteBytes);
+    pendingMetrics.transientWriteBytes.unshift(...snapshot.transientWriteBytes);
+    pendingMetrics.reconcileInvocations += snapshot.reconcileInvocations;
+    pendingMetrics.markerLatencies.unshift(...snapshot.markerLatencies);
+  }
+  function postWithMetrics(message) {
+    const snapshot = drainMetrics();
+    if (snapshot) {
+      message.metrics = snapshot;
+      lastMetricsPush = monotonicNow();
+    }
+    bridge.postMessage(message).catch(() => restoreMetrics(snapshot));
+  }
+  function maybePushMetrics() {
+    if (!hasPendingMetrics() || broken || metricsPushQueued) return;
+    metricsPushQueued = true;
+    const delay = Math.max(0, 500 - (monotonicNow() - lastMetricsPush));
+    const push = () => {
+      metricsPushQueued = false;
+      if (broken || !hasPendingMetrics()) return;
+      postWithMetrics({operation: 'metrics'});
+    };
+    // The first sample may be sent immediately; subsequent standalone samples
+    // are at least 500 ms apart and only exist after a counter changed.
+    if (typeof setTimeout === 'function') setTimeout(push, lastMetricsPush ? delay : 0);
+    else queueMicrotask(push); // JavaScriptCore-shell fallback; WebKit always has setTimeout.
+  }
+  function countStaticWrite(bytes) {
+    if (!instrumentationEnabled) return;
+    pendingMetrics.staticWriteBytes.push(bytes);
+    maybePushMetrics();
+  }
+  function countTransientWrite(bytes) {
+    if (!instrumentationEnabled) return;
+    pendingMetrics.transientWriteBytes.push(bytes);
+    maybePushMetrics();
+  }
+  function countReconcile() {
+    if (!instrumentationEnabled) return;
+    pendingMetrics.reconcileInvocations += 1;
+    maybePushMetrics();
+  }
+  function countMarkerLatency(milliseconds) {
+    if (!instrumentationEnabled) return;
+    pendingMetrics.markerLatencies.push(milliseconds);
+    maybePushMetrics();
+  }
 
   function queueCameraReport() {
     if (!ready || broken || cameraReportQueued) return;
@@ -33,7 +133,7 @@
           if (Number.isFinite(meters) && meters > 0) metersPerPoint = meters;
         } catch { /* A missing scale sample should not discard the camera. */ }
       }
-      bridge.postMessage({operation: 'camera', longitude, latitude, zoom, bearing, metersPerPoint}).catch(() => {});
+      postWithMetrics({operation: 'camera', longitude, latitude, zoom, bearing, metersPerPoint});
     });
   }
 
@@ -106,7 +206,7 @@
     attribution: 'Elevation © USGS 3DEP / Mapzen Terrarium'
   });
 
-  function navigationLayers() {
+  function navigationLayers(editing = false) {
     function routeLine(id, dashed, width, color) {
       return {id, type: 'line', source: 'navigate-lines', filter: ['==', ['get', 'dashed'], dashed],
         layout: {'line-cap': 'round', 'line-join': 'round'},
@@ -117,6 +217,31 @@
       routeLine('navigate-line-dashed-outline', true, 7, '#1b2025'),
       routeLine('navigate-line-fill', false, 4, ['get', 'color']),
       routeLine('navigate-line-dashed-fill', true, 4, ['get', 'color']),
+      {id: 'navigate-direction-arrows', type: 'symbol', source: 'navigate-directions', minzoom: 9.2,
+        layout: {'icon-image': 'navigate-direction-chevron', 'icon-size': 0.65,
+          'icon-rotate': ['get', 'bearing'], 'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map', 'icon-allow-overlap': true,
+          'icon-ignore-placement': true, 'icon-padding': 0},
+        paint: {'icon-opacity': ['interpolate', ['linear'], ['zoom'],
+          9.2, 0,
+          9.9, ['case', ['<=', ['get', 'visibilityTier'], 0], 0.94, 0],
+          11.5, ['case', ['<=', ['get', 'visibilityTier'], 0], 0.94, 0],
+          12.1, ['case', ['<=', ['get', 'visibilityTier'], 1], 0.94, 0],
+          12.8, ['case', ['<=', ['get', 'visibilityTier'], 1], 0.94, 0],
+          13.4, ['case', ['<=', ['get', 'visibilityTier'], 2], 0.94, 0],
+          14.0, ['case', ['<=', ['get', 'visibilityTier'], 2], 0.94, 0],
+          14.6, 0.94]}},
+      ...(editing ? [
+        {id: 'navigate-edit-points', type: 'circle', source: 'navigate-edit-points',
+          paint: {'circle-radius': ['case', ['==', ['get', 'selected'], true], 6.5, 4.5],
+            'circle-color': ['get', 'color'], 'circle-stroke-color': ['case', ['==', ['get', 'selected'], true], '#ff9b62', '#ffffff'],
+            'circle-stroke-width': ['case', ['==', ['get', 'selected'], true], 3, 1.7],
+            'circle-pitch-alignment': 'map'}},
+        {id: 'navigate-edit-point-labels', type: 'symbol', source: 'navigate-edit-points',
+          layout: {'text-font': ['Noto Sans Regular'], 'text-field': ['get', 'label'], 'text-size': 10,
+            'text-offset': [0, -1.15], 'text-anchor': 'bottom', 'text-allow-overlap': true},
+          paint: {'text-color': '#ffffff', 'text-halo-color': '#20242a', 'text-halo-width': 1.2}}
+      ] : []),
       {id: 'navigate-pin-dot', type: 'circle', source: 'navigate-pins',
         paint: {'circle-radius': 6, 'circle-color': '#d96a42', 'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.5, 'circle-pitch-alignment': 'map'}},
@@ -134,54 +259,154 @@
     ];
   }
 
+  function applyElevationUnitLabels() {
+    if (!map || broken || elevationUnit === appliedElevationUnit) return;
+    const fields = TrailMapCartography.elevationLabelFields(elevationUnit);
+    if (map.getLayer('contour-labels-index')) {
+      map.setLayoutProperty('contour-labels-index', 'text-field', fields.contour);
+    }
+    if (map.getLayer('peak-symbols-elevation')) {
+      map.setLayoutProperty('peak-symbols-elevation', 'text-field', fields.peak);
+    }
+    appliedElevationUnit = elevationUnit;
+  }
+
   function style(assets) {
+    const bounds = options.bounds;
+    const overview = {
+      type: 'Feature',
+      properties: {name: options.name || options.region},
+      geometry: {type: 'Point', coordinates: [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2]}
+    };
     const sources = {
+      'pack-overview': {type: 'geojson', data: overview},
       'region-base': {type: 'vector', url: 'pmtiles://trailmap-base',
-        attribution: options.region === 'tahoe'
+        attribution: options.attribution || (options.region === 'tahoe'
           ? 'Map data © OpenStreetMap contributors · Boundaries © USGS PAD-US · Federal names/water © USGS GNIS/NHD'
-          : 'Map data © OpenStreetMap contributors'},
+          : 'Map data © OpenStreetMap contributors')},
       'region-terrain': dem('hillshade'),
       [meshID]: dem('mesh'),
       'cartography-trails': {type: 'geojson', data: assets.trails || empty, tolerance: 0.15, buffer: 192},
       'cartography-boundaries': {type: 'geojson', data: assets.boundaries || empty, tolerance: 0.15, buffer: 192,
         attribution: 'Boundaries © USGS PAD-US · USDA Forest Service · National Park Service · OpenStreetMap contributors'},
-      'offline-footprint': {type: 'geojson', data: TrailMapCartography.mask(options.bounds)},
+      'offline-footprint': {type: 'geojson', data: options.footprintMask
+        ? {type: 'Feature', properties: {}, geometry: options.footprintMask}
+        : TrailMapCartography.mask(options.bounds)},
       'navigate-lines': {type: 'geojson', data: empty},
+      'navigate-directions': {type: 'geojson', data: empty},
       'navigate-pins': {type: 'geojson', data: empty},
       'navigate-location': {type: 'geojson', data: empty},
-      'navigate-cursor': {type: 'geojson', data: empty}
+      'navigate-cursor': {type: 'geojson', data: empty},
+      ...(options.editing ? {'navigate-edit-points': {type: 'geojson', data: empty}} : {})
     };
     if (options.contours) {
       sources['region-contours'] = {type: 'vector', url: 'pmtiles://trailmap-contours', attribution: 'Elevation © USGS 3DEP / Mapzen Terrarium'};
     }
-    const layers = TrailMapCartography.layers(options.region).filter(layer => sources[layer.source]);
     if (assets.peaks?.type === 'FeatureCollection' && assets.peaks.features?.length) {
       // Dense vector tiles can drop peaks entirely at planning zooms.
       sources['cartography-peaks'] = {type: 'geojson', data: assets.peaks};
+    }
+    const sidecarHasRankedPeaks = (assets.peaks?.features || []).some(feature =>
+      typeof feature?.properties?.local_relief_m === 'number' && Number.isFinite(feature.properties.local_relief_m));
+    const hasProfile = typeof options.tileSchema === 'string' || typeof options.relief === 'string';
+    const rankedPeaks = !!sources['cartography-peaks'] &&
+      (hasProfile ? sidecarHasRankedPeaks : options.region === 'yosemite');
+    const layers = TrailMapCartography.layers(options.region, {
+      tileSchema: options.tileSchema,
+      relief: options.relief,
+      yosemiteTerrain: hasProfile ? options.relief === 'high-detail' : options.region === 'yosemite',
+      rankedPeaks,
+      packOverview: options.name || options.region,
+      elevationUnit
+    }).filter(layer => sources[layer.source] &&
+      (!rankedPeaks || (layer.id !== 'peak-symbols' && layer.id !== 'peak-symbols-named')));
+    if (sources['cartography-peaks']) {
       for (const layer of layers) {
         if (!TrailMapCartography.layerGroups.peaks.includes(layer.id)) continue;
+        // Ranked regions replace the low-zoom name handoff with peak-ranked-*,
+        // but the z13 elevation handoff is still emitted against region-base.
+        // Move every peak-group layer onto the same sidecar source; preserve
+        // ranked local-relief ordering and use elevation ordering only for the
+        // non-ranked handoff or final elevation layer.
         layer.source = 'cartography-peaks';
         delete layer['source-layer'];
-        layer.layout['symbol-sort-key'] = ['-', 0, ['to-number', ['get', 'ele'], 0]];
+        if (!rankedPeaks || layer.id === 'peak-symbols-elevation') {
+          layer.layout['symbol-sort-key'] = ['-', 0, ['to-number', ['get', 'ele'], 0]];
+        }
       }
     }
+    // Match the native layer band: route strokes and decorative direction
+    // arrows sit below geographic symbols and the opaque footprint clip, while
+    // pins, GPS and the profile cursor remain above it. Partial routes are
+    // therefore clipped outside the offline footprint rather than leaking into
+    // neighboring basemap tiles.
+    const navigation = navigationLayers(options.editing === true);
+    const inkIDs = new Set(['navigate-line-outline', 'navigate-line-dashed-outline',
+      'navigate-line-fill', 'navigate-line-dashed-fill', 'navigate-direction-arrows']);
+    const routeInk = navigation.filter(layer => inkIDs.has(layer.id));
+    const markers = navigation.filter(layer => !inkIDs.has(layer.id));
+    // `TrailMapCartography.layers` currently emits contour labels before the
+    // transportation linework. Recompose without reordering within either band:
+    // every fill/hillshade/line layer first, then route ink, then every
+    // geographic symbol in its original collision-priority order.
+    const linework = layers.filter(layer => layer.type !== 'symbol');
+    const geographicSymbols = layers.filter(layer => layer.type === 'symbol');
+    const cartographyWithRouteInk = [
+      ...linework,
+      ...routeInk,
+      ...geographicSymbols
+    ];
     return {
       version: 8,
+      name: `TrailMap ${options.name || options.region}`,
       glyphs: 'trailglyph://{fontstack}/{range}.pbf',
       sources,
       layers: [
         {id: 'background', type: 'background', paint: {'background-color': TrailMapCartography.background}},
-        ...layers,
+        ...cartographyWithRouteInk,
         {id: 'offline-footprint-mask', type: 'fill', source: 'offline-footprint',
           paint: {'fill-color': TrailMapCartography.background, 'fill-opacity': 1, 'fill-antialias': false}},
-        ...navigationLayers()
+        ...markers
       ]
     };
   }
 
+  function ringPosition([x, y], ring) {
+    let inside = false;
+    const epsilon = 1e-10;
+    for (let i = 1; i < ring.length; i++) {
+      const [ax, ay] = ring[i - 1], [bx, by] = ring[i];
+      const dx = bx - ax, dy = by - ay;
+      if (Math.abs((x - ax) * dy - (y - ay) * dx) <= epsilon * Math.hypot(dx, dy) &&
+          x >= Math.min(ax, bx) - epsilon && x <= Math.max(ax, bx) + epsilon &&
+          y >= Math.min(ay, by) - epsilon && y <= Math.max(ay, by) + epsilon) return 0;
+      if ((ay > y) !== (by > y) && x < ax + (y - ay) * dx / dy) inside = !inside;
+    }
+    return inside ? 1 : -1;
+  }
+
+  function insidePack(point) {
+    if (!validCoordinate(point)) return false;
+    const [x, y] = point, {west, south, east, north} = options.bounds;
+    if (x < west || x > east || y < south || y > north) return false;
+    return !options.footprint || options.footprint.coordinates.some(([shell, ...holes]) =>
+      ringPosition(point, shell) >= 0 && !holes.some(hole => ringPosition(point, hole) === 1));
+  }
+
   function whollyInside(bounds) {
-    return bounds.getWest() >= coverage.west && bounds.getEast() <= coverage.east &&
-      bounds.getSouth() >= coverage.south && bounds.getNorth() <= coverage.north;
+    const w = bounds.getWest(), e = bounds.getEast(), s = bounds.getSouth(), n = bounds.getNorth();
+    if (!(w >= coverage.west && e <= coverage.east && s >= coverage.south && n <= coverage.north)) return false;
+    if (!options.footprint) return true;
+    if (![[w,s], [w,n], [e,s], [e,n]].every(insidePack)) return false;
+    // Corners alone miss enclosed holes and concave edges. Conservatively
+    // reject terrain if any footprint edge's envelope crosses the viewport.
+    return !options.footprint.coordinates.some(polygon => polygon.some(ring =>
+      ring.some(([x, y], i) => {
+        if (i === 0) return false;
+        const [a, b] = ring[i - 1];
+        return Math.min(a, x) <= e && Math.max(a, x) >= w &&
+          Math.min(b, y) <= n && Math.max(b, y) >= s;
+      })));
   }
 
   function flatTransform(transform) {
@@ -207,6 +432,16 @@
     if (dropRequested || tiltBlocked) return {pitch: 0, elevation: 0};
     const tilt = map.touchPitch.isActive();
     const terrain = map.getTerrain();
+    if (!terrain && tilt) {
+      // The prospective terrain-entry camera is what can become visible first;
+      // reject it before even a sub-engagement pitch frame can render.
+      const entry = transform.clone();
+      entry.setPitch(Math.max(18, transform.pitch));
+      if (!safe(entry)) {
+        tiltBlocked = true;
+        return {pitch: 0, elevation: 0};
+      }
+    }
     if ((terrain || (tilt && transform.pitch >= engagePitch)) && !safe(transform)) {
       // Clamp the proposed camera without jumping from inside MapLibre's
       // handlers. The requested pitch may still accumulate in later frames.
@@ -251,6 +486,7 @@
   }
 
   function reconcileCamera() {
+    countReconcile();
     const tilt = map.touchPitch.isActive();
     const settled = !tilt && !map.isMoving();
     const pitch = map.getPitch();
@@ -365,23 +601,105 @@
     map.jumpTo({...camera, pitch: map.getTerrain() ? map.getPitch() : 0});
   }
 
+  let directionImageRequested = false;
+  let pendingMarkerStamp = null;
+  let lastAppliedLocationKey = null;
+  let overlaySyncQueued = false;
+  function installDirectionChevron() {
+    if (!map || directionImageRequested || typeof Image === 'undefined') return;
+    directionImageRequested = true;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 24 24">' +
+      '<path d="M5 16 L12 9 L19 16" fill="none" stroke="#1b2025" stroke-width="5" ' +
+      'stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M5 16 L12 9 L19 16" fill="none" stroke="#f7f7f2" stroke-opacity="0.97" ' +
+      'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const image = new Image();
+    image.onload = () => {
+      try {
+        if (!map.hasImage || !map.hasImage('navigate-direction-chevron')) {
+          map.addImage('navigate-direction-chevron', image, {pixelRatio: 3});
+        }
+      } catch (error) { console.warn('Offline direction chevron:', error); }
+    };
+    image.onerror = () => console.warn('Offline direction chevron image did not decode');
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
+  // The skip-unchanged-overlay-updates experiment guards static GeoJSON writes
+  // so GPS/cursor-only updates do not churn route/direction tile work. Normal
+  // production preserves the already-shipped output-identical memoization; the
+  // diagnostic reference arm explicitly disables it to reconstruct the older
+  // write-every-update behavior being measured.
+  const staticSourceWrites = new Map();
+  function setStaticSourceData(id, data) {
+    const source = map.getSource(id);
+    if (!source) return;
+    const encoded = JSON.stringify(data);
+    if (treatments.skipUnchangedOverlayUpdates) {
+      if (staticSourceWrites.get(id) === encoded) return;
+      source.setData(data);
+      staticSourceWrites.set(id, encoded);
+    } else {
+      source.setData(data);
+    }
+    countStaticWrite(jsonByteCount(encoded));
+  }
+
+  // High-frequency location/cursor writes are measured separately. In the
+  // treated arm they reuse the same unchanged-payload guard; in the diagnostic
+  // reference arm they write on every update even when the payload is identical.
+  const transientSourceWrites = new Map();
+  function setTransientSourceData(id, data) {
+    const source = map.getSource(id);
+    if (!source) return;
+    const encoded = JSON.stringify(data);
+    if (treatments.skipUnchangedOverlayUpdates) {
+      if (transientSourceWrites.get(id) === encoded) return;
+      source.setData(data);
+      transientSourceWrites.set(id, encoded);
+    } else {
+      source.setData(data);
+    }
+    countTransientWrite(jsonByteCount(encoded));
+  }
+
   function syncOverlay() {
     if (!ready || !overlay) return;
     const feature = (type, coordinates, properties = {}) =>
       ({type: 'Feature', geometry: {type, coordinates}, properties});
     const collection = features => ({type: 'FeatureCollection', features});
-    map.getSource('navigate-lines').setData(collection(overlay.lines.map(line => feature('LineString', line.coordinates, {
+    setStaticSourceData('navigate-lines', collection((overlay.lines || []).map(line => feature('LineString', line.coordinates, {
       color: /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : '#ce5f32', dashed: line.dashed
     }))));
-    const {west, south, east, north} = options.bounds;
-    const inside = ([lon, lat]) => lon >= west && lon <= east && lat >= south && lat <= north;
+    const inside = insidePack;
+    setStaticSourceData('navigate-directions', collection((overlay.directions || [])
+      .filter(anchor => validCoordinate(anchor.coordinates) && inside(anchor.coordinates) && Number.isFinite(anchor.bearing))
+      .map(anchor => feature('Point', anchor.coordinates, {
+        bearing: ((anchor.bearing % 360) + 360) % 360,
+        visibilityTier: Number.isInteger(anchor.visibilityTier) && anchor.visibilityTier >= 0 && anchor.visibilityTier <= 3
+          ? anchor.visibilityTier : 3,
+        color: /^#[0-9a-f]{6}$/i.test(anchor.color) ? anchor.color : '#ce5f32'
+      }))));
     const images = {campsite: 'icon-campsite', water: 'icon-drinking-water',
       trailhead: 'icon-trailhead', viewpoint: 'icon-viewpoint'};
-    map.getSource('navigate-pins').setData(collection(overlay.pins.filter(pin => inside(pin.coordinates))
-      .map(pin => feature('Point', pin.coordinates, {name: pin.name, image: images[pin.icon] || ''}))));
-    map.getSource('navigate-location').setData(collection(overlay.location && inside(overlay.location)
+    setStaticSourceData('navigate-pins', collection((overlay.pins || []).filter(pin => inside(pin.coordinates))
+      .map(pin => {
+        const properties = {name: pin.name, image: images[pin.icon] || ''};
+        if (pin.selected === true) properties.selected = true;
+        return feature('Point', pin.coordinates, properties);
+      })));
+    if (map.getSource('navigate-edit-points')) {
+      setStaticSourceData('navigate-edit-points', collection((overlay.editPoints || [])
+        .filter(point => validCoordinate(point.coordinates) && inside(point.coordinates))
+        .map(point => feature('Point', point.coordinates, {
+          label: typeof point.label === 'string' ? point.label : '',
+          color: /^#[0-9a-f]{6}$/i.test(point.color) ? point.color : '#ce5f32',
+          selected: point.selected === true
+        }))));
+    }
+    setTransientSourceData('navigate-location', collection(overlay.location && inside(overlay.location)
       ? [feature('Point', overlay.location)] : []));
-    map.getSource('navigate-cursor').setData(collection(validCoordinate(overlay.cursor) && inside(overlay.cursor)
+    setTransientSourceData('navigate-cursor', collection(validCoordinate(overlay.cursor) && inside(overlay.cursor)
       ? [feature('Point', overlay.cursor)] : []));
     const layers = overlay.layers ?? {labels: overlay.labels, contours: overlay.contours};
     const hidden = new Set(Object.entries(TrailMapCartography.layerGroups)
@@ -398,6 +716,12 @@
 
   async function start(config) {
     options = config;
+    // Production Swift seeds false; diagnostics seed true. Direct JS harnesses
+    // that predate the flag remain instrumented so their counters are visible.
+    instrumentationEnabled = options.instrumentation !== false;
+    elevationUnit = options.elevationUnit === 'm' ? 'm' : 'ft';
+    appliedElevationUnit = elevationUnit;
+    styleLoaded = false;
     // Conservative interior inset in both axes, separate from the exact visual mask.
     const {west, south, east, north} = options.bounds;
     const dx = (east - west) * 0.025, dy = (north - south) * 0.025;
@@ -405,12 +729,17 @@
     const [header, assets] = await Promise.all([
       installProtocols(),
       options.cartography
-        ? bytes({operation: 'resource', key: 'cartography'}).then(data => JSON.parse(new TextDecoder().decode(data)))
+        ? bytes({operation: 'resource', key: 'cartography'})
+          .then(data => JSON.parse(new TextDecoder().decode(data)))
+          .catch(() => ({}))
         : {}
     ]);
     minZoom = header.minZoom;
     maxZoom = header.maxZoom + 2;
     const midpoint = [(west + east) / 2, (south + north) / 2];
+    // The style object constructed below bakes in whatever unit is current at
+    // this instant; only later changes need runtime relayout.
+    appliedElevationUnit = elevationUnit;
     map = new maplibregl.Map({
       container: 'map', style: style(assets), center: options.center ?? midpoint,
       zoom: clampZoom(options.zoom ?? minZoom), bearing: options.bearing ?? 0,
@@ -423,6 +752,42 @@
       attributionControl: false, pixelRatio: Math.min(devicePixelRatio, 2)
     });
     map.getCanvas().addEventListener('webglcontextlost', () => fail('Graphics context lost'), {once: true});
+    map.on('click', event => {
+      if (!ready || broken || !Array.isArray(overlay?.editPoints)) return;
+      try {
+        const screen = event?.point;
+        if (!screen) return;
+        const distance = coordinate => {
+          if (!validCoordinate(coordinate)) return Infinity;
+          const projected = map.project(coordinate);
+          const x = Array.isArray(projected) ? projected[0] : projected?.x;
+          const y = Array.isArray(projected) ? projected[1] : projected?.y;
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return Infinity;
+          return Math.hypot(x - screen.x, y - screen.y);
+        };
+        const nearest = rows => rows.reduce((best, row) => {
+          const d = insidePack(row.coordinates) ? distance(row.coordinates) : Infinity;
+          return d < best.distance ? {row, distance: d} : best;
+        }, {row: null, distance: 24}).row;
+        const hitPin = nearest(overlay.pins || []);
+        const hitPoint = hitPin ? null : nearest(overlay.editPoints);
+        let coordinate, marker;
+        if (hitPin) {
+          coordinate = hitPin.coordinates;
+          marker = true;
+        } else if (hitPoint) {
+          coordinate = hitPoint.coordinates;
+          marker = true;
+        } else {
+          const lon = event.lngLat?.lng, lat = event.lngLat?.lat;
+          coordinate = [lon, lat];
+          marker = false;
+        }
+        if (!validCoordinate(coordinate) || !insidePack(coordinate)) return;
+        bridge.postMessage({operation: 'editTap', longitude: coordinate[0], latitude: coordinate[1], marker})
+          .catch(() => {});
+      } catch (error) { console.warn('Offline edit tap:', error); }
+    });
     map.on('error', event => fail(event.error));
     map.on('move', queueReconcile);
     map.on('resize', () => {
@@ -434,11 +799,28 @@
       queueCameraReport();
     });
     // DEM tile arrival may alter camera elevation without a user camera event.
-    map.on('render', queueReconcile);
+    // The stop-idle-map-checks experiment skips that per-frame check on a
+    // settled flat map; every path that can introduce pitch or terrain still
+    // reconciles through move/moveend/resize or the terrain-active cases here.
+    map.on('render', () => {
+      if (pendingMarkerStamp !== null) {
+        const latency = monotonicNow() - pendingMarkerStamp;
+        pendingMarkerStamp = null;
+        countMarkerLatency(latency);
+      }
+      if (treatments.stopIdleMapChecks &&
+          !(dropRequested || map.getTerrain() || map.isMoving() || map.touchPitch.isActive())) {
+        return;
+      }
+      queueReconcile();
+    });
     map.once('style.load', () => {
       try {
         if (broken) return;
+        styleLoaded = true;
+        applyElevationUnitLabels();
         ready = true;
+        installDirectionChevron();
         syncOverlay();
         flatten();
         queueCameraReport();
@@ -448,9 +830,69 @@
     });
   }
 
+  function applyUpdate(payload) {
+    overlay = payload;
+    const locationKey = JSON.stringify(payload && payload.location || null);
+    if (locationKey !== lastAppliedLocationKey) {
+      lastAppliedLocationKey = locationKey;
+      if (ready && !broken) pendingMarkerStamp = monotonicNow();
+    }
+    if (treatments.combineRedundantMapUpdates) {
+      // Collapse bursts of same-turn updates into one sync. A microtask — never
+      // a frame — applies the final payload before the next frame. Production
+      // updates usually arrive one bridge call at a time, so the expected effect
+      // of this treatment is small; the experiment exists to measure that cost
+      // honestly rather than assume a large win.
+      if (!overlaySyncQueued) {
+        overlaySyncQueued = true;
+        queueMicrotask(() => { overlaySyncQueued = false; syncOverlay(); });
+      }
+    } else {
+      syncOverlay();
+    }
+    maybePushMetrics();
+  }
+
   window.navigationTerrain = {
     start: config => start(config).catch(fail),
-    update: payload => { overlay = payload; syncOverlay(); },
+    update: payload => applyUpdate(payload),
+    setElevationUnit: unit => {
+      if (broken || (unit !== 'ft' && unit !== 'm') || unit === elevationUnit) return;
+      elevationUnit = unit;
+      if (!styleLoaded) return;
+      try { applyElevationUnitLabels(); }
+      catch (error) { console.warn('Offline elevation unit update:', error); }
+    },
+    setTreatment: (name, enabled, epoch) => {
+      const key = treatmentKeys[name];
+      if (!key) throw new Error(`Unknown navigation terrain treatment: ${name}`);
+      if (typeof epoch === 'number') {
+        if (epoch < treatmentEpoch) return treatmentSnapshot();
+        treatmentEpoch = epoch;
+      }
+      const next = !!enabled;
+      const changed = treatments[key] !== next;
+      treatments[key] = next;
+      if (changed && key === 'skipUnchangedOverlayUpdates') {
+        // Reference blocks do not maintain the memoization caches. Clearing on
+        // a transition makes the first treated write authoritative instead of
+        // trusting a stale value that the reference arm may have overwritten.
+        staticSourceWrites.clear();
+        transientSourceWrites.clear();
+      }
+      return treatmentSnapshot();
+    },
+    resetTreatments: epoch => {
+      if (typeof epoch === 'number') {
+        if (epoch < treatmentEpoch) return treatmentSnapshot();
+        treatmentEpoch = epoch;
+      }
+      for (const key of Object.values(treatmentKeys)) treatments[key] = false;
+      staticSourceWrites.clear();
+      transientSourceWrites.clear();
+      return treatmentSnapshot();
+    },
+    treatmentState: () => treatmentSnapshot(),
     command: command => {
       if (!ready || broken) return;
       try {

@@ -81,7 +81,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.6</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>26</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>
@@ -94,5 +94,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>TrailMapPackCatalogURL</key>
+	<string>https://raw.githubusercontent.com/Thompson818/trailmap-region-packs/main/catalog.json</string>
 </dict>
 </plist>

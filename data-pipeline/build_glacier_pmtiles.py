@@ -53,7 +53,7 @@ INTERLAYER_DELAY = 6
 TRANSPORT_HIGHWAYS = (
     'path', 'footway', 'track', 'bridleway', 'steps', 'pedestrian', 'cycleway',
     'living_street', 'service', 'residential', 'unclassified', 'tertiary',
-    'secondary', 'primary', 'road',
+    'secondary', 'primary', 'primary_link', 'trunk', 'trunk_link', 'motorway', 'motorway_link', 'road',
 )
 WATER_WAYS = ('river', 'stream', 'canal', 'ditch')
 LANDCOVER_NATURAL = (
@@ -117,12 +117,12 @@ def overpass_query(query: str, timeout: int = DEFAULT_TIMEOUT, tries: int = 5) -
                 with urllib.request.urlopen(req, timeout=timeout) as response:
                     body = response.read()
                 document = json.loads(body)
-                if 'elements' not in document:
+                if not isinstance(document.get('elements'), list) or document.get('remark'):
                     raise RuntimeError(
-                        f'Overpass returned no elements: {document.get("remark", document)}'
+                        f'Overpass response may be incomplete: {document.get("remark", "missing element list")}'
                     )
                 return document
-            except (urllib.error.URLError, urllib.error.HTTPError, OSError, json.JSONDecodeError) as exc:
+            except (urllib.error.URLError, OSError, json.JSONDecodeError, RuntimeError) as exc:
                 last_error = exc
         if attempt < tries - 1:
             backoff = min(30, 5 * (attempt + 1))
@@ -132,6 +132,11 @@ def overpass_query(query: str, timeout: int = DEFAULT_TIMEOUT, tries: int = 5) -
 
 
 def write_feature(handle, feature: dict) -> None:
+    props = feature['properties']
+    if feature['geometry']['type'] == 'Point' and props.get('name'):
+        place = props.get('place')
+        if place in ('city', 'region', 'state', 'country', 'town', 'village'):
+            feature.setdefault('tippecanoe', {}).setdefault('minzoom', 8 if place == 'village' else 7)
     handle.write(json.dumps(feature, separators=(',', ':'), sort_keys=True) + '\n')
 
 
@@ -478,7 +483,7 @@ def build_landcover(south, west, north, east, out_path: Path) -> int:
 def build_place(south, west, north, east, out_path: Path) -> int:
     natural = '|'.join(('peak', 'saddle', 'spring', 'water'))
     tourism = '|'.join(('camp_site', 'viewpoint'))
-    place = '|'.join(('hamlet', 'village', 'town', 'locality', 'neighbourhood'))
+    place = '|'.join(('country', 'state', 'region', 'city', 'town', 'village', 'hamlet', 'locality', 'neighbourhood'))
     bounds = f'({south},{west},{north},{east})'
     services = 'camp_site|chalet|guest_house|hostel|hotel|alpine_hut|wilderness_hut|viewpoint|information'
     amenities = 'shelter|toilets|drinking_water|parking|ranger_station'
@@ -553,13 +558,12 @@ def main() -> int:
             ('landcover', build_landcover),
             ('place', build_place),
         ):
-            try:
-                builder(south, west, north, east, layer_files[name])
-            except Exception as exc:  # a single layer must never abort the whole build
-                print(f'WARNING: {name} layer failed ({exc}); continuing with empty layer',
-                      flush=True)
-                layer_files[name].write_text('')
+            builder(south, west, north, east, layer_files[name])
             time.sleep(INTERLAYER_DELAY)
+
+    for name, path in layer_files.items():
+        if not path.is_file() or path.stat().st_size == 0:
+            parser.error(f'missing or empty {name} layer: {path}')
 
     mbtiles = output / f'{args.region_id}-base.mbtiles'
     archive = output / f'{args.region_id}-base.pmtiles'

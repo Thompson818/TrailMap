@@ -1,4 +1,7 @@
 import Foundation
+#if TRAILMAP_HOST_SUPPORT
+@testable import TrailMapHostSupport
+#endif
 
 @main struct TahoeRoutingSmoke {
     static func main() async throws {

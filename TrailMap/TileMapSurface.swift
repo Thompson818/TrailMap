@@ -9,6 +9,7 @@ private struct TileMapCartography {
     let trails: MLNShape?
     let boundaries: MLNShape?
     let peaks: MLNShape?
+    let rankedPeaks: Bool
 
     @MainActor private static let cache = NSCache<NSURL, Sidecar>()
 
@@ -17,10 +18,9 @@ private struct TileMapCartography {
         init(_ cartography: TileMapCartography) { self.cartography = cartography }
     }
 
-    @MainActor static func load(adjacentTo base: URL, region: String) -> Self {
-        let empty = Self(trails: nil, boundaries: nil, peaks: nil)
-        guard base.isFileURL else { return empty }
-        let url = base.deletingLastPathComponent().appendingPathComponent("cartography-\(region).json")
+    @MainActor static func load(_ url: URL) -> Self {
+        let empty = Self(trails: nil, boundaries: nil, peaks: nil, rankedPeaks: false)
+        guard url.isFileURL else { return empty }
         if let cached = cache.object(forKey: url as NSURL) { return cached.cartography }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return empty }
@@ -42,6 +42,11 @@ private struct TileMapCartography {
             return try? MLNShape(data: geoJSON, encoding: String.Encoding.utf8.rawValue)
         }
 
+        let peakFeatures = (root["peaks"] as? [String: Any])?["features"] as? [[String: Any]] ?? []
+        let rankedPeaks = peakFeatures.contains { feature in
+            guard let value = (feature["properties"] as? [String: Any])?["local_relief_m"] as? NSNumber else { return false }
+            return value.doubleValue.isFinite
+        }
         let result = Self(
             trails: shape("trails", properties: ["name", "ref", "label_tier", "label_rank"]) {
                 !($0["name"] as? String ?? "").isEmpty || !($0["ref"] as? String ?? "").isEmpty
@@ -50,9 +55,10 @@ private struct TileMapCartography {
                 guard let classification = $0["boundary_class"] as? String else { return true }
                 return ["primary", "wilderness", "state-park"].contains(classification)
             },
-            peaks: shape("peaks", properties: ["kind", "name", "ele"], types: ["Point"]) {
+            peaks: shape("peaks", properties: ["kind", "name", "ele", "local_relief_m"], types: ["Point"]) {
                 $0["kind"] as? String == "peak"
-            })
+            },
+            rankedPeaks: rankedPeaks)
         cache.countLimit = 4
         cache.setObject(Sidecar(result), forKey: url as NSURL)
         return result
@@ -84,21 +90,59 @@ private enum TileMapStyle {
         z(start, 0, start + length, opacity)
     }
 
+    /// Single source for the conversion factor and suffix used by every native
+    /// elevation label. Tile source elevations remain meters; only this style
+    /// presentation expression changes units.
+    static func elevationField(_ property: String, unit: DisplayElevationUnit, numericFallback: Bool = true) -> [Any] {
+        let factor = unit == .feet ? 3.28084 : 1.0
+        let value: [Any] = numericFallback ? ["to-number", ["get", property], 0] : ["to-number", ["get", property]]
+        return ["concat", ["to-string", ["round", ["*", value, factor]]], " \(unit.symbol)"]
+    }
+
+    static func contourElevationField(unit: DisplayElevationUnit) -> [Any] {
+        elevationField("elevation_m", unit: unit)
+    }
+
+    static func regionalPeakElevationField(unit: DisplayElevationUnit) -> [Any] {
+        let name: [Any] = ["get", "name"]
+        let named: [Any] = ["all", ["has", "name"], ["!", ["==", name, ""]]]
+        let elevation: [Any] = ["to-number", ["get", "ele"], 0]
+        return ["case", ["all", named, [">", elevation, 0]],
+                ["concat", name, " · ", elevationField("ele", unit: unit)],
+                ["coalesce", name, ""]]
+    }
+
+    static func tahoePeakElevationField(unit: DisplayElevationUnit) -> [Any] {
+        ["concat", ["get", "name"],
+         ["case", ["all", ["has", "ele"], ["!=", ["coalesce", ["get", "ele"], ""], ""]],
+          ["concat", "\n", elevationField("ele", unit: unit, numericFallback: false)],
+          ""]]
+    }
+
     static func json(
         pmtilesURL: URL,
         terrainURL: URL? = nil,
         contoursURL: URL? = nil,
         variant: String? = nil,
+        tileSchema: String? = nil,
+        relief: String? = nil,
+        attribution: String? = nil,
+        packName: String? = nil,
         regionalCartography: Bool = false,
         cartography: TileMapCartography? = nil,
-        coverageBounds: (west: Double, south: Double, east: Double, north: Double)? = nil
+        coverageBounds: (west: Double, south: Double, east: Double, north: Double)? = nil,
+        footprint: RegionFootprint? = nil,
+        elevationUnit: DisplayElevationUnit = .feet
     ) -> String {
-        let glacier = variant == "glacier"
+        let tileSchemaProfile = tileSchema ?? (variant == "glacier" || variant == "yosemite" ? "hydro-v1" : "ranked-v1")
+        let reliefProfile = relief ?? (variant == "glacier" ? "soft" : variant == "yosemite" ? "high-detail" : "balanced")
+        let yosemite = reliefProfile == "high-detail"
+        let glacier = tileSchemaProfile == "hydro-v1"
         let sourceURL = "pmtiles://" + pmtilesURL.absoluteString
         let empty: [String: Any] = ["type": "FeatureCollection", "features": [[String: Any]]()]
         var style: [String: Any] = [
             "version": 8,
-            "name": glacier ? "TrailMap Glacier National Park" : "TrailMap Tahoe",
+            "name": packName.map { "TrailMap \($0)" } ?? (yosemite ? "TrailMap Yosemite National Park" : glacier ? "TrailMap Glacier National Park" : "TrailMap Tahoe"),
             // Smooth collision cross-fades when labels appear/disappear.
             "transition": ["duration": 350, "delay": 0],
             "glyphs": "asset://Fonts/{fontstack}/{range}.pbf",
@@ -106,12 +150,15 @@ private enum TileMapStyle {
                 "base": [
                     "type": "vector",
                     "url": sourceURL,
-                    "attribution": glacier
-                        ? "Map data © OpenStreetMap contributors · NHD"
-                        : "Map data © OpenStreetMap contributors · Boundaries © USGS PAD-US"
+                    "attribution": attribution ?? (yosemite
+                        ? "Map data © OpenStreetMap contributors"
+                        : glacier
+                            ? "Map data © OpenStreetMap contributors · NHD"
+                            : "Map data © OpenStreetMap contributors · Boundaries © USGS PAD-US")
                 ],
                 "route": ["type": "geojson", "data": empty],
-                "pins": ["type": "geojson", "data": empty]
+                "pins": ["type": "geojson", "data": empty],
+                "directions": ["type": "geojson", "data": empty]
             ]
         ]
         let background: Any = regionalCartography ? z(7, "#1d2226", 12, "#22292c", 15, "#2d363a") : "#20242a"
@@ -126,6 +173,14 @@ private enum TileMapStyle {
         if cartography?.peaks != nil {
             sources["cartography-peaks"] = ["type": "geojson", "data": empty]
         }
+        if regionalCartography, let bounds = coverageBounds {
+            sources["pack-overview"] = ["type": "geojson", "data": [
+                "type": "Feature",
+                "properties": ["name": packName ?? "Map"],
+                "geometry": ["type": "Point",
+                             "coordinates": [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2]]
+            ]]
+        }
         var layers: [[String: Any]] = [
             ["id": "background", "type": "background", "paint": ["background-color": background]]
         ]
@@ -137,16 +192,36 @@ private enum TileMapStyle {
                 "encoding": "terrarium",
                 "tileSize": 256
             ]
+            var hillshadePaint: [String: Any] = [
+                "hillshade-exaggeration": regionalCartography ? z(6.2, 0, 7.2, 0.34, 10, 0.32, 12, 0.28, 14, 0.20, 16, 0.16) as Any : 0.45,
+                "hillshade-shadow-color": regionalCartography ? "#2d373b" : "#1c2126",
+                "hillshade-highlight-color": regionalCartography ? "#f1ebdd" : "#f4efe4",
+                "hillshade-accent-color": regionalCartography ? "#827b6d" : "#8b8378"
+            ]
+            if reliefProfile == "high-detail" {
+                hillshadePaint = [
+                    "hillshade-exaggeration": z(6.2, 0, 8, 0.34, 10, 0.51, 12, 0.55, 15, 0.50),
+                    "hillshade-shadow-color": "rgba(27, 36, 42, 0.46)",
+                    "hillshade-highlight-color": "rgba(241, 231, 207, 0.72)",
+                    "hillshade-accent-color": "rgba(0, 0, 0, 0)",
+                    "hillshade-illumination-direction": 315,
+                    "hillshade-illumination-anchor": "map"
+                ]
+            } else if reliefProfile == "soft" && regionalCartography {
+                hillshadePaint = [
+                    "hillshade-exaggeration": z(6.2, 0, 8, 0.23, 10, 0.25, 12, 0.24, 15, 0.19),
+                    "hillshade-shadow-color": "rgba(40, 49, 52, 0.62)",
+                    "hillshade-highlight-color": "#eee8da",
+                    "hillshade-accent-color": "#827b6d",
+                    "hillshade-illumination-direction": 315,
+                    "hillshade-illumination-anchor": "map"
+                ]
+            }
             relief = [[
                 "id": "terrain-hillshade",
                 "type": "hillshade",
                 "source": "terrain",
-                "paint": [
-                    "hillshade-exaggeration": regionalCartography ? z(6.2, 0, 7.2, 0.34, 10, 0.32, 12, 0.28, 14, 0.20, 16, 0.16) as Any : 0.45,
-                    "hillshade-shadow-color": regionalCartography ? "#2d373b" : "#1c2126",
-                    "hillshade-highlight-color": regionalCartography ? "#f1ebdd" : "#f4efe4",
-                    "hillshade-accent-color": regionalCartography ? "#827b6d" : "#8b8378"
-                ]
+                "paint": hillshadePaint
             ]]
         } else {
             relief = []
@@ -203,20 +278,25 @@ private enum TileMapStyle {
         if regionalCartography {
             layers += regionalLayers(glacier: glacier, relief: relief, contours: contourLayers,
                                      mergedTrails: cartography?.trails != nil, clippedBoundaries: cartography?.boundaries != nil,
-                                     hasPeakAnchors: cartography?.peaks != nil)
+                                     hasPeakAnchors: cartography?.peaks != nil,
+                                     rankedPeaks: cartography?.rankedPeaks == true,
+                                     packOverviewName: coverageBounds == nil ? nil : packName,
+                                     elevationUnit: elevationUnit)
         } else {
-            layers += glacier ? glacierBaseLayers() : tahoeBaseLayers()
+            layers += glacier ? glacierBaseLayers() : tahoeBaseLayers(elevationUnit: elevationUnit)
             let index = layers.firstIndex { ($0["id"] as? String) == "transportation-roads" } ?? layers.count
             layers.insert(contentsOf: relief + contourLayers, at: index)
         }
-        if (regionalCartography || (glacier && terrainURL != nil)), let bounds = coverageBounds {
+        if (footprint != nil || regionalCartography || (glacier && terrainURL != nil)), let bounds = coverageBounds {
             // Source bounds suppress requests, not the pixels (or labels) in
             // intersecting tiles. Draw the opaque inverse footprint after all
-            // cartography, but before the app's route/pins/cursor.
+            // cartography and decorative route ink, but before interactive
+            // points/pins/cursor. A partial route is therefore clipped outside
+            // the footprint instead of leaking into neighboring basemap tiles.
             let exterior: [[Double]] = [[-179.9, -85], [179.9, -85], [179.9, 85], [-179.9, 85], [-179.9, -85]]
             let hole = [[bounds.west, bounds.south], [bounds.west, bounds.north],
                         [bounds.east, bounds.north], [bounds.east, bounds.south], [bounds.west, bounds.south]]
-            sources["offline-footprint"] = ["type": "geojson", "data": [
+            sources["offline-footprint"] = ["type": "geojson", "data": footprint?.maskGeoJSON ?? [
                 "type": "Feature", "properties": [String: String](),
                 "geometry": ["type": "Polygon", "coordinates": [exterior, hole]]
             ]]
@@ -224,7 +304,22 @@ private enum TileMapStyle {
                            "paint": ["fill-color": background, "fill-opacity": 1, "fill-antialias": false]])
         }
         style["sources"] = sources
-        style["layers"] = layers + overlayLayers()
+        // Keep decorative route ink below geographic symbols/labels and the
+        // opaque footprint clip, while edit points, pins, GPS and the profile
+        // cursor remain above the mask. `overlayLayers` already orders strokes
+        // before direction arrows before markers; splitting here preserves that
+        // relative band without changing label collision semantics.
+        let overlay = overlayLayers()
+        let inkIDs: Set<String> = ["route-lines", "route-direct-lines", "route-direction-arrows"]
+        let routeInk = overlay.filter { inkIDs.contains($0["id"] as? String ?? "") }
+        let markers = overlay.filter { !inkIDs.contains($0["id"] as? String ?? "") }
+        var cartographyAndMask = layers
+        let footprintIndex = cartographyAndMask.firstIndex { ($0["id"] as? String) == "offline-footprint-mask" }
+        let firstSymbolIndex = cartographyAndMask.firstIndex { ($0["type"] as? String) == "symbol" }
+        let insertionIndex = min(firstSymbolIndex ?? footprintIndex ?? cartographyAndMask.count,
+                                 footprintIndex ?? cartographyAndMask.count)
+        cartographyAndMask.insert(contentsOf: routeInk, at: insertionIndex)
+        style["layers"] = cartographyAndMask + markers
         guard let data = try? JSONSerialization.data(withJSONObject: style, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return "{\"version\":8,\"sources\":{},\"layers\":[]}" }
         return json
@@ -234,7 +329,9 @@ private enum TileMapStyle {
     /// have ranked water and dedicated label anchors; legacy Tahoe and Glacier
     /// do not. Match actual fields rather than treating missing rank as "major".
     private static func regionalLayers(glacier: Bool, relief: [[String: Any]], contours: [[String: Any]],
-                                       mergedTrails: Bool, clippedBoundaries: Bool, hasPeakAnchors: Bool) -> [[String: Any]] {
+                                       mergedTrails: Bool, clippedBoundaries: Bool, hasPeakAnchors: Bool,
+                                       rankedPeaks: Bool = false, packOverviewName: String? = nil,
+                                       elevationUnit: DisplayElevationUnit = .feet) -> [[String: Any]] {
         var layers: [[String: Any]] = []
         func get(_ key: String) -> [Any] { ["get", key] }
         func eq(_ value: [Any], _ other: Any) -> [Any] { ["==", value, other] }
@@ -260,8 +357,8 @@ private enum TileMapStyle {
             if !layout.isEmpty { entry["layout"] = layout }
             layers.append(entry)
         }
-        func text(_ id: String, _ layer: String?, _ start: Double, _ filter: [Any], _ size: [Any],
-                  _ opacity: [Any], _ color: String, _ width: Double, field: Any = ["get", "name"],
+        func text(_ id: String, _ layer: String?, _ start: Double, _ filter: [Any], _ size: Any,
+                  _ opacity: Any, _ color: String, _ width: Double, field: Any = ["get", "name"],
                   layout: [String: Any] = [:], source: String = "base", halo: String = "#1d2226",
                   iconOpacity: Any? = nil, end: Double? = nil) {
             var properties: [String: Any] = ["text-field": field, "text-font": ["Noto Sans Regular"],
@@ -289,12 +386,13 @@ private enum TileMapStyle {
         }
         layers += relief
 
-        let waterName: [Any] = glacier ? ["coalesce", name, get("NHD:GNIS_Name"), ""] : name
+        let waterName: [Any] = glacier ? ["case", named, name, ["coalesce", get("NHD:GNIS_Name"), ""]] : name
         let waterNamed = glacier ? any(named, nonempty("NHD:GNIS_Name")) : named
         // NHD lake/reservoir classes need no Tahoe label rank. Use an
         // established class for early Glacier water and defer small/unknown polygons.
         let largeLake = any(inside(get("water"), ["lake", "reservoir"]),
                             inside(["to-string", get("NHD:FCode")], ["39009", "43600"]))
+        let broadLake = all(not(eq(get("water"), "pond")), largeLake)
         let rank: [Any] = ["to-number", get("label_rank"), 0]
         let bands: [(suffix: String, tier: String, start: Double, filter: [Any])] = [
             ("", "major", 6, ["<", rank, 100]),
@@ -323,7 +421,18 @@ private enum TileMapStyle {
         let boundaryFilter = clippedBoundaries ? line : legacyBoundary
         let boundarySource = clippedBoundaries ? "cartography-boundaries" : "base"
         let boundarySourceLayer = clippedBoundaries ? nil : "boundary"
-        if clippedBoundaries || !glacier {
+        if clippedBoundaries {
+            let parkBoundary = any(["in", "national park", agency], ["in", "nps", agency], eq(get("designation"), "NP"))
+            for (suffix, filter, width) in [
+                ("", all(boundaryFilter, not(parkBoundary)), z(7, 0.75, 12, 1.15, 15, 1.5)),
+                ("-park", all(boundaryFilter, parkBoundary), z(7, 1.8, 10, 1.55, 13, 0.9, 15, 0.75))
+            ] {
+                add("boundary-cartography-line\(suffix)", "line", boundarySourceLayer, 6.7, filter, [
+                    "line-color": boundaryColor, "line-width": width,
+                    "line-opacity": z(6.7, 0, 7.7, 0.9, 11, 0.78, 15, 0.48), "line-dasharray": [0.55, 1.6]],
+                    layout: roundLine, source: boundarySource)
+            }
+        } else if !glacier {
             add("boundary-cartography-line", "line", boundarySourceLayer, 6.7, boundaryFilter, [
                 "line-color": boundaryColor, "line-width": z(7, 0.75, 12, 1.15, 15, 1.5),
                 "line-opacity": z(7, 0, 7.9, 0.66, 12, 0.72), "line-dasharray": [0.55, 1.6]],
@@ -382,35 +491,85 @@ private enum TileMapStyle {
             ["line-color": "#818b8f", "line-width": z(10, 1, 14, 2.4),
              "line-opacity": fade(12, 0.34), "line-dasharray": [2.4, 2.2]])
 
-        for (suffix, tier, start, filter) in waterBands {
-            let anchorFilter = glacier ? all(waterNamed, polygon, filter)
-                                       : all(named, eq(get("label_tier"), tier), filter)
-            let size = glacier ? z(6, 9.5, 10, 11.5, 14, 13.5)
-                : tier == "major" ? z(6, 10.5, 10, 12.5, 14, 15)
-                : tier == "medium" ? z(10, 9.5, 13, 12, 15, 13.5) : z(12, 8.5, 14, 10, 15, 11)
-            text("water-area-labels\(suffix)", glacier ? "water" : "water_label", start - 0.3, anchorFilter, size,
-                 z(start, 0, start + 0.9, tier == "minor" ? 0.68 : 0.82, start + 1.8, tier == "minor" ? 0.78 : 0.96),
-                 "#acd3e1", 1.55, field: waterName,
-                 layout: ["symbol-sort-key": ["to-number", get("label_rank"), 999999], "text-padding": 8], halo: "#1d3038")
+        if glacier {
+            let layout: [String: Any] = ["symbol-sort-key": ["to-number", get("label_rank"), 999999], "text-padding": 8]
+            text("water-area-labels-glacier", "water", 7.8, all(waterNamed, polygon, broadLake), z(8, 11, 10, 12.8, 14, 14.5),
+                 z(7.8, 0, 8.4, 0.84, 10, 0.96), "#acd3e1", 1.7, field: waterName,
+                 layout: layout.merging(["text-padding": 6]) { _, value in value }, halo: "#1d3038")
+            text("water-area-labels-glacier-detail", "water", 12.7, all(waterNamed, polygon, not(broadLake)), z(6, 9.5, 10, 11.5, 14, 13.5),
+                 z(13, 0, 14.3, 0.82), "#acd3e1", 1.55, field: waterName, layout: layout, halo: "#1d3038")
+        } else {
+            for (suffix, tier, start, filter) in waterBands {
+                let anchorFilter = all(named, eq(get("label_tier"), tier), filter)
+                let regional = suffix == "-z8"
+                let medium = tier == "medium"
+                let size = regional ? z(8, 11.5, 10, 13, 14, 15)
+                    : tier == "major" ? z(6, 10.5, 10, 12.5, 14, 15)
+                    : medium ? z(10, 10.5, 13, 12, 15, 13.5) : z(12, 8.5, 14, 10, 15, 11)
+                let opacity = regional ? z(8, 0.72, 8.6, 0.94, 10, 0.96)
+                    : medium ? z(10, 0.68, 10.7, 0.9)
+                    : z(start, 0, start + 0.9, tier == "minor" ? 0.68 : 0.82, start + 1.8, tier == "minor" ? 0.78 : 0.96)
+                text("water-area-labels\(suffix)", "water_label", regional || medium ? start : start - 0.3,
+                     anchorFilter, size, opacity, "#acd3e1", regional ? 1.7 : 1.55, field: waterName,
+                     layout: ["symbol-sort-key": ["to-number", get("label_rank"), 999999],
+                              "text-padding": regional ? 6 : 8], halo: "#1d3038")
+            }
         }
         if !glacier {
             text("water-area-labels-legacy", "water", 9.7, all(polygon, named, not(["has", "label_rank"])),
                  z(10, 10.5, 13, 13, 15, 14), fade(10, 0.96), "#acd3e1", 1.55,
                  layout: ["text-padding": 8], halo: "#1d3038")
         }
-        let roadName: [Any] = ["case", all(nonempty("ref"), ["<", ["length", get("ref")], 9]),
-                               ["concat", name, " · ", get("ref")], name]
+        // Match explicit OSM route-system prefixes, independent of region. Keep
+        // the same simple-references contract as web/src/services/cartography.js.
+        let statePrefixes = "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC SR"
+            .split(separator: " ").map { "\($0) " }
+        let shieldSystems: [(String, [String], Int, String, [Double])] = [
+            ("interstate", ["I "], 2, "#ffffff", [0, 0.22]),
+            ("us", ["US "], 3, "#17202a", [0, -0.08]),
+            ("state", statePrefixes, 3, "#17202a", [0, 0])
+        ]
+        let ref: [Any] = ["to-string", get("ref")]
+        let majorHighway = transport(major)
+        let shieldHighway = transport(major + ["secondary"])
+        var shieldRefs = [[Any]]()
+        for (id, prefixes, start, ink, offset) in shieldSystems {
+            let number: [Any] = ["slice", ref, start]
+            var recognized = all(inside(["slice", ref, 0, start], prefixes),
+                                 ["in", ["slice", number, 0, 1], "123456789"],
+                                 [">=", ["length", number], 1], ["<=", ["length", number], 4])
+            for index in 1...3 {
+                recognized.append(["in", ["slice", number, index, index + 1], "0123456789"] as [Any])
+            }
+            shieldRefs.append(recognized)
+            text("road-labels-shield-\(id)", "transportation", 7.8, all(shieldHighway, recognized),
+                 z(8, 8.5, 12, 9.5), 1, ink, 0, field: number, layout: [
+                    "symbol-placement": "line", "symbol-spacing": 420,
+                    "icon-image": "cartography-icon-shield-\(id)", "icon-size": z(8, 1, 12, 1.1), "icon-padding": 4,
+                    "text-offset": offset, "text-padding": 2,
+                    "icon-rotation-alignment": "viewport", "text-rotation-alignment": "viewport",
+                    "icon-pitch-alignment": "viewport", "text-pitch-alignment": "viewport",
+                    "icon-allow-overlap": false, "text-allow-overlap": false, "icon-optional": false, "text-optional": false
+                 ])
+        }
+        let recognizedRef: [Any] = ["any"] + shieldRefs
+        let nameIsRef = eq(name, ref)
+        let shieldOnlyName = all(nameIsRef, recognizedRef)
+        let minorRoadName: [Any] = ["case", all(recognizedRef, not(nameIsRef), not(shieldHighway)),
+                                   ["concat", name, " · ", ref], name]
         for (id, classes, start, spacing, color, size) in [
             ("major", major, 7.9, 500, "#eadcae", z(8, 9.5, 12, 11.5, 15, 13)),
             ("minor", minor, 9.5, 430, "#cfc8b8", z(9, 9, 13, 11, 15, 12))
         ] {
-            text("road-labels-\(id)", "transportation", start - 0.3, all(named, transport(classes)),
-                 size, fade(start, 0.92), color, 1.5, field: roadName,
+            let filter = id == "major" ? all(named, majorHighway, not(shieldOnlyName))
+                : all(named, transport(classes), not(all(shieldHighway, shieldOnlyName)))
+            text("road-labels-\(id)", "transportation", start - 0.3, filter,
+                 size, fade(start, 0.92), color, 1.5, field: id == "major" ? name : minorRoadName,
                  layout: textLine.merging(["symbol-spacing": spacing]) { _, value in value })
         }
         if clippedBoundaries || !glacier {
-            text("boundary-cartography-labels", boundarySourceLayer, 7.7, all(named, boundaryFilter), z(8, 8.7, 12, 10.8, 14, 12),
-                 z(8, 0, 9, 0.62, 12, 0.82), "#bdb9d6", 1.5,
+            text("boundary-cartography-labels", boundarySourceLayer, 6.8, all(named, boundaryFilter), z(8, 8.7, 12, 10.8, 14, 12),
+                 z(7.2, 0, 9, 0.62, 10.8, 0.82, 12, 0.82, 13.2, 0.35, 14.5, 0), "#bdb9d6", 1.5,
                  layout: textLine.merging(["symbol-spacing": z(8, 430, 14, 280), "text-offset": [0, -0.75],
                                            "text-max-angle": 50]) { _, value in value }, source: boundarySource)
         }
@@ -458,15 +617,33 @@ private enum TileMapStyle {
         let elevation: [Any] = ["to-number", get("ele"), 0]
         let peakLayout = iconLayout("peak", z(10, 0.72, 13, 0.84, 15, 0.96), 0.82)
             .merging(["text-optional": true, "symbol-sort-key": ["-", 0, elevation]]) { _, value in value }
-        let feet: [Any] = ["concat", ["to-string", ["round", ["*", elevation, 3.28084]]], " ft"]
-        let peakName: [Any] = ["case", all(named, [">", elevation, 0]), ["concat", name, " · ", feet],
-                              ["coalesce", name, ""]]
+        let peakName = Self.regionalPeakElevationField(unit: elevationUnit)
         let peakSize = z(11, 10, 14, 12)
-        text("peak-symbols", peakLayer, 9.7, peakFilter, peakSize, z(10, 0, 11, 0), "#f1eadc", 1.55,
-             field: "", layout: peakLayout, source: peakSource, iconOpacity: fade(10, 0.96, 0.8), end: 11)
-        text("peak-symbols-named", peakLayer, 11, peakFilter, peakSize, z(11, 0, 11.8, 0.95, 12.45, 0.95, 12.9, 0),
-             "#f1eadc", 1.55, field: ["coalesce", name, ""], layout: peakLayout, source: peakSource, iconOpacity: 0.96, end: 13)
-        text("peak-symbols-elevation", peakLayer, 13, peakFilter, peakSize, fade(13, 0.95, 0.8),
+        if rankedPeaks {
+            let localRelief: [Any] = ["to-number", get("local_relief_m"), 0]
+            var rankedLayout = peakLayout
+            rankedLayout.removeValue(forKey: "text-offset")
+            rankedLayout.removeValue(forKey: "text-anchor")
+            rankedLayout["symbol-sort-key"] = ["-", 0, localRelief]
+            rankedLayout["text-variable-anchor"] = ["top", "bottom", "left", "right"]
+            rankedLayout["text-radial-offset"] = 0.8
+            for (id, minimum, start, end) in [
+                ("peak-ranked-overview", 800.0, 9.7, 10.7),
+                ("peak-ranked-regional", 600.0, 10.7, 11.8),
+                ("peak-ranked-local", 0.0, 11.8, 13.0)
+            ] {
+                text(id, peakLayer, start, all(peakFilter, named, [">=", localRelief, minimum]), peakSize, 0.95,
+                     "#f1eadc", 1.55, field: ["coalesce", name, ""], layout: rankedLayout, source: peakSource,
+                     iconOpacity: 0.96, end: end)
+            }
+        } else {
+            text("peak-symbols", peakLayer, 9.7, peakFilter, peakSize, z(10, 0, 11, 0), "#f1eadc", 1.55,
+                 field: "", layout: peakLayout, source: peakSource, iconOpacity: fade(10, 0.96, 0.8), end: 11)
+            text("peak-symbols-named", peakLayer, 11, peakFilter, peakSize, z(11, 0, 11.8, 0.95, 12.45, 0.95, 12.9, 0),
+                 "#f1eadc", 1.55, field: ["coalesce", name, ""], layout: peakLayout, source: peakSource, iconOpacity: 0.96, end: 13)
+        }
+        let peakElevationOpacity: Any = rankedPeaks ? 0.95 : fade(13, 0.95, 0.8)
+        text("peak-symbols-elevation", peakLayer, 13, peakFilter, peakSize, peakElevationOpacity,
              "#f1eadc", 1.55, field: peakName, layout: peakLayout, source: peakSource, iconOpacity: 0.96)
         // Use literal image names with class filters, not GL JS's image
         // expression. No name filter: an unnamed facility still has an icon.
@@ -483,19 +660,48 @@ private enum TileMapStyle {
                  fade(nameStart, 0.92, 1), "#eee6d5", 1.45, field: ["coalesce", name, ""],
                  layout: iconLayout(icon, z(10, 0.72, 13, 0.82, 15, 0.95), 0.95), iconOpacity: fade(iconStart, 0.96))
         }
-        let town = any(inside(get("kind"), ["place", "valley", "ridge", "basin", "flat", "range", "saddle"]),
-                       inside(get("place"), ["city", "town", "village", "hamlet", "locality", "neighbourhood"]))
-        text("town-range-labels", "place", 8.2, all(named, point, town), z(9, 10, 13, 12.5), fade(8.5, 0.88, 1),
-             "#d8d0be", 1.45, layout: ["text-padding": 7])
+        let highTierTown = any(inside(get("place"), ["city", "region", "state", "country", "range"]),
+                               inside(get("kind"), ["range", "wilderness", "national_park", "national_forest"]))
+        let intermediateTown = all(any(inside(get("place"), ["town", "village"]),
+                                       inside(get("kind"), ["valley", "basin", "saddle"])),
+                                   not(highTierTown))
+        let anyTown = any(inside(get("kind"), ["place", "valley", "ridge", "basin", "flat", "range", "saddle"]),
+                          inside(get("place"), ["city", "town", "village", "hamlet", "locality", "neighbourhood"]))
+        let townLayout: [String: Any] = ["text-padding": 7]
+        text("town-range-labels", "place", 5, all(named, point, highTierTown), z(9, 10, 13, 12.5),
+             z(5, 0.82, 7, 0.96, 10.5, 0.93, 12.3, 0.88), "#d8d0be", 1.45, layout: townLayout)
+        text("town-range-labels-intermediate", "place", 8.2, all(named, point, intermediateTown), z(8, 10.5, 10, 12, 13, 12.5),
+             z(8.2, 0.74, 9.1, 0.94, 12.3, 0.88), "#d8d0be", 1.45, layout: townLayout)
+        text("town-range-labels-detail", "place", 10.5,
+             all(named, point, anyTown, not(highTierTown), not(intermediateTown)), z(9, 10, 13, 12.5),
+             z(10.5, 0, 11.6, 0.88), "#d8d0be", 1.45, layout: townLayout)
+        if packOverviewName != nil {
+            text("place-labels-pack-overview", nil, 0, named, 14,
+                 z(0, 0.97, 7.7, 0.97, 9.4, 0.84, 10.8, 0), "#e8e2d4", 1.35,
+                 layout: ["text-padding": 8, "symbol-sort-key": 4, "text-optional": true],
+                 source: "pack-overview", end: 10.8)
+        }
         if !contours.isEmpty {
-            let contourFeet: [Any] = ["concat", ["to-string", ["round", ["*", ["to-number", get("elevation_m"), 0], 3.28084]]], " ft"]
             text("contour-labels-index", "contour", 11.7, eq(get("index"), true), z(12, 8.2, 14, 9.2, 16, 10),
-                 z(12, 0, 12.9, 0.34, 14, 0.48, 15, 0.55), "#d4c9ae", 1.25, field: contourFeet,
+                 z(12, 0, 12.9, 0.34, 14, 0.48, 15, 0.55), "#d4c9ae", 1.25,
+                 field: Self.contourElevationField(unit: elevationUnit),
                  layout: textLine.merging(["symbol-spacing": z(12, 680, 14, 560, 16, 480), "text-max-angle": 60,
                                            "text-padding": 8, "symbol-avoid-edges": true]) { _, value in value },
                  source: "contours", halo: "#20242a")
         }
-        return layers
+        let priorityIDs = ["town-range-labels", "place-labels-pack-overview",
+                           "water-area-labels-glacier", "water-area-labels-major", "water-area-labels-z8",
+                           "town-range-labels-intermediate", "water-area-labels-medium",
+                           "trail-labels-z14", "trail-labels-z15", "trail-labels-fallback", "trail-labels-base",
+                           "town-range-labels-detail"]
+        let moved = priorityIDs.compactMap { id in layers.first { ($0["id"] as? String) == id } }
+        let priorityIndex = layers.firstIndex { ($0["id"] as? String)?.hasPrefix("water-area-labels") == true } ?? layers.count
+        var ordered = layers.filter { layer in
+            guard let id = layer["id"] as? String else { return true }
+            return !priorityIDs.contains(id)
+        }
+        ordered.insert(contentsOf: moved, at: priorityIndex)
+        return ordered
     }
 
     /// Curated Tahoe/Desolation schema: simplified fields, landcover + PAD-US
@@ -517,7 +723,7 @@ private enum TileMapStyle {
     /// Symbol-layer array order = collision priority (earlier layers place
     /// first and win), so label layers are ordered by ascending tier priority
     /// and each also carries a `symbol-sort-key`.
-    private static func tahoeBaseLayers() -> [[String: Any]] {
+    private static func tahoeBaseLayers(elevationUnit: DisplayElevationUnit = .feet) -> [[String: Any]] {
         // Field values verified against the tile schemas above.
         let trailHighways = ["path", "footway", "track", "bridleway", "steps", "pedestrian", "cycleway"]
         let majorRoads = ["primary", "secondary", "tertiary"]
@@ -666,11 +872,7 @@ private enum TileMapStyle {
              "minzoom": 11.5,
              "filter": ["all", ["has", "name"], ["==", ["get", "kind"], "peak"]],
              "layout": ["symbol-sort-key": 15,
-                        "text-field": ["concat", ["get", "name"],
-                                       ["case", ["all", ["has", "ele"], ["!=", ["coalesce", ["get", "ele"], ""], ""]],
-                                        ["concat", "\n",
-                                         ["to-string", ["round", ["*", ["to-number", ["get", "ele"]], 3.28084]]], " ft"],
-                                        ""]],
+                        "text-field": tahoePeakElevationField(unit: elevationUnit),
                         "text-font": ["Noto Sans Regular"],
                         "text-size": ["interpolate", ["linear"], ["zoom"], 11.5, 11, 14, 14],
                         "text-optional": true],
@@ -799,7 +1001,7 @@ private enum TileMapStyle {
 
             // T5 · minor / service roads
             ["id": "transport-labels-minor-roads", "type": "symbol", "source": "base", "source-layer": "transportation",
-             "minzoom": 13.5,
+             "minzoom": 12.2,
              "filter": ["all", isLine, ["in", ["get", "highway"], ["literal", minorRoads]], ["has", "name"]],
              "layout": ["symbol-placement": "line", "symbol-sort-key": 48,
                         "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"],
@@ -1035,8 +1237,31 @@ private enum TileMapStyle {
         ]
     }
 
+    private static func directionVisibilityOpacity(_ tier: Int) -> [Any] {
+        let tierAtMost: [Any] = ["<=", ["get", "visibilityTier"], tier]
+        return ["case", tierAtMost, 0.94, 0]
+    }
+
     /// Route lines/points and map pins — identical across basemap variants.
     private static func overlayLayers() -> [[String: Any]] {
+        var directionOpacity: [Any] = ["interpolate", ["linear"], ["zoom"]]
+        directionOpacity.append(contentsOf: [9.2, 0] as [Any])
+        directionOpacity.append(contentsOf: [9.9, directionVisibilityOpacity(0)] as [Any])
+        directionOpacity.append(contentsOf: [11.5, directionVisibilityOpacity(0)] as [Any])
+        directionOpacity.append(contentsOf: [12.1, directionVisibilityOpacity(1)] as [Any])
+        directionOpacity.append(contentsOf: [12.8, directionVisibilityOpacity(1)] as [Any])
+        directionOpacity.append(contentsOf: [13.4, directionVisibilityOpacity(2)] as [Any])
+        directionOpacity.append(contentsOf: [14.0, directionVisibilityOpacity(2)] as [Any])
+        directionOpacity.append(contentsOf: [14.6, 0.94] as [Any])
+        var directionLayout: [String: Any] = [:]
+        directionLayout["icon-image"] = "route-direction-chevron"
+        directionLayout["icon-size"] = 0.65
+        directionLayout["icon-rotate"] = ["get", "bearing"]
+        directionLayout["icon-rotation-alignment"] = "map"
+        directionLayout["icon-pitch-alignment"] = "map"
+        directionLayout["icon-allow-overlap"] = true
+        directionLayout["icon-ignore-placement"] = true
+        directionLayout["icon-padding"] = 0
         var layers: [[String: Any]] = [
             ["id": "route-lines", "type": "line", "source": "route",
              "filter": ["all", ["==", ["geometry-type"], "LineString"], ["!=", ["get", "direct"], true]],
@@ -1046,6 +1271,14 @@ private enum TileMapStyle {
              "filter": ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "direct"], true]],
              "layout": ["line-cap": "round", "line-join": "round"],
              "paint": ["line-color": ["get", "color"], "line-width": 2.2, "line-opacity": 0.72, "line-dasharray": [1.4, 1.1]]],
+            // Direction anchors are data-derived points carrying local tangents.
+            // Map-aligned rotation keeps west/south travel correct under both
+            // rotation and pitch; overlap/ignore-placement keep arrows decorative
+            // and out of the label collision budget.
+            ["id": "route-direction-arrows", "type": "symbol", "source": "directions",
+             "minzoom": 9.2,
+             "layout": directionLayout,
+             "paint": ["icon-opacity": directionOpacity]],
             ["id": "route-points", "type": "circle", "source": "route",
              "filter": ["==", ["get", "kind"], "point"],
              "paint": ["circle-radius": 5, "circle-color": ["get", "color"], "circle-stroke-color": "#ffffff",
@@ -1104,6 +1337,13 @@ private final class MarkerPanDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { canBegin?(gesture.location(in: gesture.view)) ?? false }
 }
 
+/// Explicit camera pitch policy for the native vector surface. Create passes
+/// `.flat` at integration time; Navigate keeps the unrestricted default.
+enum TileMapPitchPolicy: Equatable {
+    case unrestricted
+    case flat
+}
+
 final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     fileprivate var regionalCartography: TileMapCartography?
     var regionBounds: (west: Double, south: Double, east: Double, north: Double)?
@@ -1114,6 +1354,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     var selectedPinCoordinate: [Double]? = nil
     private var selectionLayers: [CAShapeLayer] = []
     private var cursorCoordinate: [Double]?
+    private var lastOverlayData: Data?
+    private var lastDirectionData: Data?
     private var onMapTap: (([Double]) -> Void)?
     var onMarkerTap: (([Double]) -> Void)?
     var onMarkerMove: (([Double], [Double]) -> Void)?
@@ -1127,11 +1369,23 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     var maxZoomLevel: Double = 22 {
         didSet { maximumZoomLevel = max(maxZoomLevel, 16) }
     }
+    /// `.unrestricted` preserves the SDK/default Navigate behavior. `.flat`
+    /// disables only the pitch gesture and clamps programmatic camera fits;
+    /// pan, pinch, rotation and tap recognizers are deliberately untouched.
+    var pitchPolicy: TileMapPitchPolicy = .unrestricted {
+        didSet { applyPitchPolicy() }
+    }
+    /// Presentation-only unit for elevation labels. The style is built in this
+    /// unit; updates mutate only the three text expressions below in place.
+    var elevationUnit: DisplayElevationUnit = .feet {
+        didSet { applyElevationUnit() }
+    }
     private let markerPanDelegate = MarkerPanDelegate()
     private var markerStart: [Double]?
     private var editingDoubleTap: UITapGestureRecognizer!
     private var markerTap: UITapGestureRecognizer!
     private var markerPan: UIPanGestureRecognizer!
+
     private func nearestMarker(_ location: CGPoint) -> [Double]? {
         let all = routeSegments.flatMap(\.pointCoordinates) + routePins.map(\.coordinates)
         return all.filter { $0.count == 2 }.min { a, b in
@@ -1157,8 +1411,12 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var qaProbeView: UIView?
 #endif
 
-    convenience init(styleJSON: String) {
+    convenience init(styleJSON: String, pitchPolicy: TileMapPitchPolicy = .unrestricted,
+                     elevationUnit: DisplayElevationUnit = .feet) {
         self.init(frame: .zero, styleJSON: styleJSON)
+        self.pitchPolicy = pitchPolicy
+        self.elevationUnit = elevationUnit
+        applyPitchPolicy()
     }
 
     override init(frame: CGRect, styleJSON: String) {
@@ -1209,6 +1467,39 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func applyPitchPolicy() {
+        let flat = pitchPolicy == .flat
+        isPitchEnabled = !flat
+        minimumPitch = 0
+        maximumPitch = flat ? 0 : 60
+        enforceFlatCamera(animated: false)
+    }
+
+    private func applyElevationUnit() {
+        guard let style else { return }
+        let fields: [(identifier: String, expression: [Any])] = [
+            ("peak-symbols-elevation", TileMapStyle.regionalPeakElevationField(unit: elevationUnit)),
+            ("contour-labels-index", TileMapStyle.contourElevationField(unit: elevationUnit)),
+            ("place-labels-peaks-ele", TileMapStyle.tahoePeakElevationField(unit: elevationUnit))
+        ]
+        for (identifier, expression) in fields {
+            guard let layer = style.layer(withIdentifier: identifier) as? MLNSymbolStyleLayer else { continue }
+            layer.text = NSExpression(mglJSONObject: expression)
+        }
+    }
+
+    private func cameraEnforcingPitchPolicy(_ camera: MLNMapCamera) -> MLNMapCamera {
+        guard pitchPolicy == .flat, camera.pitch != 0,
+              let flattened = camera.copy() as? MLNMapCamera else { return camera }
+        flattened.pitch = 0
+        return flattened
+    }
+
+    private func enforceFlatCamera(animated: Bool) {
+        guard pitchPolicy == .flat, camera.pitch != 0 else { return }
+        setCamera(cameraEnforcingPitchPolicy(camera), animated: animated)
+    }
 
 #if DEBUG
     override func didMoveToWindow() {
@@ -1269,6 +1560,9 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         selectedPointCoordinate = point
         selectedPinCoordinate = pin
         updateSelectionCircle()
+        // Selected markers are no-arrow zones even when they are not part of
+        // the immutable route control-point input.
+        applyOverlay()
     }
 
     private func updateSelectionCircle() {
@@ -1350,6 +1644,38 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
     }
 
+    /// A contrast-outlined upward chevron. Direction point anchors rotate this
+    /// image with their local tangent bearing, avoiding engine-dependent line
+    /// symbol ordering differences for forward/reverse travel.
+    private static func directionChevronImage() -> UIImage? {
+        let size = CGSize(width: 24, height: 24)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 5, y: 16))
+            path.addLine(to: CGPoint(x: 12, y: 9))
+            path.addLine(to: CGPoint(x: 19, y: 16))
+            context.addPath(path)
+            context.setStrokeColor(UIColor(red: 27/255, green: 32/255, blue: 37/255, alpha: 0.96).cgColor)
+            context.setLineWidth(5)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.drawPath(using: .stroke)
+            context.addPath(path)
+            context.setStrokeColor(UIColor(red: 247/255, green: 247/255, blue: 242/255, alpha: 0.97).cgColor)
+            context.setLineWidth(3)
+            context.drawPath(using: .stroke)
+        }
+    }
+
+    private static func registerDirectionChevron(on style: MLNStyle) {
+        guard let image = directionChevronImage() else { return }
+        style.setImage(image, forName: "route-direction-chevron")
+    }
+
     private static func registerCartographyImages(on style: MLNStyle) {
         if style.layer(withIdentifier: "landcover-vegetation-fill") != nil {
             for (kind, seed, count) in [("forest", UInt32(90210), 42), ("scrub", 4175, 34), ("meadow", 12637, 30)] {
@@ -1384,9 +1710,14 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                 style.setImage(image, forName: "pattern-vegetation-\(kind)")
             }
         }
-        guard style.layer(withIdentifier: "peak-symbols") != nil else { return }
+        // Register the complete cartography image set for the regional style,
+        // not only when one particular zoom-band layer exists. Ranked regions
+        // replace the low-zoom `peak-symbols` handoff with `peak-ranked-*`, but
+        // their ranked and elevation symbols still use the same images.
+        guard style.layer(withIdentifier: "landcover-vegetation-fill") != nil else { return }
         let icons = ["peak", "trailhead", "campsite", "parking", "viewpoint", "waterfall", "spring",
-                     "drinking-water", "toilets", "picnic", "information", "shelter"]
+                     "drinking-water", "toilets", "picnic", "information", "shelter",
+                     "shield-interstate", "shield-us", "shield-state"]
         for icon in icons { style.setImage(cartographyIcon(icon), forName: "cartography-icon-\(icon)") }
     }
 
@@ -1432,6 +1763,62 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                 ctx.drawPath(using: .fillStroke)
             }
             switch icon {
+            case "shield-us":
+                let shield = CGMutablePath()
+                shield.move(to: CGPoint(x: 1.4, y: 6.5))
+                shield.addLine(to: CGPoint(x: 4, y: 3.4))
+                shield.addQuadCurve(to: CGPoint(x: 12, y: 3.4), control: CGPoint(x: 8, y: 5.9))
+                shield.addQuadCurve(to: CGPoint(x: 20, y: 3.4), control: CGPoint(x: 16, y: 5.9))
+                shield.addLine(to: CGPoint(x: 22.6, y: 6.5))
+                shield.addCurve(to: CGPoint(x: 16.3, y: 19.9), control1: CGPoint(x: 18.4, y: 11.5),
+                                control2: CGPoint(x: 27.2, y: 17.8))
+                shield.addQuadCurve(to: CGPoint(x: 12, y: 22.5), control: CGPoint(x: 13.6, y: 20.5))
+                shield.addQuadCurve(to: CGPoint(x: 7.7, y: 19.9), control: CGPoint(x: 10.4, y: 20.5))
+                shield.addCurve(to: CGPoint(x: 1.4, y: 6.5), control1: CGPoint(x: -3.2, y: 17.8),
+                                control2: CGPoint(x: 5.6, y: 11.5))
+                shield.closeSubpath()
+                ctx.setFillColor(UIColor.white.cgColor)
+                ctx.setStrokeColor(ink)
+                ctx.setLineWidth(1.4)
+                ctx.addPath(shield)
+                ctx.drawPath(using: .fillStroke)
+            case "shield-interstate":
+                let shield = CGMutablePath()
+                shield.move(to: CGPoint(x: 1.4, y: 4.2))
+                shield.addLine(to: CGPoint(x: 4.7, y: 2.5))
+                shield.addQuadCurve(to: CGPoint(x: 12, y: 2.5), control: CGPoint(x: 8.3, y: 4.3))
+                shield.addQuadCurve(to: CGPoint(x: 19.3, y: 2.5), control: CGPoint(x: 15.7, y: 4.3))
+                shield.addLine(to: CGPoint(x: 22.6, y: 4.2))
+                shield.addCurve(to: CGPoint(x: 12, y: 22.3), control1: CGPoint(x: 22.6, y: 14),
+                                control2: CGPoint(x: 19.3, y: 19.6))
+                shield.addCurve(to: CGPoint(x: 1.4, y: 4.2), control1: CGPoint(x: 4.7, y: 19.6),
+                                control2: CGPoint(x: 1.4, y: 14))
+                shield.closeSubpath()
+                ctx.setFillColor(UIColor(red: 22/255, green: 67/255, blue: 130/255, alpha: 1).cgColor)
+                ctx.addPath(shield)
+                ctx.fillPath()
+                ctx.saveGState()
+                ctx.addPath(shield)
+                ctx.clip()
+                ctx.setFillColor(UIColor(red: 184/255, green: 37/255, blue: 56/255, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 8.9))
+                ctx.setStrokeColor(UIColor.white.cgColor)
+                ctx.setLineWidth(1.2)
+                ctx.move(to: CGPoint(x: 0, y: 8.9))
+                ctx.addLine(to: CGPoint(x: 24, y: 8.9))
+                ctx.strokePath()
+                ctx.restoreGState()
+                ctx.setStrokeColor(UIColor.white.cgColor)
+                ctx.setLineWidth(1.2)
+                ctx.addPath(shield)
+                ctx.strokePath()
+            case "shield-state":
+                ctx.setFillColor(UIColor.white.cgColor)
+                ctx.setStrokeColor(ink)
+                ctx.setLineWidth(1.5)
+                ctx.addPath(CGPath(roundedRect: CGRect(x: 1.4, y: 4.5, width: 21.2, height: 15),
+                                   cornerWidth: 4, cornerHeight: 4, transform: nil))
+                ctx.drawPath(using: .fillStroke)
             case "peak", "campsite":
                 path([(4, 18), (12, 5), (20, 18)], filled: true)
                 path(icon == "peak" ? [(9, 12), (12, 9), (15, 12)] : [(12, 17), (12, 10)], onFill: true)
@@ -1496,7 +1883,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                     "transport-labels-ref-trails", "transportation-trail"]),
         ("roads", ["road-", "transport-labels-major-roads", "transport-labels-minor-roads",
                    "transportation-road", "transportation-labels", "transportation-tunnels"]),
-        ("peaks", ["peak-symbols", "place-labels-peaks"]),
+        ("peaks", ["peak-symbols", "peak-ranked", "place-labels-peaks"]),
         ("facilities", ["poi-icons", "place-labels-services", "place-labels-springs"]),
         ("boundaries", ["boundary-"]),
         ("places", ["place-labels", "town-range-labels"]),
@@ -1505,7 +1892,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     private static let mapLabelPrefixes = ["place-labels", "water-area-labels", "water-line-labels",
                                            "transport-labels", "transportation-labels", "road-labels",
-                                           "trail-labels", "boundary-cartography-labels", "peak-symbols",
+                                           "trail-labels", "boundary-cartography-labels", "peak-symbols", "peak-ranked",
                                            "poi-icons", "town-range-labels", "contour-labels"]
 
     func setMapLayers(labels: Bool, contours: Bool, groups: [String: Bool] = [:]) {
@@ -1538,12 +1925,50 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         guard let style else { needsOverlay = true; return }
         needsOverlay = false
         Self.registerPinIcons(on: style)
+        Self.registerDirectionChevron(on: style)
         setMapLayers(labels: labelsVisible, contours: contoursVisible, groups: mapLayerGroups)
         if let data = Self.geoJSON(routeSegments: routeSegments, pins: routePins, cursor: cursorCoordinate),
+           data != lastOverlayData,
            let shape = try? MLNShape(data: data, encoding: String.Encoding.utf8.rawValue) {
             (style.source(withIdentifier: "route") as? MLNShapeSource)?.shape = shape
             (style.source(withIdentifier: "pins") as? MLNShapeSource)?.shape = shape
+            lastOverlayData = data
         }
+        if let data = Self.directionGeoJSON(routeSegments: routeSegments, pins: routePins,
+                                            selectedPoint: selectedPointCoordinate,
+                                            selectedPin: selectedPinCoordinate),
+           data != lastDirectionData,
+           let shape = try? MLNShape(data: data, encoding: String.Encoding.utf8.rawValue) {
+            (style.source(withIdentifier: "directions") as? MLNShapeSource)?.shape = shape
+            lastDirectionData = data
+        }
+    }
+
+    private static func directionGeoJSON(routeSegments: [CanvasRouteSegment], pins: [CanvasMapPin],
+                                         selectedPoint: [Double]?, selectedPin: [Double]?) -> Data? {
+        var protected = pins.map(\.coordinates)
+        for coordinate in [selectedPoint, selectedPin] {
+            if let coordinate { protected.append(coordinate) }
+        }
+        let anchors = CanvasRouteDirectionAdapter.anchors(segments: routeSegments,
+                                                          additionalProtectedCoordinates: protected)
+        let features: [[String: Any]] = anchors.map { anchor in
+            [
+                "type": "Feature",
+                "properties": ["bearing": anchor.bearing, "color": anchor.color,
+                               "visibilityTier": anchor.sequenceIndex.isMultiple(of: 27) ? 0
+                                : anchor.sequenceIndex.isMultiple(of: 9) ? 1
+                                : anchor.sequenceIndex.isMultiple(of: 3) ? 2 : 3,
+                               "retraced": anchor.isSharedOpposedCorridor,
+                               "sharedCorridor": anchor.isSharedOpposedCorridor,
+                               "corridorIndex": anchor.corridorIndex ?? -1,
+                               "lateralOffsetMeters": anchor.lateralOffsetMeters,
+                               "distanceAlongRunMeters": anchor.distanceAlongRunMeters],
+                "geometry": ["type": "Point", "coordinates": anchor.coordinate]
+            ]
+        }
+        return try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features],
+                                           options: [.sortedKeys])
     }
 
     private static func geoJSON(routeSegments: [CanvasRouteSegment], pins: [CanvasMapPin], cursor: [Double]?) -> Data? {
@@ -1582,7 +2007,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                 "geometry": ["type": "Point", "coordinates": cursor]
             ])
         }
-        return try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features])
+        return try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features],
+                                           options: [.sortedKeys])
     }
 
     @objc private func handleMarkerTap(_ gesture: UITapGestureRecognizer) {
@@ -1622,8 +2048,14 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     func mapView(_: MLNMapView, didFinishLoading loadedStyle: MLNStyle) {
         Self.registerPinIcons(on: loadedStyle)
+        Self.registerDirectionChevron(on: loadedStyle)
         Self.registerCartographyImages(on: loadedStyle)
         regionalCartography?.attach(to: loadedStyle)
+        // A reloaded style contains fresh empty GeoJSON sources; cached equality
+        // must not suppress the first post-reload overlay install.
+        lastOverlayData = nil
+        lastDirectionData = nil
+        applyElevationUnit()
         applyOverlay()
         fitRegionIfNeeded()
         publish()
@@ -1645,7 +2077,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             ne: CLLocationCoordinate2D(latitude: bounds.north, longitude: bounds.east))
         let camera = cameraThatFitsCoordinateBounds(
             coordinates, edgePadding: UIEdgeInsets(top: 84, left: 48, bottom: 260, right: 48))
-        setCamera(camera, animated: animated)
+        setCamera(cameraEnforcingPitchPolicy(camera), animated: animated)
         // cameraThatFits can land below the archive's minzoom (blank map) —
         // nudge the camera back up to the native floor.
         if zoomLevel < minZoomLevel {
@@ -1733,8 +2165,12 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             ($0.identifier.hasPrefix("path-") && !$0.identifier.hasSuffix("-casing")) ||
                 $0.identifier == "transportation-trails"
         }.reduce(0) { $0 + qaVisibleFeatureCount($1.identifier) } ?? 0
-        setQaStatus(String(format: "ready %.6f %.6f %.2f %d %d %d", locale: Locale(identifier: "en_US_POSIX"),
-                           center.latitude, center.longitude, zoomLevel, regularCount, indexCount, trailCount))
+        // Query the rendered symbol layer rather than the backing GeoJSON source:
+        // hidden, zoom-gated, or not-yet-rendered direction features must not count.
+        let directionArrowCount = qaVisibleFeatureCount("route-direction-arrows")
+        setQaStatus(String(format: "ready %.6f %.6f %.2f %d %d %d %d", locale: Locale(identifier: "en_US_POSIX"),
+                           center.latitude, center.longitude, zoomLevel, regularCount, indexCount, trailCount,
+                           directionArrowCount))
     }
 #endif
 
@@ -1813,7 +2249,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         // zoom out enough to fit.
         let previousMaximum = maximumZoomLevel
         maximumZoomLevel = min(previousMaximum, maxZoomForTwoThousandFootScale(at: (south + north) / 2))
-        setCamera(fitted, animated: true)
+        setCamera(cameraEnforcingPitchPolicy(fitted), animated: true)
         maximumZoomLevel = previousMaximum
     }
 
@@ -1865,6 +2301,10 @@ struct TileMapSurface: UIViewRepresentable {
     var contoursVisible = false
     var layerGroups: [String: Bool] = [:]
     var regionBounds: (west: Double, south: Double, east: Double, north: Double)? = nil
+    /// Create integrates `.flat`; the unrestricted default keeps every existing
+    /// Navigate/native-fallback call site source-compatible and pitch-capable.
+    var pitchPolicy: TileMapPitchPolicy = .unrestricted
+    var elevationUnit: DisplayElevationUnit = .feet
     let location: CLLocation?
     let commands: CanvasCommands
     let state: ViewportState?
@@ -1882,17 +2322,18 @@ struct TileMapSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let variant = styleVariant ?? RegionMapRegistry.styleVariant(forPMTiles: pmtilesURL)
         let region = RegionMapRegistry.all.first { $0.pmtilesURL == pmtilesURL }
-        let cartographyRegion: String?
-        switch region?.regionID {
-        case "tahoe-desolation": cartographyRegion = "tahoe"
-        case "glacier-national-park": cartographyRegion = "glacier"
-        default: cartographyRegion = nil
-        }
-        let data = cartographyRegion.map { TileMapCartography.load(adjacentTo: pmtilesURL, region: $0) }
+        let data = region?.cartographyURL.map { TileMapCartography.load($0) }
         let view = TileMapView(styleJSON: TileMapStyle.json(pmtilesURL: pmtilesURL, terrainURL: terrainURL,
                                                            contoursURL: contoursURL, variant: variant,
-                                                           regionalCartography: cartographyRegion != nil,
-                                                           cartography: data, coverageBounds: regionBounds ?? region?.coverageBounds))
+                                                           tileSchema: region?.resolvedTileSchema,
+                                                           relief: region?.resolvedRelief,
+                                                           attribution: region?.resolvedAttribution,
+                                                           packName: region?.name,
+                                                           regionalCartography: region != nil,
+                                                           cartography: data, coverageBounds: regionBounds ?? region?.coverageBounds,
+                                                           footprint: region?.footprint,
+                                                           elevationUnit: elevationUnit),
+                               pitchPolicy: pitchPolicy, elevationUnit: elevationUnit)
         view.regionalCartography = data
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove
@@ -1916,6 +2357,8 @@ struct TileMapSurface: UIViewRepresentable {
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove
         view.onCenterChanged = onCenterChanged
+        if view.pitchPolicy != pitchPolicy { view.pitchPolicy = pitchPolicy }
+        if view.elevationUnit != elevationUnit { view.elevationUnit = elevationUnit }
         view.setMapLayers(labels: labelsVisible, contours: contoursVisible, groups: layerGroups)
         view.setOverlay(routeSegments: routeSegments, pins: routePins, cursor: cursorCoordinate, onMapTap: onMapTap, onChange: onChange)
         view.setSelection(point: selectedPointCoordinate, pin: selectedPinCoordinate)

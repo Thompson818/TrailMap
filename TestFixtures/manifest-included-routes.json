@@ -17,7 +17,7 @@
       "regionID": "tahoe-desolation",
       "required": false,
       "schemaVersion": 2,
-      "sha256": "8241f6946a7c47e287de5c7aeaf68a7e9e61bbabe1f0c30016f954945f28f6a5"
+      "sha256": "d251ba04848c809799528105ad840043706511ff38aa8d7a79f3dd9c6bb1b352"
     }
   ],
   "name": "Fixture Tahoe Routes",

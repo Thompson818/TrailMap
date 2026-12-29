@@ -1,1 +1,1 @@
-{"bounds":[-120.455,38.71,-119.915,39.15],"cellDegrees":0.001,"components":["basemap","contours","coverage","map","routing","search","terrain","terrainTiles"],"regionID":"tahoe-desolation","revision":"dev-20261226-create-water-v3","schemaVersion":1}
+{"bounds":[-120.455,38.71,-119.915,39.15],"cellDegrees":0.001,"components":["basemap","cartography","contours","coverage","includedRoutes","map","routing","search","terrain","terrainTiles"],"regionID":"tahoe-desolation","revision":"dev-20261228-cartography-v6-included-routes-50-01","schemaVersion":1}

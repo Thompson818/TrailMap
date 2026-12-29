@@ -52,6 +52,13 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
     @State private var createMapID: UUID?
     @State private var editingRoute: TrailRoute?
     @State private var navigationFrameRequest: NavigationFrameRequest?
+
+    init() {
+        // Seed the two independent unit preferences from the legacy metric
+        // switch exactly once before any SwiftUI view reads them.
+        DisplayUnits.migrateLegacyMetricScaleIfNeeded()
+    }
+
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
@@ -65,7 +72,8 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
                                   } else {
                                       library.delete(map)
                                   }
-                              })
+                              },
+                              packStore: packStore)
                     .tabItem { Label("Library", systemImage: "books.vertical") }
                     .tag(AppTab.library)
                 Group {
@@ -138,6 +146,7 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
                     library.syncInstalledPacks(packStore.packs)
                     library.registerBundledTahoe()
                     library.registerBundledGlacier()
+                    library.registerBundledYosemite()
                     library.scanImportFolder()
                     #if DEBUG
                     // Debug/screenshot harness: `-debug-region <regionID>` opens the
@@ -233,51 +242,154 @@ private struct NavigationRouteChoice: Identifiable, Equatable {
     let includedRoute: IncludedRouteSummary?
 }
 
-private enum RouteDistanceFilter: String, CaseIterable, Identifiable {
-    case any = "Any distance", short = "Under 5 km", medium = "5–15 km", long = "Over 15 km"
-    var id: String { rawValue }
-    func includes(_ value: Double?) -> Bool {
-        guard self != .any else { return true }
-        guard let value else { return false }
-        switch self { case .any: return true; case .short: return value < 5_000; case .medium: return (5_000...15_000).contains(value); case .long: return value > 15_000 }
-    }
+private enum RoutePickerSort: String, CaseIterable, Identifiable {
+    case name = "Name"
+    case shortest = "Shortest"
+    case longest = "Longest"
+    case leastGain = "Least elevation gain"
+    case mostGain = "Most elevation gain"
+    var id: Self { self }
 }
 
-private enum RouteGainFilter: String, CaseIterable, Identifiable {
-    case any = "Any gain", low = "Under 300 m", medium = "300–800 m", high = "Over 800 m"
-    var id: String { rawValue }
-    func includes(_ value: Double?) -> Bool {
-        guard self != .any else { return true }
-        guard let value else { return false }
-        switch self { case .any: return true; case .low: return value < 300; case .medium: return (300...800).contains(value); case .high: return value > 800 }
-    }
-}
-
-/// A compact searchable route list. Only trustworthy package metadata is
-/// filterable; difficulty and area remain absent until packages source them.
+/// A compact searchable route list. Sorts trustworthy route metrics
+/// without excluding routes with missing values.
 private struct NavigationRoutePickerSheet: View {
     let routes: [NavigationRouteChoice]
     let selectedRouteID: String?
+    let showsCustomContent: Bool
     let onSelect: (NavigationRouteChoice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
+    @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
     @State private var search = ""
-    @State private var distanceFilter = RouteDistanceFilter.any
-    @State private var gainFilter = RouteGainFilter.any
+    @State private var sort = RoutePickerSort.name
+    @State private var customOnly = false
 
-    private var filteredRoutes: [NavigationRouteChoice] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return routes.filter {
-            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
-                && distanceFilter.includes($0.distanceMeters)
-                && gainFilter.includes($0.gainMeters)
+    private var displayUnits: DisplayUnits {
+        DisplayUnits(distance: DisplayDistanceUnit(rawValue: distanceUnitRaw) ?? DisplayUnits.fallback.distance,
+                     elevation: DisplayElevationUnit(rawValue: elevationUnitRaw) ?? DisplayUnits.fallback.elevation)
+    }
+
+    private func ordered(_ input: [NavigationRouteChoice]) -> [NavigationRouteChoice] {
+        input.sorted { a, b in
+            switch sort {
+            case .name:
+                let order = a.name.localizedCaseInsensitiveCompare(b.name)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            case .shortest, .longest:
+                return compareMetric(a.distanceMeters, b.distanceMeters, ascending: sort == .shortest, a: a, b: b)
+            case .leastGain, .mostGain:
+                return compareMetric(a.gainMeters, b.gainMeters, ascending: sort == .leastGain, a: a, b: b)
+            }
         }
+    }
+
+    /// Finite nonnegative metrics order ascending or descending; missing values
+    /// always sort last in both directions, then name and id break ties.
+    private func compareMetric(_ aValue: Double?, _ bValue: Double?, ascending: Bool,
+                               a: NavigationRouteChoice, b: NavigationRouteChoice) -> Bool {
+        let aMetric = aValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let bMetric = bValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        if let aMetric, let bMetric, aMetric != bMetric {
+            return ascending ? aMetric < bMetric : aMetric > bMetric
+        }
+        if aMetric == nil, bMetric != nil { return false }
+        if aMetric != nil, bMetric == nil { return true }
+        let order = a.name.localizedCaseInsensitiveCompare(b.name)
+        return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+    }
+
+    private var customRoutes: [NavigationRouteChoice] {
+        ordered(routes.filter { $0.customRoute != nil })
+    }
+    private var includedRoutes: [NavigationRouteChoice] {
+        ordered(routes.filter { $0.includedRoute != nil })
+    }
+
+    private func passesFilters(_ route: NavigationRouteChoice) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || route.name.localizedCaseInsensitiveContains(query)
+    }
+
+    private var filteredCustomRoutes: [NavigationRouteChoice] {
+        customRoutes.filter(passesFilters)
+    }
+    private var filteredIncludedRoutes: [NavigationRouteChoice] {
+        customOnly ? [] : includedRoutes.filter(passesFilters)
+    }
+    private var hasVisibleRoutes: Bool {
+        !filteredCustomRoutes.isEmpty || !filteredIncludedRoutes.isEmpty
+    }
+    private var filtersAreDefault: Bool {
+        !customOnly
+    }
+
+    private func clearFilters() {
+        customOnly = false
     }
 
     private func metric(_ route: NavigationRouteChoice) -> String? {
         var values: [String] = []
-        if let distance = route.distanceMeters { values.append(String(format: "%.1f km", distance / 1000)) }
-        if let gain = route.gainMeters { values.append("+\(Int(gain.rounded()).formatted()) m") }
+        if let distance = route.distanceMeters {
+            values.append(displayUnits.routeDistanceSummary(meters: distance))
+        }
+        if let gain = route.gainMeters {
+            values.append(displayUnits.routeGainSummary(meters: gain))
+        }
         return values.isEmpty ? nil : values.joined(separator: " · ")
+    }
+
+    private func row(_ route: NavigationRouteChoice) -> some View {
+        Button {
+            onSelect(route)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: route.includedRoute == nil ? "point.topleft.down.to.point.bottomright.curvepath" : "map.fill")
+                    .foregroundStyle(Palette.orange).frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(route.name).font(.body.weight(.medium)).lineLimit(1)
+                    if let metric = metric(route) {
+                        Text(metric + " · " + (route.includedRoute == nil ? "Custom" : "Included"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(route.includedRoute == nil ? "Custom" : "Included")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                if route.id == selectedRouteID {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.orange)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(route.name)
+        .accessibilityValue(route.id == selectedRouteID ? "Selected" : "")
+        .accessibilityIdentifier("navigate.route.\(route.id)")
+        .accessibilityAddTraits(route.id == selectedRouteID ? .isSelected : [])
+    }
+
+    @ViewBuilder private var routeSections: some View {
+        if showsCustomContent && (!filteredCustomRoutes.isEmpty || customRoutes.isEmpty) {
+            Section {
+                if filteredCustomRoutes.isEmpty {
+                    Text(customRoutes.isEmpty ? "No custom routes on this map" : "No custom routes match")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
+                } else {
+                    ForEach(filteredCustomRoutes) { row($0) }
+                }
+            } header: {
+                Text("Custom Routes")
+            }
+        }
+        if !filteredIncludedRoutes.isEmpty {
+            Section("Included Routes") {
+                ForEach(filteredIncludedRoutes) { row($0) }
+            }
+        }
     }
 
     var body: some View {
@@ -286,29 +398,28 @@ private struct NavigationRoutePickerSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Menu {
-                            Picker("Distance", selection: $distanceFilter) {
-                                ForEach(RouteDistanceFilter.allCases) { Text($0.rawValue).tag($0) }
+                            Picker("Sort", selection: $sort) {
+                                ForEach(RoutePickerSort.allCases) { Text($0.rawValue).tag($0) }
                             }
                         } label: {
-                            Label(distanceFilter == .any ? "Distance" : distanceFilter.rawValue,
-                                  systemImage: "arrow.left.and.right")
+                            Label(sort == .name ? "Sort" : sort.rawValue, systemImage: "arrow.up.arrow.down")
                         }
                         .buttonStyle(.bordered)
-                        .accessibilityIdentifier("navigate.distanceFilter")
+                        .accessibilityIdentifier("navigate.routeSort")
 
-                        Menu {
-                            Picker("Elevation gain", selection: $gainFilter) {
-                                ForEach(RouteGainFilter.allCases) { Text($0.rawValue).tag($0) }
+                        if showsCustomContent {
+                            Button { customOnly.toggle() } label: {
+                                Label("Custom only", systemImage: customOnly ? "checkmark.circle.fill" : "circle")
                             }
-                        } label: {
-                            Label(gainFilter == .any ? "Elevation gain" : gainFilter.rawValue,
-                                  systemImage: "mountain.2")
+                            .buttonStyle(.bordered)
+                            .tint(customOnly ? Palette.orange : .secondary)
+                            .accessibilityValue(customOnly ? "On" : "Off")
+                            .accessibilityHint("Shows only routes you created on this map")
+                            .accessibilityIdentifier("navigate.customOnlyFilter")
                         }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("navigate.gainFilter")
 
-                        if distanceFilter != .any || gainFilter != .any {
-                            Button("Clear") { distanceFilter = .any; gainFilter = .any }
+                        if !filtersAreDefault {
+                            Button("Clear", action: clearFilters)
                                 .buttonStyle(.bordered)
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 10)
@@ -318,40 +429,20 @@ private struct NavigationRoutePickerSheet: View {
                     if routes.isEmpty {
                         ContentUnavailableView("No routes on this map", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                                                description: Text("Custom and included routes will appear here."))
-                    } else if filteredRoutes.isEmpty {
-                        ContentUnavailableView("No matching routes", systemImage: "magnifyingglass",
-                                               description: Text("Try a different search or clear a filter."))
+                    } else if !hasVisibleRoutes {
+                        if customOnly && customRoutes.isEmpty {
+                            ContentUnavailableView("No custom routes on this map", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                                                   description: Text("Create a route on this map or turn off Custom only."))
+                        } else if customOnly {
+                            ContentUnavailableView("No matching custom routes", systemImage: "magnifyingglass",
+                                                   description: Text("Try a different search or clear a filter."))
+                        } else {
+                            ContentUnavailableView("No matching routes", systemImage: "magnifyingglass",
+                                                   description: Text("Try a different search or clear a filter."))
+                        }
                     } else {
-                        List(filteredRoutes) { route in
-                            Button {
-                                onSelect(route)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: route.includedRoute == nil ? "point.topleft.down.to.point.bottomright.curvepath" : "map.fill")
-                                        .foregroundStyle(Palette.orange).frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(route.name).font(.body.weight(.medium)).lineLimit(1)
-                                        if let metric = metric(route) {
-                                            Text(metric + " · " + (route.includedRoute == nil ? "Custom" : "Included"))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        } else {
-                                            Text(route.includedRoute == nil ? "Custom" : "Included")
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer(minLength: 8)
-                                    if route.id == selectedRouteID {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.orange)
-                                    }
-                                }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(route.name)
-                            .accessibilityValue(route.id == selectedRouteID ? "Selected" : "")
-                            .accessibilityIdentifier("navigate.route.\(route.id)")
-                            .accessibilityAddTraits(route.id == selectedRouteID ? .isSelected : [])
-                        }.listStyle(.plain)
+                        List { routeSections }
+                            .listStyle(.plain)
                     }
                 }
             }
@@ -363,6 +454,10 @@ private struct NavigationRoutePickerSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("navigate.routePickerSheet")
+        .onAppear {
+            // Custom-only is deliberately scoped to each picker presentation.
+            customOnly = false
+        }
     }
 }
 private struct MapCreationScreen: View {
@@ -385,7 +480,7 @@ private struct MapCreationScreen: View {
                         ForEach(library.sortedMaps.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { map in
                             Button { openMap(map) } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: "map.fill")
+                                    RegionIconLookup.decorativeIcon(forRegionID: map.regionID, pointSize: 22)
                                         .foregroundStyle(Palette.orange)
                                         .frame(width: 40, height: 40)
                                         .background(Palette.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -428,7 +523,8 @@ private struct NavigateScreen: View {
 private struct SettingsScreen: View {
     @EnvironmentObject private var library: MapLibrary
     @ObservedObject var packStore: OfflinePackStore
-    @AppStorage("metricScale") private var metric = false
+    @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
+    @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
     private var versionBuild: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
@@ -438,11 +534,21 @@ private struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Units") {
-                    Picker("Distance and elevation", selection: $metric) {
-                        Text("Imperial · mi / ft").tag(false)
-                        Text("Metric · km / m").tag(true)
+                Section {
+                    Picker("Distance", selection: $distanceUnitRaw) {
+                        Text("Miles (mi)").tag(DisplayDistanceUnit.miles.rawValue)
+                        Text("Kilometers (km)").tag(DisplayDistanceUnit.kilometers.rawValue)
                     }
+                    .accessibilityIdentifier("settings.distanceUnit")
+                    Picker("Elevation", selection: $elevationUnitRaw) {
+                        Text("Feet (ft)").tag(DisplayElevationUnit.feet.rawValue)
+                        Text("Meters (m)").tag(DisplayElevationUnit.meters.rawValue)
+                    }
+                    .accessibilityIdentifier("settings.elevationUnit")
+                } header: {
+                    Text("Units")
+                } footer: {
+                    Text("Distance and elevation units are independent. Routes remain stored in metric measurements.")
                 }
                 Section("About") {
                     LabeledContent("App", value: "TrailMap")
@@ -454,6 +560,22 @@ private struct SettingsScreen: View {
                     } label: {
                         Label("Storage used", systemImage: "internaldrive")
                     }
+                }
+                Section("Maps") {
+                    NavigationLink {
+                        MapRepositoriesScreen()
+                    } label: {
+                        Label("Map Repositories", systemImage: "shippingbox")
+                    }
+                    .accessibilityIdentifier("settings.mapRepositories")
+                }
+                Section("Diagnostics") {
+                    NavigationLink {
+                        BatteryTestDiagnosticsView()
+                    } label: {
+                        Label("Battery Test", systemImage: "battery.100.bolt")
+                    }
+                    .accessibilityHint("Runs a short offline map workload and stores results on this phone")
                 }
                 Section {
                     NavigationLink {
@@ -500,6 +622,7 @@ private struct DataSourcesScreen: View {
                                  attribution: "© OpenStreetMap contributors",
                                  detail: "OpenStreetMap data is available under the Open Database License (ODbL).")
                 Link("OpenStreetMap copyright and license", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                    .accessibilityIdentifier("settings.attribution.osm")
                 SourceLicenseRow(title: "Elevation",
                                  attribution: "USGS 3DEP / Mapzen Terrarium",
                                  detail: "Terrain elevation and contour derivation.")
@@ -530,133 +653,240 @@ private struct StorageUsageScreen: View {
     @EnvironmentObject private var library: MapLibrary
     @ObservedObject var packStore: OfflinePackStore
     @State private var pendingDelete: StorageDeleteTarget?
+    @State private var snapshot: StorageSnapshot?
+    @State private var storageRefreshToken = 0
+    @State private var routeOwnershipSignature = ""
 
     private enum StorageDeleteTarget: Identifiable {
-        case map(MapRecord), route(TrailRoute), pack(InstalledRegionPack)
+        case map(MapRecord), pack(InstalledRegionPack)
         var id: String {
             switch self {
             case .map(let value): "map-\(value.id)"
-            case .route(let value): "route-\(value.id)"
             case .pack(let value): "pack-\(value.id)"
             }
         }
         var title: String {
             switch self {
             case .map(let value): value.name
-            case .route(let value): value.name
             case .pack(let value): value.name
             }
         }
         var kind: String {
-            switch self { case .map: "offline map"; case .route: "saved route"; case .pack: "region pack" }
+            switch self { case .map: "offline map"; case .pack: "installed region data" }
         }
     }
 
-    private var packRoot: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TrailMap/Packs", isDirectory: true)
+    private var ownerRows: [StorageSnapshot.Row] {
+        (snapshot?.rows.filter { $0.kind == .region || $0.kind == .importedMap } ?? [])
+            .sorted { $0.bytes == $1.bytes ? $0.id < $1.id : $0.bytes > $1.bytes }
     }
-    private var routeBytes: Int64 {
-        library.routes.reduce(0) { $0 + StorageReport.size(of: $1) }
+    private var aggregateRows: [StorageSnapshot.Row] {
+        snapshot?.rows.filter { $0.kind == .unassignedRoutes || $0.kind == .sharedRouteStore } ?? []
     }
-    private var totalBytes: Int64 {
-        library.maps.reduce(0) { $0 + StorageReport.size(of: library.url($1)) }
-        + packStore.packs.reduce(0) { $0 + StorageReport.size(of: packRoot.appendingPathComponent($1.id, isDirectory: true)) }
-        + routeBytes
+
+    private func formattedBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func removableTarget(for row: StorageSnapshot.Row) -> StorageDeleteTarget? {
+        switch row.kind {
+        case .importedMap:
+            guard let raw = row.id.split(separator: ":").last,
+                  let id = UUID(uuidString: String(raw)),
+                  let map = library.maps.first(where: { $0.id == id }) else { return nil }
+            return .map(map)
+        case .region:
+            guard let regionID = row.regionID,
+                  let pack = packStore.packs.first(where: { $0.id == regionID }) else { return nil }
+            return .pack(pack)
+        case .unassignedRoutes, .sharedRouteStore:
+            return nil
+        }
+    }
+
+    private func removalAction(for row: StorageSnapshot.Row) -> (() -> Void)? {
+        guard let target = removableTarget(for: row) else { return nil }
+        return { pendingDelete = target }
+    }
+
+    private func confirmRemoval(_ target: StorageDeleteTarget) {
+        switch target {
+        case .map(let map): library.delete(map)
+        case .pack(let pack): packStore.remove(pack)
+        }
+        pendingDelete = nil
+    }
+
+    private func removalExplanation(for target: StorageDeleteTarget) -> String {
+        switch target {
+        case .map:
+            "The map will be removed. Any saved routes will remain in your library and show that their map is unavailable."
+        case .pack:
+            "Downloaded region data will be removed. Embedded bundled data, when present, remains on this device."
+        }
+    }
+
+    private func inlineRemovalConfirmation(for target: StorageDeleteTarget) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Remove \(target.title)?")
+                .font(.subheadline.weight(.semibold))
+            Text(removalExplanation(for: target))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Cancel", role: .cancel) { pendingDelete = nil }
+                Spacer()
+                Button("Remove \(target.kind)", role: .destructive) { confirmRemoval(target) }
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func detail(for row: StorageSnapshot.Row) -> String {
+        var parts: [String] = []
+        switch row.kind {
+        case .region:
+            parts.append("Region map and layers")
+            var provenance: [String] = []
+            if let bundled = row.bundledBytes { provenance.append("embedded \(formattedBytes(bundled))") }
+            if let installed = row.installedBytes { provenance.append("installed \(formattedBytes(installed))") }
+            if !provenance.isEmpty { parts.append(provenance.joined(separator: " · ")) }
+            parts.append("includes any owned route files")
+        case .importedMap:
+            parts.append("Imported map")
+            parts.append("includes any owned route files")
+        case .unassignedRoutes:
+            parts.append("Saved routes without one safe owner")
+        case .sharedRouteStore:
+            parts.append("Shared route index and legacy store data")
+        }
+        if row.isPartial { parts.append("partial inventory") }
+        if row.usesLogicalSizeFallback { parts.append("logical sizes where allocation is unavailable") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var ownershipSignature: String {
+        library.routes.map { route in
+            "\(route.id)=\(library.ownerMap(for: route)?.id.uuidString ?? "unassigned")"
+        }.joined(separator: "|")
     }
 
     var body: some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("TrailMap storage").font(.headline)
-                        Spacer()
-                        Text(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
-                            .font(.title3.weight(.semibold)).monospacedDigit()
+                if let snapshot {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Offline maps and route storage").font(.headline)
+                            Spacer()
+                            Text(formattedBytes(snapshot.totalBytes))
+                                .font(.title3.weight(.semibold)).monospacedDigit()
+                        }
+                        if snapshot.isPartial {
+                            Label("Some managed files could not be read; this total is partial.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                        if snapshot.usesLogicalSizeFallback {
+                            Text("Logical file sizes are used only where allocated size is unavailable.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("Allocated regular files in managed map and route stores. App binaries, generic caches, and APFS shared extents are outside this scoped total.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(.vertical, 5)
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Calculating offline map and route storage…")
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ProgressView(value: Double(totalBytes), total: Double(max(totalBytes, 1)))
-                        .tint(Palette.orange)
-                    Text("Maps, region data, and saved routes stored on this device.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .combine)
+                }
             }
-            if !library.maps.isEmpty {
-                Section("Offline maps") {
-                    ForEach(library.maps.sorted { StorageReport.size(of: library.url($0)) > StorageReport.size(of: library.url($1)) }) { map in
-                        StorageRow(name: map.name, detail: "Offline map",
-                                   bytes: StorageReport.size(of: library.url(map)), total: totalBytes) {
-                            pendingDelete = .map(map)
+
+            if let snapshot {
+                if !ownerRows.isEmpty {
+                    Section("Offline maps") {
+                        ForEach(ownerRows) { row in
+                            VStack(alignment: .leading, spacing: 6) {
+                                StorageRow(name: row.name, detail: nil,
+                                           bytes: row.bytes)
+                                if let target = removableTarget(for: row), pendingDelete?.id == target.id {
+                                    inlineRemovalConfirmation(for: target)
+                                }
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if let remove = removalAction(for: row) {
+                                    Button(action: remove) { Label("Remove", systemImage: "trash") }
+                                        .tint(.red)
+                                }
+                            }
+                            .accessibilityActions {
+                                if removalAction(for: row) != nil {
+                                    Button("Request removal") { pendingDelete = removableTarget(for: row) }
+                                }
+                            }
                         }
                     }
                 }
-            }
-            if !packStore.packs.isEmpty {
-                Section("Region data and layers") {
-                    ForEach(packStore.packs.sorted { StorageReport.size(of: packRoot.appendingPathComponent($0.id, isDirectory: true)) > StorageReport.size(of: packRoot.appendingPathComponent($1.id, isDirectory: true)) }) { pack in
-                        StorageRow(name: pack.name, detail: "Map layers · revision \(pack.revision)",
-                                   bytes: StorageReport.size(of: packRoot.appendingPathComponent(pack.id, isDirectory: true)), total: totalBytes) {
-                            pendingDelete = .pack(pack)
+                if !aggregateRows.isEmpty {
+                    Section("Route storage") {
+                        ForEach(aggregateRows) { row in
+                            StorageRow(name: row.name, detail: detail(for: row),
+                                       bytes: row.bytes)
                         }
                     }
                 }
-            }
-            if !library.routes.isEmpty {
-                Section("Saved routes") {
-                    ForEach(library.routes.sorted { StorageReport.size(of: $0) > StorageReport.size(of: $1) }) { route in
-                        StorageRow(name: route.name, detail: "Saved route", bytes: StorageReport.size(of: route), total: totalBytes) {
-                            pendingDelete = .route(route)
-                        }
-                    }
+                if snapshot.rows.isEmpty {
+                    ContentUnavailableView("No TrailMap data", systemImage: "internaldrive",
+                                           description: Text("Installed maps and saved routes will appear here."))
+                        .listRowBackground(Color.clear)
                 }
-            }
-            if library.maps.isEmpty && packStore.packs.isEmpty && library.routes.isEmpty {
-                ContentUnavailableView("No TrailMap data", systemImage: "internaldrive",
-                                       description: Text("Installed maps and saved routes will appear here."))
-                    .listRowBackground(Color.clear)
             }
         }
-        .navigationTitle("Storage")
+        .navigationTitle("Offline Maps and Route Storage")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Remove \(pendingDelete?.title ?? "item")?", isPresented: Binding(
-            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
-            Button("Remove \(pendingDelete?.kind ?? "item")", role: .destructive) {
-                switch pendingDelete {
-                case .map(let map): library.delete(map)
-                case .route(let route): library.deleteRoute(route)
-                case .pack(let pack): packStore.remove(pack)
-                case nil: break
-                }
-                pendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) { pendingDelete = nil }
-        } message: {
-            if case .map = pendingDelete {
-                Text("The map will be removed. Any saved routes will remain in your library and show that their map is unavailable.")
-            } else { Text("This removes the stored \(pendingDelete?.kind ?? "item") from this device.") }
+        .task(id: storageRefreshToken) {
+            let captured = await StorageSnapshot.capture(library: library, packStore: packStore)
+            guard !Task.isCancelled else { return }
+            snapshot = captured
+            routeOwnershipSignature = ownershipSignature
         }
+        .onReceive(library.$maps.dropFirst()) { _ in storageRefreshToken += 1 }
+        .onReceive(library.$routes.dropFirst()) { _ in storageRefreshToken += 1 }
+        .onReceive(packStore.$packs.dropFirst()) { _ in storageRefreshToken += 1 }
+        .onReceive(library.objectWillChange.debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)) { _ in
+            // Relinking does not necessarily replace the route array. Refresh only
+            // when ownership actually changed so location updates cannot trigger
+            // repeated recursive storage scans.
+            let signature = ownershipSignature
+            guard !signature.isEmpty, signature != routeOwnershipSignature else { return }
+            routeOwnershipSignature = signature
+            storageRefreshToken += 1
+        }
+
     }
 }
 
 private struct StorageRow: View {
     let name: String
-    let detail: String
+    let detail: String?
     let bytes: Int64
-    let total: Int64
-    let remove: () -> Void
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.body.weight(.medium)).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-                ProgressView(value: Double(bytes), total: Double(max(total, 1))).tint(Palette.orange)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 4)
             Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                 .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-        }
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive, action: remove) { Label("Remove", systemImage: "trash") }
         }
     }
 }
@@ -666,8 +896,8 @@ extension MapLibrary {
         let coordinates = routeCoordinates(for: route)
         func available(_ map: MapRecord) -> Bool {
             if let source = RegionMapRegistry.source(for: map.regionID) {
-                guard let url = source.pmtilesURL else { return false }
-                return FileManager.default.fileExists(atPath: url.path)
+                let declared = [source.pmtilesURL, source.pdfURL].compactMap { $0 }
+                return !declared.isEmpty && declared.contains { FileManager.default.fileExists(atPath: $0.path) }
             }
             return FileManager.default.fileExists(atPath: url(map).path)
         }
@@ -688,8 +918,10 @@ struct LibraryScreen: View {
     let editRoute: (TrailRoute) -> Void
     let navigateRoute: (TrailRoute) -> Bool
     let removeMap: (MapRecord) -> Void
+    @ObservedObject var packStore: OfflinePackStore
     @EnvironmentObject var library: MapLibrary
-    @AppStorage("metricScale") private var metric = false
+    @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
+    @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
     @State private var importing = false
     @State private var importingRoutes = false
     @State private var search = ""
@@ -704,8 +936,12 @@ struct LibraryScreen: View {
     @State private var expandedRouteGroups: Set<String> = []
     @State private var unassignedRoutesExpanded = false
     @State private var includedBrowserMap: MapRecord?
+    private var displayUnits: DisplayUnits {
+        DisplayUnits(distance: DisplayDistanceUnit(rawValue: distanceUnitRaw) ?? DisplayUnits.fallback.distance,
+                     elevation: DisplayElevationUnit(rawValue: elevationUnitRaw) ?? DisplayUnits.fallback.elevation)
+    }
     private func routesLinked(to map: MapRecord) -> [TrailRoute] {
-        library.routes.filter { library.linkedMap(for: $0)?.id == map.id }
+        library.routesOwned(by: map)
     }
     private func routeMatchesSearch(_ route: TrailRoute) -> Bool {
         search.isEmpty || route.name.localizedCaseInsensitiveContains(search)
@@ -722,48 +958,53 @@ struct LibraryScreen: View {
     private func routesFor(_ map: MapRecord) -> [TrailRoute] {
         routesLinked(to: map)
             .filter { search.isEmpty || map.name.localizedCaseInsensitiveContains(search) || routeMatchesSearch($0) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
-    /// Custom routes with no association or whose installed map/package is missing.
+    /// Custom routes with no safe single owner or whose explicitly linked map is missing.
     private var unassignedRoutes: [TrailRoute] {
-        library.routes
-            .filter { route in
-                guard let linked = library.linkedMap(for: route) else { return true }
-                return !library.maps.contains(where: { $0.id == linked.id })
-            }
+        library.unassignedCustomRoutes()
             .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
+    private var mapCountLabel: some View {
+        Text(library.maps.count == 1 ? "1 offline map" : "\(library.maps.count) offline maps")
+            .font(.caption).foregroundStyle(Palette.secondary)
+    }
+    /// Leaf rows carry a quiet dash where expandable rows show a chevron.
+    private var listDash: some View {
+        Text("-").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+            .accessibilityHidden(true)
+    }
+
     private func distanceLabel(_ meters: Double) -> String {
-        metric ? String(format: "%.1f km", meters / 1000) : String(format: "%.1f mi", meters / 1609.344)
+        displayUnits.routeDistanceSummary(meters: meters)
     }
     private func gainLabel(_ meters: Double) -> String {
-        let value = Int((metric ? meters : meters * 3.28084).rounded())
-        return "+\(value.formatted(.number)) \(metric ? "m" : "ft")"
+        displayUnits.routeGainSummary(meters: meters)
     }
     var body: some View {
         NavigationStack {
             ZStack {
                 Palette.charcoal.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text("Maps").font(.largeTitle.bold()).foregroundStyle(Palette.text)
-                                Text("\(library.maps.count) offline maps · \(library.routes.count) routes")
-                                    .font(.subheadline).foregroundStyle(Palette.secondary)
                             }
                             Spacer()
                             Menu {
                                 Button("Import map (PDF)", systemImage: "map") { importing = true }
                                 Button("Import route", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { importingRoutes = true }
-                                Button("Offline region packs", systemImage: "square.and.arrow.down") { showOfflinePacks() }
+                                Button("Import Offline Region Maps", systemImage: "square.and.arrow.down") { showOfflinePacks() }
                             } label: {
-                                Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 48,height: 48)
+                                Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 44,height: 44)
                                     .background(.black.opacity(0.18), in: Circle())
                             }.tint(Palette.orange).accessibilityLabel("Import or add")
                         }
+                        if !packStore.transfers.isEmpty {
+                            transferList
+                        }
                         if library.maps.isEmpty {
+                            mapCountLabel
                             VStack(alignment: .leading, spacing: 16) {
                                 Image(systemName: "map").font(.system(size: 40)).foregroundStyle(Palette.orange)
                                 Text("Your offline maps").font(.title2.bold())
@@ -774,31 +1015,38 @@ struct LibraryScreen: View {
                                 .padding(24).background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
                                 .padding(.top, 24)
                         } else {
-                            TextField("Search maps and routes", text: $search)
-                                .padding(12).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
-                                .accessibilityIdentifier("library.search")
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(Palette.secondary)
+                                    .accessibilityHidden(true)
+                                TextField("Search maps and routes", text: $search)
+                                    .accessibilityIdentifier("library.search")
+                            }
+                            .font(.subheadline)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
                             let nearby = visible.filter { library.isAtLocation($0) }
                             let other = visible.filter { !library.isAtLocation($0) }
+                            mapCountLabel
                             if !nearby.isEmpty {
-                                Label("At Your Location", systemImage: "location.fill")
-                                    .font(.headline).foregroundStyle(Palette.orange)
-                                ForEach(nearby) { map in
-                                    mapRow(map, nearby: true)
-                                    if expandedMaps.contains(map.id) || !search.isEmpty { routeRows(for: map) }
-                                }
+                                Text("At Your Location")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .textCase(.uppercase)
+                                mapList(nearby)
                             }
                             if !other.isEmpty {
-                                Text("Library").font(.headline)
-                                ForEach(other) { map in
-                                    mapRow(map, nearby: false)
-                                    if expandedMaps.contains(map.id) || !search.isEmpty { routeRows(for: map) }
-                                }
+                                Text("Library")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .textCase(.uppercase)
+                                mapList(other)
                             }
                             if !unassignedRoutes.isEmpty {
                                 unassignedRoutesSection
                             }
                         }
-                    }.padding(20)
+                    }.padding(16)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -879,9 +1127,15 @@ struct LibraryScreen: View {
                                 LabeledContent("Route geometry", value: "\(segment.geometry?.count ?? 0) coordinates")
                                 LabeledContent("Color", value: segment.color.uppercased())
                                 if let elevation = segment.elevation {
-                                    if let distance = elevation.distanceMeters { LabeledContent("Distance", value: String(format: "%.2f km", distance / 1000)) }
-                                    if let gain = elevation.gainMeters { LabeledContent("Elevation gain", value: String(format: "%.0f m", gain)) }
-                                    if let loss = elevation.lossMeters { LabeledContent("Elevation loss", value: String(format: "%.0f m", loss)) }
+                                    if let distance = elevation.distanceMeters {
+                                        LabeledContent("Distance", value: displayUnits.routeDistanceSummary(meters: distance))
+                                    }
+                                    if let gain = elevation.gainMeters {
+                                        LabeledContent("Elevation gain", value: displayUnits.routeGainSummary(meters: gain))
+                                    }
+                                    if let loss = elevation.lossMeters {
+                                        LabeledContent("Elevation loss", value: displayUnits.routeLossSummary(meters: loss))
+                                    }
                                     LabeledContent("Profile samples", value: "\(elevation.samples.count)")
                                 }
                             }
@@ -918,7 +1172,7 @@ struct LibraryScreen: View {
                     NavigationRouteChoice(id: $0.typedID, name: $0.name,
                                           distanceMeters: $0.distanceMeters, gainMeters: $0.gainMeters,
                                           customRoute: nil, includedRoute: $0)
-                }, selectedRouteID: nil) { choice in
+                }, selectedRouteID: nil, showsCustomContent: false) { choice in
                     guard let summary = choice.includedRoute, let regionID = map.regionID,
                           let route = summary.trailRoute(regionID: regionID, revision: library.includedCatalog(for: map)?.revision) else { return }
                     _ = navigateRoute(route)
@@ -927,6 +1181,103 @@ struct LibraryScreen: View {
             }
         }
     }
+    private func mapList(_ maps: [MapRecord]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(maps) { map in
+                mapGroup(map)
+                if map.id != maps.last?.id {
+                    Divider().padding(.leading, 80)
+                }
+            }
+        }
+    }
+
+    /// In-progress downloads and updates appear as leaf rows in the Library
+    /// list itself, with the same dash/icon/row geometry as installed maps.
+    private var transferList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(packStore.transfers.count == 1 ? "Download" : "Downloads")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.bottom, 2)
+            ForEach(Array(packStore.transfers.enumerated()), id: \.element.id) { index, transfer in
+                transferRow(transfer)
+                if index != packStore.transfers.count - 1 {
+                    Divider().padding(.leading, 80)
+                }
+            }
+        }
+    }
+
+    private func transferRow(_ transfer: MapPackTransfer) -> some View {
+        HStack(spacing: 3) {
+            listDash
+                .frame(width: 44, height: 44)
+            HStack(spacing: 3) {
+                RegionIconLookup.decorativeIcon(forRegionID: transfer.id, pointSize: 22)
+                    .foregroundStyle(Palette.orange)
+                    .frame(width: 30, height: 36)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(transfer.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(2)
+                    if transfer.error != nil {
+                        Text(transfer.statusText)
+                            .font(.caption)
+                            .foregroundStyle(Palette.orange)
+                            .lineLimit(2)
+                    } else {
+                        ProgressView(value: transfer.phase == .downloading ? transfer.progress : nil,
+                                     total: 1)
+                            .progressViewStyle(.linear)
+                            .tint(Palette.orange)
+                            .accessibilityLabel("\(transfer.name) transfer progress")
+                            .accessibilityValue(transfer.statusText)
+                        Text(transfer.statusText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.leading, 2)
+                Spacer(minLength: 8)
+                Button(transfer.error == nil ? "Cancel" : "Dismiss") {
+                    packStore.cancelOrDismissTransfer(transfer.id)
+                }
+                .font(.subheadline)
+                .foregroundStyle(Palette.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel("\(transfer.error == nil ? "Cancel" : "Dismiss") \(transfer.name)")
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.transfer.\(transfer.id)")
+    }
+
+    private func mapGroup(_ map: MapRecord) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            mapRow(map)
+            if expandedMaps.contains(map.id) || !search.isEmpty {
+                routeRows(for: map)
+                    .padding(.leading, 80)
+                    .padding(.bottom, 4)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Palette.orange.opacity(library.isAtLocation(map) ? 0.12 : 0)))
+        .overlay(alignment: .leading) {
+            if library.isAtLocation(map) {
+                Capsule().fill(Palette.orange).frame(width: 3, height: 44)
+                    .padding(.leading, 3)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     private func routeGroupHeader(_ title: String, count: Int, key: String, systemImage: String) -> some View {
         let expanded = expandedRouteGroups.contains(key)
         return Button {
@@ -955,33 +1306,32 @@ struct LibraryScreen: View {
         let included = library.includedRouteSummaries(for: map)
             .filter { search.isEmpty || map.name.localizedCaseInsensitiveContains(search) || $0.name.localizedCaseInsensitiveContains(search) }
         let customKey = "custom-\(map.id.uuidString)"
-        let includedKey = "included-\(map.id.uuidString)"
         return VStack(alignment: .leading, spacing: 5) {
             if !custom.isEmpty {
                 routeGroupHeader("Custom Routes", count: custom.count, key: customKey, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                 if expandedRouteGroups.contains(customKey) || !search.isEmpty {
-                    ForEach(custom) { route in routeRow(route).padding(.leading, 28) }
+                    ForEach(custom) { route in routeRow(route) }
+                        .padding(.leading, 16)
                 }
             }
             if !included.isEmpty {
-                routeGroupHeader("Included Routes", count: included.count, key: includedKey, systemImage: "map.fill")
-                if expandedRouteGroups.contains(includedKey) || !search.isEmpty {
-                    Button { includedBrowserMap = map } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(Palette.orange).frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Browse included routes").font(.subheadline.weight(.medium)).foregroundStyle(Palette.text)
-                                Text("Search and filter package routes").font(.caption).foregroundStyle(Palette.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                Button { includedBrowserMap = map } label: {
+                    HStack(spacing: 9) {
+                        listDash
+                        Image(systemName: "magnifyingglass").foregroundStyle(Palette.orange).frame(width: 20)
+                        Text("Included Routes").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                        Text("\(included.count)").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                            .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.08), in: Capsule())
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.leading, 28)
-                    .accessibilityIdentifier("library.browseIncluded.\(map.id.uuidString)")
+                    .padding(.horizontal, 10).frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Included Routes, \(included.count)")
+                .accessibilityHint("Opens the included route browser for this map")
+                .accessibilityIdentifier("library.browseIncluded.\(map.id.uuidString)")
             }
         }
     }
@@ -1011,12 +1361,13 @@ struct LibraryScreen: View {
     private func routeRow(_ route: TrailRoute) -> some View {
         Button { routeDetails = route } label: {
             HStack(spacing: 12) {
+                listDash
                 Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                     .foregroundStyle(Palette.orange).frame(width: 42, height: 42)
                     .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(route.name).foregroundStyle(Palette.text).font(.headline)
-                    if let map = library.linkedMap(for: route) { Text(map.name).foregroundStyle(Palette.secondary).font(.caption) }
+                    if let map = library.ownerMap(for: route) { Text(map.name).foregroundStyle(Palette.secondary).font(.caption) }
                     else if library.hasMissingLinkedMap(for: route) { Text("Map not installed").foregroundStyle(.orange).font(.caption) }
                     if let distance = route.summaryDistanceMeters, let gain = route.summaryGainMeters {
                         Text("\(distanceLabel(distance)) · \(gainLabel(gain)) · \(route.segments.count) segments · \(route.pins.count) pins")
@@ -1038,42 +1389,58 @@ struct LibraryScreen: View {
                     Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Palette.secondary)
                         .frame(width: 36, height: 44)
                 }.accessibilityLabel("Actions for route \(route.name)")
-            }.padding(10).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            }.padding(.horizontal, 8).padding(.vertical, 9)
         }.buttonStyle(.plain)
         .accessibilityIdentifier("library.route.\(route.id)")
     }
-    private func mapRow(_ map: MapRecord, nearby: Bool) -> some View {
-        HStack(spacing: 12) {
-            Button { openInNavigate(map) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: nearby ? "location.fill" : "map")
-                        .font(.title2).foregroundStyle(Palette.orange)
-                        .frame(width: 48,height: 48)
-                        .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(map.name).font(.headline).foregroundStyle(Palette.text)
-                        Text(nearby ? "Covers your location" : "Ready")
-                            .font(.caption).foregroundStyle(Palette.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+    private func mapRow(_ map: MapRecord) -> some View {
+        HStack(spacing: 3) {
             let customCount = routesLinked(to: map).count
             let includedCount = library.includedRouteSummaries(for: map).count
+            let isPack = RegionMapRegistry.source(for: map.regionID)?.pmtilesURL != nil
+                || map.checksum?.hasPrefix("pack:") == true
             if customCount + includedCount > 0 {
                 Button {
                     if expandedMaps.contains(map.id) { expandedMaps.remove(map.id) } else { expandedMaps.insert(map.id) }
                 } label: {
                     Image(systemName: expandedMaps.contains(map.id) ? "chevron.down" : "chevron.right")
-                        .font(.subheadline.weight(.bold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel((expandedMaps.contains(map.id) ? "Hide routes for " : "Show routes for ") + map.name)
                 .accessibilityValue(expandedMaps.contains(map.id) ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows or hides routes grouped under this map")
                 .accessibilityIdentifier("library.mapRoutes.\(map.id.uuidString)")
+            } else {
+                // Keep map titles aligned without exposing a phantom control.
+                listDash
+                    .frame(width: 44, height: 44)
             }
+            Button { openInNavigate(map) } label: {
+                HStack(spacing: 3) {
+                    RegionIconLookup.decorativeIcon(forRegionID: map.regionID, pointSize: 22)
+                        .foregroundStyle(Palette.orange)
+                        .frame(width: 30, height: 36)
+                    Text(map.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Text(isPack ? "Pack" : "GeoPDF")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isPack ? Palette.orange : Palette.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.white.opacity(0.08), in: Capsule())
+                        .fixedSize()
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(library.isAtLocation(map) ? "At your location" : "")
             Menu {
                 Button("Open in Navigate", systemImage: "location") { openInNavigate(map) }
                 Button("Open in Create", systemImage: "map") { openInCreate(map) }
@@ -1081,13 +1448,11 @@ struct LibraryScreen: View {
                 Button("Details", systemImage: "info.circle") { details = map }
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = map }
             } label: {
-                Image(systemName: "ellipsis").frame(width: 44,height: 44)
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }.accessibilityLabel("Actions for \(map.name)")
         }
-        .padding(12)
+        .padding(.vertical, 1)
         .accessibilityIdentifier("library.map.\(map.id.uuidString)")
-        .background(nearby ? Palette.orange.opacity(0.19) : Color.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(nearby ? Palette.orange : .clear, lineWidth: 1))
     }
 }
 
@@ -1205,10 +1570,15 @@ private struct TahoePlacePicker: View {
 /// the saved profile gets the same elevation/distance axis labels.
 private struct SavedRouteProfile: View {
     let segments: [TrailSegment]
-    @AppStorage("metricScale") private var metric = false
+    @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
+    @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
     @State private var scrub: Double? = nil
+    private var displayUnits: DisplayUnits {
+        DisplayUnits(distance: DisplayDistanceUnit(rawValue: distanceUnitRaw) ?? DisplayUnits.fallback.distance,
+                     elevation: DisplayElevationUnit(rawValue: elevationUnitRaw) ?? DisplayUnits.fallback.elevation)
+    }
     var body: some View {
-        LiveElevationPlot(segments: segments, metric: metric, scrub: $scrub)
+        LiveElevationPlot(segments: segments, units: displayUnits, scrub: $scrub)
     }
 }
 
@@ -1247,7 +1617,7 @@ private func profileHit(_ segments: [TrailSegment], distance: Double) -> (elevat
 
 private struct LiveElevationPlot: View {
     let segments: [TrailSegment]
-    let metric: Bool
+    let units: DisplayUnits
     @Binding var scrub: Double?
     var selectedPointID: String? = nil
     var onSelectPoint: (String) -> Void = { _ in }
@@ -1289,11 +1659,10 @@ private struct LiveElevationPlot: View {
                height: max(1, size.height - bottomAxis - inset * 2))
     }
     private func distanceLabel(_ meters: Double) -> String {
-        String(format: metric ? "%.1f km" : "%.1f mi", metric ? meters / 1000 : meters / 1609.344)
+        units.graphAxisDistanceLabel(meters: meters)
     }
     private func elevationLabel(_ meters: Double) -> String {
-        let value = Int((metric ? meters : meters * 3.28084).rounded())
-        return "\(value.formatted(.number))\(metric ? " m" : " ft")"
+        units.graphAxisElevationLabel(meters: meters)
     }
 
     var body: some View {
@@ -1436,7 +1805,7 @@ private struct LiveElevationPlot: View {
         let dot = Path(ellipseIn: CGRect(x: x - 4.5, y: y - 4.5, width: 9, height: 9))
         context.fill(dot, with: .color(.white))
         context.stroke(dot, with: .color(Palette.orange), lineWidth: 2)
-        let label = "\(distanceLabel(distance)) · \(elevationLabel(elevation))"
+        let label = "\(units.graphCursorDistanceLabel(meters: distance)) · \(units.graphCursorElevationLabel(meters: elevation))"
         context.draw(Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.text),
                       at: CGPoint(x: min(x + 6, plot.maxX - 70), y: plot.minY + 10), anchor: .leading)
     }
@@ -1452,11 +1821,14 @@ private extension Color {
 
 struct ActiveMap: View {
     @EnvironmentObject var library: MapLibrary
-    @AppStorage("metricScale") private var metric = false
+    @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
+    @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
     @AppStorage("mapLabelsVisible") private var mapLabelsVisible = true
     @AppStorage("mapContoursVisible") private var mapContoursVisible = true
     @AppStorage("mapHiddenLayerGroups") private var mapHiddenLayerGroups = ""
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let map: MapRecord
     var isPreview = false
     var goBack: (() -> Void)? = nil
@@ -1470,7 +1842,8 @@ struct ActiveMap: View {
     @State private var notice: String?
     @State private var leavePrompt: LeavePrompt?
     @State private var savedSnapshot: TrailRoute?
-    @State private var draftName = "New Route"
+    @State private var hasPersistedRoute = false
+    @State private var draftName = "Untitled Route"
     @State private var draftID = UUID().uuidString
     @State private var openedDraft = false
     @State private var computed: [TrailSegment] = []
@@ -1504,13 +1877,14 @@ struct ActiveMap: View {
     @State private var pinCoordinateError: String?
     @State private var renamingDraft = false
     @State private var draftRenameText = ""
-    @State private var keyboardVisible = false
     @State private var pendingActiveRouteFrame = false
     @State private var routeBlockExpanded = false
+    @State private var createElevationExpanded = true
     @State private var showRoutePicker = false
     @State private var navigationScrubDistance: Double?
     @State private var navigateRouteBlockHeight: CGFloat = 0
     @State private var navigateBottomSafeAreaInset: CGFloat = 0
+    @State private var directionZoomProbeUsed = false
     private let routeColors = routePalette.map(\.color)
     private struct RouteGeometryKey: Hashable {
         let ids: [String]
@@ -1522,19 +1896,30 @@ struct ActiveMap: View {
                          coordinates: draftSegments.map { $0.points.map(\.coordinates) },
                          modes: draftSegments.map(\.effectiveDraftLegModes))
     }
+    private var displayUnits: DisplayUnits {
+        DisplayUnits(distance: DisplayDistanceUnit(rawValue: distanceUnitRaw) ?? DisplayUnits.fallback.distance,
+                     elevation: DisplayElevationUnit(rawValue: elevationUnitRaw) ?? DisplayUnits.fallback.elevation)
+    }
     private var vectorSource: RegionMapSource? { RegionMapRegistry.source(for: map.regionID) }
     private var navigationTerrainPack: NavigationTerrainPack? {
-        guard !isPreview, !inlineTerrainFailed else { return nil }
+        guard !inlineTerrainFailed else { return nil }
+        #if DEBUG
+        // Native QA probes intentionally exercise the production native fallback in Create.
+        if isPreview && ProcessInfo.processInfo.arguments.contains("-qa-map-probe") { return nil }
+        #endif
         return NavigationTerrainPack.resolve(vectorSource)
     }
     private var compactHeight: Bool { verticalSizeClass == .compact }
     private var hasTerrain: Bool { vectorSource?.terrainURL != nil }
     private var usesVectorMap: Bool { vectorSource?.pmtilesURL != nil }
+    private var isGeoPDF: Bool { !usesVectorMap }
+    private var effectiveRoutingMode: TahoeRoutingMode { isGeoPDF ? .line : routingMode }
     private var hasRouteLeg: Bool { draftSegments.contains { $0.points.count > 1 } }
     private var hasCurrentProfile: Bool { completedKey == geometryKey && !terrainError }
     private var draftSnapshot: TrailRoute {
         TrailRoute(id: draftID, name: draftName, segments: draftSegments, pins: draftPins)
     }
+    private var isPersistedDraft: Bool { hasPersistedRoute && savedSnapshot == draftSnapshot }
 
     private func normalizedSegmentsForEditing(_ segments: [TrailSegment]) -> [TrailSegment] {
         segments.map { segment in
@@ -1616,14 +2001,16 @@ struct ActiveMap: View {
 
     private func routeCanvasSegments(for segments: [TrailSegment], includeControlPoints: Bool, useSavedGeometry: Bool, idPrefix: String = "") -> [CanvasRouteSegment] {
         var overlay: [CanvasRouteSegment] = []
-        for segment in segments {
+        for (segmentIndex, segment) in segments.enumerated() {
             let points = segment.points.map(\.coordinates)
             let labels = segment.points.map { String($0.order) }
             let colors = segment.points.map { $0.color ?? segment.color }
+            let segmentJoinsPrevious = segmentIndex > 0 && !(segment.gapBefore ?? false)
             if let legs = segment.localLegs, !legs.isEmpty {
                 for (legIndex, leg) in legs.enumerated() {
                     for (partIndex, part) in leg.resolvedParts.enumerated() {
                         let includePoints = includeControlPoints && legIndex == 0 && partIndex == 0
+                        let firstFragment = legIndex == 0 && partIndex == 0
                         overlay.append(CanvasRouteSegment(id: "\(idPrefix)\(segment.id)-\(legIndex)-\(partIndex)",
                                                           color: incomingLegColor(segment, legIndex: legIndex),
                                                           coordinates: part.coordinates,
@@ -1631,7 +2018,10 @@ struct ActiveMap: View {
                                                           visible: segment.visible,
                                                           dashed: part.kind != .network,
                                                           pointLabels: includePoints ? labels : [],
-                                                          pointColors: includePoints ? colors : []))
+                                                          pointColors: includePoints ? colors : [],
+                                                          directionRole: .route,
+                                                          directionProtectedCoordinates: points,
+                                                          joinsPrevious: firstFragment ? segmentJoinsPrevious : true))
                     }
                 }
             } else {
@@ -1641,7 +2031,10 @@ struct ActiveMap: View {
                                                   pointCoordinates: includeControlPoints ? points : [],
                                                   visible: segment.visible,
                                                   pointLabels: includeControlPoints ? labels : [],
-                                                  pointColors: includeControlPoints ? colors : []))
+                                                  pointColors: includeControlPoints ? colors : [],
+                                                  directionRole: .route,
+                                                  directionProtectedCoordinates: points,
+                                                  joinsPrevious: segmentJoinsPrevious))
             }
         }
         return overlay
@@ -1660,20 +2053,26 @@ struct ActiveMap: View {
 
     private var navigationRouteChoices: [NavigationRouteChoice] {
         guard !isPreview else { return [] }
-        let custom = overlappingNavigationRoutes.map {
+        func ordered(_ input: [NavigationRouteChoice]) -> [NavigationRouteChoice] {
+            input.sorted {
+                let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+        }
+        // `routesOverlapping` is intentionally ownership-scoped by MapLibrary;
+        // do not use raw geometry overlap here or explicitly linked routes can
+        // leak onto neighboring maps.
+        let custom = ordered(overlappingNavigationRoutes.map {
             NavigationRouteChoice(id: $0.id, name: $0.name,
                                   distanceMeters: $0.summaryDistanceMeters, gainMeters: $0.summaryGainMeters,
                                   customRoute: $0, includedRoute: nil)
-        }
-        let included = library.includedRouteSummaries(for: map).map {
+        })
+        let included = ordered(library.includedRouteSummaries(for: map).map {
             NavigationRouteChoice(id: $0.typedID, name: $0.name,
                                   distanceMeters: $0.distanceMeters, gainMeters: $0.gainMeters,
                                   customRoute: nil, includedRoute: $0)
-        }
-        return (custom + included).sorted {
-            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
-        }
+        })
+        return custom + included
     }
 
     private var activeNavigationRoute: TrailRoute? {
@@ -1684,7 +2083,7 @@ struct ActiveMap: View {
 
     private var navigationOverlay: [CanvasRouteSegment] {
         guard !isPreview, let route = activeNavigationRoute else { return [] }
-        return routeCanvasSegments(for: route.segments.filter(\.visible),
+        return routeCanvasSegments(for: route.segments,
                                    includeControlPoints: false, useSavedGeometry: true,
                                    idPrefix: route.id + ":")
     }
@@ -1708,8 +2107,14 @@ struct ActiveMap: View {
         // Measure the rendered block so framing adapts to expansion, Dynamic
         // Type, and compact-height layouts. Until the first layout pass reports
         // a size, use a conservative estimate for the current expansion state.
-        let fallbackBlockHeight: CGFloat = routeBlockExpanded ? (compactHeight ? 220 : 300) : 84
-        let blockHeight = navigateRouteBlockHeight > 0 ? navigateRouteBlockHeight : fallbackBlockHeight
+        let fallbackBlockHeight: CGFloat = routeBlockExpanded ? (compactHeight ? 230 : 310) : (compactHeight ? 102 : 112)
+        let measuredBlockHeight = navigateRouteBlockHeight > 0 ? navigateRouteBlockHeight : fallbackBlockHeight
+        // A measurement captured before selection/expansion must not under-inset
+        // the first route frame while the new disclosure layout is still settling.
+        let minimumCurrentBlockHeight: CGFloat = activeNavigationRoute == nil
+            ? 44
+            : routeBlockExpanded ? (compactHeight ? 190 : 260) : (compactHeight ? 96 : 106)
+        let blockHeight = max(measuredBlockHeight, minimumCurrentBlockHeight)
         let outerBottomPadding: CGFloat = compactHeight ? 6 : 10
         return blockHeight + outerBottomPadding + navigateBottomSafeAreaInset + 12
     }
@@ -1762,7 +2167,7 @@ struct ActiveMap: View {
               let coordinate = selectedPointCoordinate ?? selectedPinCoordinate else { return nil }
         return CanvasRouteSegment(id: "move-guide", color: "#E3B341",
                                   coordinates: [coordinate, center], pointCoordinates: [],
-                                  visible: true, dashed: true)
+                                  visible: true, dashed: true, directionRole: .guide)
     }
     private var pinOverlay: [CanvasMapPin] {
         draftPins.map { CanvasMapPin(id: $0.id, icon: $0.icon, coordinates: $0.coordinates, name: $0.name) }
@@ -1816,9 +2221,16 @@ struct ActiveMap: View {
         ZStack {
             if let pack = navigationTerrainPack {
                 NavigationTerrainView(pack: pack, commands: commands,
-                                      routeSegments: navigationOverlay, routePins: navigationPinOverlay,
-                                      location: library.validLocation, cursorCoordinate: navigationCursorCoordinate,
-                                      layers: mapLayerPreferences, onCamera: { camera in
+                                      routeSegments: isPreview ? routeOverlay : navigationOverlay,
+                                      routePins: isPreview ? pinOverlay : navigationPinOverlay,
+                                      location: library.validLocation,
+                                      cursorCoordinate: isPreview ? cursorCoordinate : navigationCursorCoordinate,
+                                      layers: mapLayerPreferences, elevationUnit: displayUnits.elevation,
+                                      selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
+                                      selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
+                                      onMapTap: isPreview ? handleDraftMapTap : nil,
+                                      onMarkerTap: isPreview ? selectMarker : nil,
+                                      onCamera: { camera in
                     mapCenterCoordinate = [camera.longitude, camera.latitude]
                     let metersPerPoint = camera.metersPerPoint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                     handleMapChange(MapReadout(northAngle: -CGFloat(camera.bearing) * .pi / 180,
@@ -1834,12 +2246,18 @@ struct ActiveMap: View {
                     notice = "Terrain renderer unavailable — using the 2D map."
                 }, onNotice: { notice = $0 })
                     .ignoresSafeArea()
+                    .overlay(alignment: .center) {
+                        if isPreview { mapCrosshair }
+                    }
             } else if let source = vectorSource, let vectorMap = source.pmtilesURL {
                 TileMapSurface(pmtilesURL: vectorMap, terrainURL: source.terrainURL,
                                contoursURL: source.contoursURL,
                                labelsVisible: mapLabelsVisible, contoursVisible: mapContoursVisible,
                                layerGroups: mapLayerPreferences,
-                               regionBounds: source.coverageBounds, location: library.validLocation,
+                               regionBounds: source.coverageBounds,
+                               pitchPolicy: isPreview ? .flat : .unrestricted,
+                               elevationUnit: displayUnits.elevation,
+                               location: library.validLocation,
                                commands: commands, state: library.viewport(map.id),
                                onChange: handleMapChange,
                                routeSegments: isPreview ? routeOverlay : navigationOverlay,
@@ -1871,29 +2289,21 @@ struct ActiveMap: View {
                     }
             }
             VStack(spacing: 0) {
-                if isPreview {
-                    HStack(spacing: 8) {
-                        Button(action: saveDraftRoute) {
-                            Image(systemName: "square.and.arrow.down").font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Palette.orange).frame(width: 44, height: 44).circleGlass()
-                        }
-                        .disabled(!hasRouteLeg || (hasTerrain && !hasCurrentProfile))
-                        .accessibilityLabel("Save route")
-                        Spacer(minLength: 4)
-                        mapPickerPill
-                        Spacer(minLength: 4)
+                HStack(spacing: 6) {
+                    mapPickerPill
+                    if isPreview {
                         Button { requestClose() } label: {
                             Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Palette.orange).frame(width: 44, height: 44).circleGlass()
-                        }.accessibilityLabel("Close route editor")
+                        }
+                        .fixedSize()
+                        .accessibilityLabel("Close route editor")
                     }
-                } else {
-                    mapPickerPill
                 }
 
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 8) {
-                        if let scale = ScaleInterval(metersPerPoint: readout.metersPerPoint, metric: metric) {
+                        if let scale = ScaleInterval(metersPerPoint: readout.metersPerPoint, units: displayUnits) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(scale.label).font(.caption.monospacedDigit().weight(.semibold))
                                 HStack(spacing: 0) {
@@ -1906,9 +2316,6 @@ struct ActiveMap: View {
                             .padding(10).glassSurface()
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Map scale: \(scale.label)")
-                        }
-                        if navigationTerrainPack != nil {
-                            terrainControl
                         }
                     }
                     Spacer().allowsHitTesting(false)
@@ -1928,13 +2335,14 @@ struct ActiveMap: View {
                     .padding(.top, 8)
                 }
                 Spacer(minLength: 0).allowsHitTesting(false)
-                if isPreview {
-                    if compactHeight {
-                        createToolRail
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.trailing, 10)
-                            .padding(.bottom, 4)
+                if navigationTerrainPack != nil {
+                    HStack(spacing: 6) {
+                        terrainControl
+                        Spacer(minLength: 0).allowsHitTesting(false)
                     }
+                    .padding(.bottom, 4)
+                }
+                if isPreview {
                     compactRouteEditor
                 } else {
                     navigateRouteBlock
@@ -1943,18 +2351,12 @@ struct ActiveMap: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, compactHeight ? 16 : 8)
-            if isPreview && !compactHeight {
-                createToolRail
-                    .padding(.bottom, railLifted ? 340 : 230)
-                    .padding(.trailing, 10)
-                    .animation(.spring(response: 0.5, dampingFraction: 0.8), value: railLifted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            }
         }
         .background(
             GeometryReader { proxy in
-                Color.clear.preference(key: NavigateBottomSafeAreaKey.self,
-                                       value: proxy.safeAreaInsets.bottom)
+                Color.clear
+                    .preference(key: NavigateBottomSafeAreaKey.self,
+                                value: proxy.safeAreaInsets.bottom)
             }
         )
         .onPreferenceChange(NavigateBottomSafeAreaKey.self) { inset in
@@ -1986,6 +2388,12 @@ struct ActiveMap: View {
         }
         .onAppear {
             if !isPreview { routeBlockExpanded = false }
+            // Auto color assignment runs before the baseline snapshot so an
+            // untouched new route does not look edited to the leave prompt.
+            if draftSegments.allSatisfy({ $0.points.isEmpty }) {
+                let used = Set(library.routes.flatMap { $0.segments.map(\.color) })
+                if let color = routeColors.first(where: { !used.contains($0) }) { draftSegments[0].color = color }
+            }
             if isPreview, !openedDraft {
                 if let draft = library.draft(for: map, editing: editingRoute?.id) ?? editingRoute,
                    !draft.segments.isEmpty {
@@ -1995,18 +2403,16 @@ struct ActiveMap: View {
                     draftPins = draft.pins
                     activeSegmentIndex = draftSegments.count - 1
                 }
-                if let saved = editingRoute {
-                    savedSnapshot = TrailRoute(id: saved.id, name: saved.name,
-                                               segments: normalizedSegmentsForEditing(saved.segments), pins: saved.pins)
+                if let persisted = editingRoute ?? library.routes.first(where: { $0.id == draftID }) {
+                    savedSnapshot = TrailRoute(id: persisted.id, name: persisted.name,
+                                               segments: normalizedSegmentsForEditing(persisted.segments), pins: persisted.pins)
+                    hasPersistedRoute = true
                 } else {
                     let emptySegments = normalizedSegmentsForEditing([TrailSegment(id: draftSegments[0].id, name: "Segment 1", color: draftSegments[0].color, points: [])])
-                    savedSnapshot = TrailRoute(id: draftID, name: "New Route", segments: emptySegments, pins: [])
+                    savedSnapshot = TrailRoute(id: draftID, name: "Untitled Route", segments: emptySegments, pins: [])
+                    hasPersistedRoute = false
                 }
                 openedDraft = true
-            }
-            if draftSegments.allSatisfy({ $0.points.isEmpty }) {
-                let used = Set(library.routes.flatMap { $0.segments.map(\.color) })
-                if let color = routeColors.first(where: { !used.contains($0) }) { draftSegments[0].color = color }
             }
         }
         .task(id: geometryKey) {
@@ -2034,6 +2440,7 @@ struct ActiveMap: View {
         .onChange(of: library.activeRouteID) { _, new in
             guard !isPreview else { return }
             navigationScrubDistance = nil
+            setRouteBlockExpanded(false)
             if new == nil { pendingActiveRouteFrame = false }
         }
         .onChange(of: navigationFrameRequest) { _, _ in
@@ -2135,12 +2542,6 @@ struct ActiveMap: View {
             }
             Button("Cancel", role: .cancel) { renamingDraft = false }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
-        }
         .sheet(isPresented: $showPointEditor) {
             NavigationStack {
                 Form {
@@ -2223,7 +2624,8 @@ struct ActiveMap: View {
     @ViewBuilder private var mapPickerLabelContent: some View {
         HStack(spacing: 6) {
             if !isPreview { Spacer(minLength: 0) }
-            Image(systemName: "map").foregroundStyle(Palette.orange)
+            RegionIconLookup.decorativeIcon(forRegionID: map.regionID, pointSize: 16)
+                .foregroundStyle(Palette.orange)
             Text(map.name)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
@@ -2241,23 +2643,22 @@ struct ActiveMap: View {
                     guard candidate.id != map.id else { return }
                     if isPreview { requestSwitchMap(candidate) } else { openMap(candidate) }
                 } label: {
-                    Label(candidate.name, systemImage: candidate.id == map.id ? "checkmark" : "map")
+                    Label {
+                        Text(candidate.name)
+                    } icon: {
+                        if candidate.id == map.id {
+                            Image(systemName: "checkmark")
+                        } else {
+                            RegionIconLookup.decorativeIcon(forRegionID: candidate.regionID, pointSize: 16)
+                        }
+                    }
                 }
             }
         } label: {
-            Group {
-                if isPreview {
-                    mapPickerLabelContent
-                        .frame(maxWidth: 180)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                } else {
-                    mapPickerLabelContent
-                        .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-            }
-            .pillGlass()
+            mapPickerLabelContent
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .pillGlass()
         }
         .accessibilityLabel("Current map: \(map.name). Switch map")
         .accessibilityIdentifier(isPreview ? "create.mapPicker" : "navigate.mapPicker")
@@ -2321,7 +2722,7 @@ struct ActiveMap: View {
 
     private var mapControlSurface: some View {
         Group {
-            if !isPreview && !compactHeight {
+            if !compactHeight {
                 VStack(alignment: .trailing, spacing: 8) { mapControlButtons }
             } else {
                 HStack(spacing: 6) { mapControlButtons }
@@ -2331,23 +2732,32 @@ struct ActiveMap: View {
 
     @ViewBuilder private var mapControlButtons: some View {
         iconControl("magnifyingglass", label: "Search") { showTahoePlaces = true }
-        if usesVectorMap { layersControl }
-        if isPreview {
-            iconControl("viewfinder", label: "Frame route") {
-                commands.view?.frameRoute(displayedSegments.flatMap { $0.geometry ?? $0.points.map(\.coordinates) })
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-seed-pdf-direction-route"), !directionZoomProbeUsed {
+            iconControl("minus.magnifyingglass", label: "QA zoom beyond direction gate") {
+                let coordinates = navigationRouteCoordinates
+                guard !coordinates.isEmpty else { return }
+                directionZoomProbeUsed = true
+                commands.view?.focus(on: coordinates[coordinates.count / 2], metersPerPoint: 24)
             }
-        } else {
-            iconControl("location.fill", label: "Current location", action: recenter)
-            if !navigationRouteCoordinates.isEmpty {
-                iconControl("arrow.up.left.and.arrow.down.right", label: "Frame route", action: frameNavigationRoute)
-            }
+            .accessibilityIdentifier("qa.directionZoomOut")
         }
+        #endif
+        if usesVectorMap { layersControl }
         Button { commands.view?.northUp() } label: {
             CompassNeedle(angle: compassAngle)
                 .frame(width: 44, height: 44).circleGlass()
         }
         .accessibilityLabel("Reset map to north up")
         .accessibilityValue("\(Int((readout.northAngle * 180 / .pi).rounded())) degrees")
+        iconControl("location.fill", label: "Current location", action: recenter)
+        if isPreview {
+            iconControl("arrow.up.left.and.arrow.down.right", label: "Frame route") {
+                commands.view?.frameRoute(displayedSegments.flatMap { $0.geometry ?? $0.points.map(\.coordinates) })
+            }
+        } else if !navigationRouteCoordinates.isEmpty {
+            iconControl("arrow.up.left.and.arrow.down.right", label: "Frame route", action: frameNavigationRoute)
+        }
     }
 
     private var terrainControl: some View {
@@ -2431,14 +2841,14 @@ struct ActiveMap: View {
                     if let route = activeNavigationRoute,
                        let distance = route.summaryDistanceMeters {
                         let gain = route.summaryGainMeters
-                        Text(String(format: "%.1f km", distance / 1000) + (gain.map { " · +\(Int($0.rounded()).formatted()) m" } ?? ""))
+                        Text(displayUnits.routeDistanceSummary(meters: distance) + (gain.map { " · " + displayUnits.routeGainSummary(meters: $0) } ?? ""))
                             .font(.caption2)
                             .foregroundStyle(Palette.secondary)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.up")
+                Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(Palette.secondary)
                     .accessibilityHidden(true)
@@ -2455,6 +2865,7 @@ struct ActiveMap: View {
         .sheet(isPresented: $showRoutePicker) {
             NavigationRoutePickerSheet(routes: navigationRouteChoices,
                                        selectedRouteID: library.activeRouteID,
+                                       showsCustomContent: true,
                                        onSelect: selectNavigationRoute)
                 .preferredColorScheme(.dark)
         }
@@ -2462,20 +2873,41 @@ struct ActiveMap: View {
 
     private func setRouteBlockExpanded(_ expanded: Bool) {
         guard routeBlockExpanded != expanded else { return }
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+        if reduceMotion {
             routeBlockExpanded = expanded
+        } else {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                routeBlockExpanded = expanded
+            }
         }
     }
 
-    private var routeBlockDragGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onEnded { value in
-                let vertical = value.translation.height
-                let horizontal = value.translation.width
-                guard abs(vertical) >= 28, abs(vertical) > abs(horizontal) * 1.2 else { return }
-                if vertical < 0 { setRouteBlockExpanded(true) }
-                else { setRouteBlockExpanded(false) }
+    /// Shared visible disclosure affordance used by Navigate and Create. The
+    /// row itself is the 44-point control; VoiceOver hears one stable label
+    /// with expanded/collapsed state in the value.
+    private func elevationDisclosureRow(expanded: Bool, identifier: String, disabled: Bool = false,
+                                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: "chart.xyaxis.line")
+                Text("Elevation")
+                Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                    .font(.caption2.weight(.semibold))
             }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.white.opacity(0.06), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .accessibilityLabel("Elevation profile")
+        .accessibilityValue(disabled ? "Unavailable" : (expanded ? "Expanded" : "Collapsed"))
+        .accessibilityHint(disabled ? "Elevation data is unavailable for GeoPDF maps" : "Shows or hides the elevation chart")
+        .accessibilityIdentifier(identifier)
     }
 
     private var navigationElevationUnavailable: some View {
@@ -2493,7 +2925,7 @@ struct ActiveMap: View {
     @ViewBuilder private var navigationElevationContent: some View {
         if let route = activeNavigationRoute {
             if hasNavigationElevationProfile {
-                LiveElevationPlot(segments: navigationElevationSegments, metric: metric,
+                LiveElevationPlot(segments: navigationElevationSegments, units: displayUnits,
                                   scrub: $navigationScrubDistance)
                     .frame(height: compactHeight ? 86 : 140)
                     .id("navigation-elevation-\(route.id)")
@@ -2511,6 +2943,24 @@ struct ActiveMap: View {
         }
     }
 
+    private var navigationRouteClearButton: some View {
+        Button {
+            library.activeRouteID = nil
+            navigationScrubDistance = nil
+            setRouteBlockExpanded(false)
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Palette.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear route")
+        .accessibilityHint("Deselects the current route without opening another menu")
+        .accessibilityIdentifier("navigate.routePicker.clear")
+    }
+
     @ViewBuilder private var navigateRouteBlock: some View {
         if activeNavigationRoute == nil {
             navigationRoutePicker
@@ -2526,46 +2976,37 @@ struct ActiveMap: View {
                     navigateRouteBlockHeight = height
                 }
         } else {
-            VStack(spacing: routeBlockExpanded ? 8 : 1) {
-                Button { setRouteBlockExpanded(!routeBlockExpanded) } label: {
-                    Capsule()
-                        .fill(.white.opacity(0.42))
-                        .frame(width: 30, height: 4)
-                        .padding(.bottom, 2)
-                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .bottom)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .simultaneousGesture(routeBlockDragGesture)
-                .accessibilityLabel(routeBlockExpanded ? "Collapse route details" : "Expand route details")
-                .accessibilityHint("Shows or hides route elevation details")
-                .accessibilityIdentifier("navigate.routeBlock.toggle")
-
-                HStack(spacing: 6) {
-                    navigationRoutePicker
-                    Button {
-                        library.activeRouteID = nil
-                        setRouteBlockExpanded(false)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(Palette.secondary)
-                            .frame(width: 40, height: 40)
+            VStack(spacing: routeBlockExpanded ? 8 : 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        navigationRoutePicker
+                        navigationRouteClearButton
+                        Spacer(minLength: 0)
+                        elevationDisclosureRow(expanded: routeBlockExpanded,
+                                               identifier: "navigate.routeBlock.toggle") {
+                            setRouteBlockExpanded(!routeBlockExpanded)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear route")
-                    .accessibilityHint("Deselects the current route without opening another menu")
-                    .accessibilityIdentifier("navigate.routePicker.clear")
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            navigationRoutePicker
+                            navigationRouteClearButton
+                        }
+                        elevationDisclosureRow(expanded: routeBlockExpanded,
+                                               identifier: "navigate.routeBlock.toggle") {
+                            setRouteBlockExpanded(!routeBlockExpanded)
+                        }
+                    }
                 }
 
                 if routeBlockExpanded {
                     navigationElevationContent
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, routeBlockExpanded ? 4 : 0)
-            .padding(.bottom, routeBlockExpanded ? 12 : 4)
+            .padding(.top, 6)
+            .padding(.bottom, routeBlockExpanded ? 12 : 8)
             .glassSurface()
             .background(
                 GeometryReader { proxy in
@@ -2594,44 +3035,88 @@ struct ActiveMap: View {
                 .glassSurface()
                 .padding(.horizontal, 12)
         }
-        .padding(.bottom, 14)
+        .padding(.bottom, 8)
     }
 
-    /// One-row header: tappable route name (rename) on the left, distance and
-    /// elevation gain on the right. The metrics are `fixedSize` so they never
-    /// compress or overlap; the route name truncates instead.
+    /// Compact header: rename and Save share the top row while metrics and the
+    /// chart disclosure share a second row that stacks for accessibility text.
     private var graphHeader: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                draftRenameText = draftName
-                renamingDraft = true
-            } label: {
-                HStack(spacing: 5) {
-                    Text(draftName.isEmpty ? "Untitled Route" : draftName)
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                        .lineLimit(1).truncationMode(.tail)
-                    Image(systemName: "pencil").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.secondary)
-                }
-                .frame(minHeight: 32, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Rename route")
-            .accessibilityIdentifier("planner.routeName")
-            Spacer(minLength: 8)
-            Text(String(format: metric ? "%.2f km" : "%.2f mi", draftDistanceMeters / (metric ? 1000 : 1609.344)))
+        let metrics = Group {
+            Text(displayUnits.routeDistanceSummary(meters: draftDistanceMeters))
                 .font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Palette.text)
                 .lineLimit(1).fixedSize()
             if hasCurrentProfile, computed.contains(where: { $0.elevation?.gainMeters != nil }) {
                 let gain = computed.reduce(0) { $0 + ($1.elevation?.gainMeters ?? 0) }
                 let loss = computed.reduce(0) { $0 + ($1.elevation?.lossMeters ?? 0) }
-                Text(String(format: "+%.0f / −%.0f %@", gain * (metric ? 1 : 3.28084),
-                            loss * (metric ? 1 : 3.28084), metric ? "m" : "ft"))
-                    .font(.caption2.monospacedDigit()).foregroundStyle(Palette.secondary)
-                    .lineLimit(1).fixedSize()
+                if let gainLoss = displayUnits.gainLossSummary(gainMeters: gain, lossMeters: loss) {
+                    Text(gainLoss)
+                        .font(.caption2.monospacedDigit()).foregroundStyle(Palette.secondary)
+                        .lineLimit(1).fixedSize()
+                }
             }
         }
-        .accessibilityIdentifier("planner.metrics")
+        let metricsRow = ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { metrics }
+            VStack(alignment: .leading, spacing: 1) { metrics }
+        }
+        let disclosure = elevationDisclosureRow(expanded: createElevationExpanded && !isGeoPDF,
+                                                identifier: "planner.elevationProfile.toggle",
+                                                disabled: isGeoPDF) {
+            setCreateElevationExpanded(!createElevationExpanded)
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Button {
+                    draftRenameText = draftName
+                    renamingDraft = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(draftName.isEmpty ? "Untitled Route" : draftName)
+                            .font(.title3.weight(.semibold)).foregroundStyle(Palette.text)
+                            .lineLimit(1).minimumScaleFactor(0.72).truncationMode(.tail)
+                        Image(systemName: "pencil").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.secondary)
+                    }
+                    .frame(height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Rename route")
+                .accessibilityIdentifier("planner.routeName")
+
+                Circle()
+                    .fill(isPersistedDraft ? Color.green : Color.yellow)
+                    .frame(width: 7, height: 7)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Save status")
+                    .accessibilityValue(isPersistedDraft ? "Saved" : "Unsaved changes")
+                    .accessibilityIdentifier("planner.saveStatus")
+
+                Button(action: saveDraftRoute) {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                }
+                .pillGlass()
+                .disabled(!hasRouteLeg || (hasTerrain && !hasCurrentProfile))
+                .accessibilityLabel("Save route")
+                .accessibilityIdentifier("planner.save")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    metricsRow
+                    Spacer(minLength: 0)
+                    disclosure
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    metricsRow
+                    disclosure
+                }
+            }
+        }
     }
 
     /// True when the routed profile actually contains elevation samples.
@@ -2672,26 +3157,60 @@ struct ActiveMap: View {
             Text(message).font(.caption).multilineTextAlignment(.center)
         }
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, minHeight: compactHeight ? 64 : 110)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("planner.profilePlaceholder")
     }
 
-    private var graphBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            graphHeader
-            if hasElevationProfile {
-                LiveElevationPlot(segments: displayedSegments, metric: metric, scrub: $scrubDistance,
-                                  selectedPointID: selectedPointID, onSelectPoint: selectGraphPoint)
-                    .frame(height: compactHeight ? 74 : 148)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("planner.liveProfile")
-                    .accessibilityLabel("Elevation profile across all route segments")
-                    .accessibilityValue(routePartStatus ?? "")
-            } else {
-                graphPlaceholder
+    private var usesAccessibilityText: Bool {
+        switch dynamicTypeSize {
+        case .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5:
+            true
+        default:
+            false
+        }
+    }
+
+    private func setCreateElevationExpanded(_ expanded: Bool) {
+        guard createElevationExpanded != expanded else { return }
+        if !expanded { scrubDistance = nil }
+        if reduceMotion {
+            createElevationExpanded = expanded
+        } else {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                createElevationExpanded = expanded
             }
-        }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14)
+        }
+    }
+
+    @ViewBuilder private var createElevationVisual: some View {
+        if hasElevationProfile {
+            LiveElevationPlot(segments: displayedSegments, units: displayUnits, scrub: $scrubDistance,
+                              selectedPointID: selectedPointID, onSelectPoint: selectGraphPoint)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("planner.liveProfile")
+                .accessibilityLabel("Elevation profile across all route segments")
+                .accessibilityValue(routePartStatus ?? "")
+        } else {
+            graphPlaceholder
+        }
+    }
+
+    private var graphBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            graphHeader
+            if createElevationExpanded && !isGeoPDF {
+                createElevationVisual
+                    .frame(maxWidth: .infinity)
+                    .frame(height: compactHeight ? 94 : 148)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+            }
+            // The disclosure hides only the plot/placeholder. Editing stays
+            // reachable below it and no routing/profile state is recomputed.
+            createToolRail()
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 8)
     }
 
     private func selectionInfoRow(_ info: SelectionInfo) -> some View {
@@ -2820,58 +3339,109 @@ struct ActiveMap: View {
         selectedPinID = nil
     }
 
-    /// The rail steps aside (animated) whenever the selection block, keyboard,
-    /// or a dialog needs the lower-right corner.
-    private var railLifted: Bool {
-        selectionInfo != nil || keyboardVisible || leavePrompt != nil
+    private func railControl(icon: String, label: String, identifier: String,
+                             title: String? = nil, value: String = "", hint: String, disabled: Bool = false,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                Text(title ?? label)
+                    .font(.caption2.weight(.semibold))
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(Palette.orange)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+        .accessibilityHint(hint)
+        .accessibilityIdentifier(identifier)
     }
 
-    private var createToolRail: some View {
-        Group {
-        if compactHeight {
-            HStack(spacing: 8) {
-                railControls
+    private var undoRailControl: some View {
+        railControl(icon: "arrow.uturn.backward", label: "Undo", identifier: "planner.undo",
+                    value: "\(undoStack.count) edits available",
+                    hint: "Reverts the most recent route edit",
+                    disabled: undoStack.isEmpty) {
+            undoEdit()
+        }
+    }
+
+    @ViewBuilder private var pointRailControl: some View {
+        if selectedPointID != nil {
+            railControl(icon: "mappin.and.ellipse", label: "Move point", identifier: "planner.point",
+                        hint: "Moves the selected route point to the crosshair",
+                        disabled: mapCenterCoordinate == nil) {
+                moveSelectionToCenter()
             }
         } else {
-            VStack(spacing: 8) {
-                railControls
+            railControl(icon: "smallcircle.filled.circle", label: "Add point", identifier: "planner.point",
+                        hint: "Adds a route point at the crosshair",
+                        disabled: mapCenterCoordinate == nil || selectedPinID != nil) {
+                if let coordinate = mapCenterCoordinate { addDraftPoint(coordinate) }
             }
-        }
         }
     }
 
-    @ViewBuilder private var railControls: some View {
-            railIcon("arrow.uturn.backward", label: "Undo") { undoEdit() }
-                .disabled(undoStack.isEmpty)
-            if selectedPointID != nil {
-                railPill("Move point", icon: "mappin.and.ellipse") { moveSelectionToCenter() }
-                    .disabled(mapCenterCoordinate == nil)
-                    .accessibilityLabel("Move point")
-            } else {
-                railPill("Point", icon: "smallcircle.filled.circle") {
-                    if let coordinate = mapCenterCoordinate { addDraftPoint(coordinate) }
-                }
-                .disabled(mapCenterCoordinate == nil || selectedPinID != nil)
-                .accessibilityLabel("Add point")
+    @ViewBuilder private var pinRailControl: some View {
+        if selectedPinID != nil {
+            railControl(icon: "mappin.and.ellipse", label: "Move pin", identifier: "planner.pin",
+                        hint: "Moves the selected pin to the crosshair",
+                        disabled: mapCenterCoordinate == nil) {
+                moveSelectionToCenter()
             }
-            if selectedPinID != nil {
-                railPill("Move pin", icon: "mappin.and.ellipse") { moveSelectionToCenter() }
-                    .disabled(mapCenterCoordinate == nil)
-                    .accessibilityLabel("Move pin")
-            } else {
-                railPill("Pin", icon: "mappin") { addPinAtCenter() }
-                    .disabled(mapCenterCoordinate == nil || selectedPointID != nil)
-                    .accessibilityLabel("Add pin")
+        } else {
+            railControl(icon: "mappin", label: "Add pin", identifier: "planner.pin",
+                        hint: "Adds a pin at the crosshair",
+                        disabled: mapCenterCoordinate == nil || selectedPointID != nil) {
+                addPinAtCenter()
+            }
         }
-            Button {
-                routingMode = routingMode == .magnet ? .line : .magnet
-            } label: {
-                Label(routingMode == .magnet ? "Magnet" : "Line",
-                      systemImage: routingMode == .magnet ? "point.topleft.down.to.point.bottomright.curvepath" : "line.diagonal")
-                    .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 40).pillGlass()
+    }
+
+    private var routingModeRailControl: some View {
+        let magnet = effectiveRoutingMode == .magnet
+        return railControl(icon: magnet ? "point.topleft.down.to.point.bottomright.curvepath" : "line.diagonal",
+                           label: "Routing mode: \(magnet ? "Magnet" : "Line")",
+                           identifier: "planner.routingMode",
+                           title: magnet ? "Snap" : "Straight",
+                           value: magnet ? "Magnet" : "Line",
+                           hint: isGeoPDF
+                               ? "GeoPDF maps use straight-line routing."
+                               : magnet
+                                   ? "Magnet snaps the next leg to available trails. Switch to Line for a straight leg."
+                                   : "Line draws the next leg straight. Switch to Magnet to snap to available trails.",
+                           disabled: isGeoPDF) {
+            routingMode = routingMode == .magnet ? .line : .magnet
+        }
+    }
+
+    /// Editing controls keep one hit-target height in a single equal-width row;
+    /// accessibility text sizes use a non-overlapping two-column grid instead.
+    @ViewBuilder private func createToolRail() -> some View {
+        if usesAccessibilityText {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                undoRailControl
+                pointRailControl
+                pinRailControl
+                routingModeRailControl
             }
-            .accessibilityLabel("Routing mode: \(routingMode == .magnet ? "Magnet" : "Line")")
-            .accessibilityIdentifier("planner.routingMode")
+        } else {
+            HStack(spacing: 4) {
+                undoRailControl
+                pointRailControl
+                pinRailControl
+                routingModeRailControl
+            }
+        }
     }
 
     private var mapCrosshair: some View {
@@ -2886,21 +3456,16 @@ struct ActiveMap: View {
         .accessibilityHidden(true)
     }
 
-    private func railPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: icon).foregroundStyle(Palette.orange)
-            }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 14).frame(minHeight: 40)
-            .pillGlass()
-        }
+    private func draftCoordinateIsUsable(_ coordinate: [Double]) -> Bool {
+        guard coordinate.count == 2 else { return false }
+        guard RegionMapRegistry.source(for: map.regionID)?.footprint != nil else { return true }
+        if library.routeCoordinate(coordinate, isCoveredBy: map) { return true }
+        notice = "Move the map center inside the offline coverage."
+        return false
     }
 
     private func addPinAtCenter() {
-        guard let coordinate = mapCenterCoordinate else { return }
+        guard let coordinate = mapCenterCoordinate, draftCoordinateIsUsable(coordinate) else { return }
         rememberEdit()
         let pin = TrailPin(id: UUID().uuidString, name: "Pin", icon: "campsite", coordinates: coordinate)
         draftPins.append(pin)
@@ -2912,16 +3477,6 @@ struct ActiveMap: View {
         pinCoordinateError = nil
         showPinEditor = true
     }
-
-    private func railIcon(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Palette.orange).frame(width: 44, height: 44).circleGlass()
-        }
-        .accessibilityLabel(label)
-        .accessibilityValue(label == "Undo" ? "\(undoStack.count) edits available" : "")
-    }
-
 
     private func rememberEdit() {
         let snapshot = draftSnapshot
@@ -2946,7 +3501,7 @@ struct ActiveMap: View {
     }
 
     private func addDraftPoint(_ coordinate: [Double]) {
-        guard coordinate.count == 2 else { return }
+        guard draftCoordinateIsUsable(coordinate) else { return }
         rememberEdit()
         let order = (draftSegments.flatMap(\.points).map(\.order).max() ?? 0) + 1
         let segment = draftSegments[activeSegmentIndex]
@@ -2955,7 +3510,7 @@ struct ActiveMap: View {
                                     coordinates: coordinate, color: inheritedColor)
         draftSegments[activeSegmentIndex].draftLegModes = segment.preparingDraftLegModes().draftLegModes
         if let previous = segment.points.last {
-            draftSegments[activeSegmentIndex].draftLegModes?[TrailSegment.legKey(previous, point)] = routingMode
+            draftSegments[activeSegmentIndex].draftLegModes?[TrailSegment.legKey(previous, point)] = effectiveRoutingMode
         }
         draftSegments[activeSegmentIndex].points.append(point)
     }
@@ -2980,7 +3535,7 @@ struct ActiveMap: View {
     }
 
     private func moveSelectionToCenter() {
-        guard let coordinate = mapCenterCoordinate, coordinate.count == 2 else { return }
+        guard let coordinate = mapCenterCoordinate, draftCoordinateIsUsable(coordinate) else { return }
         if let id = selectedPointID {
             rememberEdit()
             for segment in draftSegments.indices {
@@ -3062,7 +3617,12 @@ struct ActiveMap: View {
             return TrailSegment(id: segment.id, name: segment.name, color: segment.color, points: points,
                                 geometry: points.map(\.coordinates),
                                 elevation: TrailElevation(samples: [], gainMeters: nil, lossMeters: nil, distanceMeters: distance),
-                                visible: segment.visible)
+                                visible: segment.visible, gapBefore: segment.gapBefore,
+                                draftLegModes: isGeoPDF && points.count > 1
+                                    ? Dictionary(zip(points, points.dropFirst()).map {
+                                        (TrailSegment.legKey($0.0, $0.1), TahoeRoutingMode.line)
+                                    }, uniquingKeysWith: { first, _ in first })
+                                    : segment.draftLegModes)
         }
         var route = editingRoute ?? TrailRoute(id: draftID, name: draftName, segments: segments, pins: draftPins)
         route.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Route" : draftName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3071,6 +3631,7 @@ struct ActiveMap: View {
         if library.saveRoute(route) {
             library.linkRoute(route.id, to: map)
             savedSnapshot = draftSnapshot
+            hasPersistedRoute = true
             library.clearDraft(for: map, editing: editingRoute?.id)
             notice = "Route saved to Library."
         }
@@ -3078,7 +3639,8 @@ struct ActiveMap: View {
 
     private func recenter() {
         if isPreview {
-            if let fix = library.validLocation, map.reference.contains(fix) {
+            if let fix = library.validLocation,
+               library.routeCoordinate([fix.coordinate.longitude, fix.coordinate.latitude], isCoveredBy: map) {
                 commands.view?.recenter(fix)
             } else {
                 commands.view?.recenterToRegion()
@@ -3160,20 +3722,17 @@ private struct CompassNeedle: View {
 struct ScaleInterval {
     let label: String
     let width: CGFloat
-    init?(metersPerPoint: Double, metric: Bool) {
+    init?(metersPerPoint: Double, units: DisplayUnits) {
         guard metersPerPoint.isFinite, metersPerPoint > 0 else { return nil }
         let target = metersPerPoint * 100
-        let unit: Double
-        let suffix: String
-        if metric {
-            (unit, suffix) = target >= 1000 ? (1000, "km") : (1, "m")
-        } else {
-            (unit, suffix) = target >= 1609.344 ? (1609.344, "mi") : (0.3048, "ft")
-        }
-        let value = target/unit
+        // The scale follows the independent distance preference exactly; it
+        // does not switch miles to feet or kilometers to meters at small sizes.
+        let unitMeters = units.distance == .miles ? DisplayUnits.metersPerMile : 1_000.0
+        let value = target / unitMeters
+        guard value.isFinite, value > 0 else { return nil }
         let magnitude = pow(10, floor(log10(value)))
-        let roundValue = [1.0, 2, 5, 10].map { $0*magnitude }.last(where: { $0 <= value }) ?? magnitude
-        width = CGFloat(roundValue*unit/metersPerPoint)
-        label = "\(roundValue.formatted(.number.precision(.fractionLength(0...3)))) \(suffix)"
+        let roundValue = [1.0, 2, 5, 10].map { $0 * magnitude }.last(where: { $0 <= value }) ?? magnitude
+        width = CGFloat(roundValue * unitMeters / metersPerPoint)
+        label = units.scaleDistanceLabel(meters: roundValue * unitMeters)
     }
 }

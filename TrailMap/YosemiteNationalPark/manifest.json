@@ -1,0 +1,204 @@
+{
+  "artifacts": [
+    {
+      "bytes": 36130030,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 36130030,
+      "encoding": "identity",
+      "filename": "yosemite-national-park-base.pmtiles",
+      "id": "baseTiles",
+      "installedBytes": 36130030,
+      "maxNativeZoom": 15,
+      "maxZoom": 15,
+      "minZoom": 6,
+      "required": true,
+      "role": "baseTiles",
+      "sha256": "f4844bbb91c70ebc08b3e7295c5e80a9fcb468112ccfe9d4485f920f7a46cf4f"
+    },
+    {
+      "bytes": 29869876,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 29869876,
+      "encoding": "terrarium",
+      "filename": "yosemite-terrain.pmtiles",
+      "id": "terrainTiles",
+      "installedBytes": 29869876,
+      "maxZoom": 12,
+      "minZoom": 8,
+      "overzoomNote": "Terrarium z8\u201312 package; source z13 remains in the build cache and z12 tiles overzoom above z12.",
+      "required": false,
+      "role": "terrainTiles",
+      "sha256": "13f7006864f23d60ba26c498fd88479986d8f322e77e3ce0db57c41ce072bff1",
+      "sourceMaxZoom": 13
+    },
+    {
+      "bytes": 30774276,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 30774276,
+      "effectivePixelSizeMetersApprox": 30.2,
+      "encoding": "identity",
+      "filename": "yosemite-contours.pmtiles",
+      "id": "contours",
+      "indexIntervalMeters": 100,
+      "installedBytes": 30774276,
+      "intervalMeters": 20,
+      "maxZoom": 14,
+      "minZoom": 10,
+      "overzoomNote": "Contours generalized from z13 terrain at ~30 m effective sampling; z14 maximum is overzoomed above z14.",
+      "pixelStride": 2,
+      "required": false,
+      "role": "contours",
+      "sha256": "1040466491d26a3f6925ea8cf3c8bdaeddcd0555cb6d573e8d6ab9aea4d23826",
+      "sourceLayer": "contour",
+      "sourceZoom": 13
+    },
+    {
+      "bytes": 31408128,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 31408128,
+      "encoding": "sqlite",
+      "filename": "graph.sqlite",
+      "id": "routingGraph",
+      "installedBytes": 31408128,
+      "required": false,
+      "role": "routingGraph",
+      "sha256": "c7f167ca493662345134d44bbffe907b19145faba26fe0f5caac876ccae147bf"
+    },
+    {
+      "bytes": 454656,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 454656,
+      "encoding": "sqlite",
+      "filename": "places.sqlite",
+      "id": "places",
+      "installedBytes": 454656,
+      "required": false,
+      "role": "places",
+      "sha256": "f130eb77f6c3bd50d48356b0e71739c4c887d94477763b1bd46d6eeafb0ad7e6"
+    },
+    {
+      "bytes": 64061440,
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "downloadBytes": 64061440,
+      "encoding": "deflate-blocks",
+      "filename": "elevation.sqlite",
+      "id": "terrain",
+      "installedBytes": 64061440,
+      "required": true,
+      "role": "terrain",
+      "sha256": "cd59051515bc72ad9d89d2af302c280ad638eb34e0ef513515fc1290b4989825"
+    },
+    {
+      "bytes": 290,
+      "downloadBytes": 290,
+      "encoding": "identity",
+      "filename": "coverage.json",
+      "id": "coverage",
+      "installedBytes": 290,
+      "required": false,
+      "sha256": "48b8e04974e63775e82ab8bab92c87eae9c2e0229cce005830792ea974d258ab"
+    },
+    {
+      "bytes": 679936,
+      "catalogRevision": "yosemite-routes-2026-12-28-approved-50-a",
+      "compatibleMapRevision": "dev-20261228-yosemite-v1-included-routes-50-01",
+      "dependencies": {
+        "elevationSha256": "cd59051515bc72ad9d89d2af302c280ad638eb34e0ef513515fc1290b4989825",
+        "elevationSourceRevision": "yosemite-terrarium-z13-20261228",
+        "profileAlgorithm": "trailmap-median-3m-v1",
+        "profileSpacingMeters": 25,
+        "routingRevision": "yosemite-osm-3d62ee7fa4",
+        "routingSha256": "c7f167ca493662345134d44bbffe907b19145faba26fe0f5caac876ccae147bf",
+        "verticalDatum": "NAVD88"
+      },
+      "downloadBytes": 679936,
+      "encoding": "identity",
+      "filename": "routes.sqlite",
+      "id": "includedRoutes",
+      "installedBytes": 679936,
+      "regionID": "yosemite-national-park",
+      "required": false,
+      "routeCount": 50,
+      "schemaVersion": 2,
+      "sha256": "58e8fbb3cc11c7901490af534a6702b7989cc0ea807a126146e981363a159392"
+    },
+    {
+      "bytes": 69174,
+      "downloadBytes": 69174,
+      "encoding": "identity",
+      "filename": "cartography-yosemite.json",
+      "id": "cartography",
+      "installedBytes": 69174,
+      "required": false,
+      "sha256": "9308e3864206765b2a6b2e1445ae75028ff40ab13ca30af095c28c57a8c37008"
+    }
+  ],
+  "attribution": "Map data © OpenStreetMap contributors · Elevation © USGS 3DEP / Mapzen Terrarium",
+  "rendering": {
+    "relief": "high-detail",
+    "tileSchema": "hydro-v1"
+  },
+  "coverage": {
+    "east": -119.09,
+    "north": 38.29,
+    "south": 37.29,
+    "west": -119.99
+  },
+  "name": "Yosemite National Park",
+  "regionID": "yosemite-national-park",
+  "revision": "dev-20261228-yosemite-v1-included-routes-50-01",
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "attribution": "\u00a9 OpenStreetMap contributors",
+      "date": "2026-12-28",
+      "id": "osm",
+      "license": "ODbL-1.0",
+      "sourceType": "Overpass API extract (buffered bounding-box clip around Yosemite National Park, CA)"
+    },
+    {
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen",
+      "coverage": [
+        -119.99,
+        37.29,
+        -119.09,
+        38.29
+      ],
+      "date": "2026-12-28",
+      "effectivePixelSizeMetersApprox": 30.2,
+      "id": "elevation",
+      "license": "Public-domain elevation source; Terrarium tile encoding",
+      "sourceType": "z13 Terrarium RGB elevation tiles (AWS elevation-tiles-prod)"
+    }
+  ]
+}

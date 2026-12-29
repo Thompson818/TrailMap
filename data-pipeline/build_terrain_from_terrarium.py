@@ -72,9 +72,10 @@ def tile_bounds(zoom, x, y):
 
 
 def lonlat_grid(zoom, x, y, size):
-    west, south, east, north = tile_bounds(zoom, x, y)
-    xs = np.linspace(west, east, size, endpoint=False) + (east - west) / size / 2
-    ys = np.linspace(north, south, size, endpoint=False) + (north - south) / size / 2
+    n = 1 << zoom
+    pixel_centers = (np.arange(size, dtype=np.float64) + 0.5) / size
+    xs = (x + pixel_centers) * (360.0 / n) - 180.0
+    ys = np.degrees(np.arctan(np.sinh(np.pi * (1.0 - 2.0 * (y + pixel_centers) / n))))
     lon = np.repeat(xs[None, :], size, axis=0)
     lat = np.repeat(ys[:, None], size, axis=1)
     return lon, lat
@@ -85,17 +86,18 @@ def sample_mosaic(lon_grid, lat_grid, mosaic_lons, mosaic_lats, dem):
 
     mosaic_lons: ascending 1-D longitudes of pixel centers (width,)
     mosaic_lats: ascending 1-D latitudes of pixel centers (height,) matching dem rows
-    dem: (height, width) float array, row 0 = southernmost? No: dem rows follow
-         mosaic_lats order (ascending latitude = south to north).
+    dem: (height, width) float array; row 0 is southernmost.
     """
-    dx = mosaic_lons[1] - mosaic_lons[0]
-    dy = mosaic_lats[1] - mosaic_lats[0]
-    col = (lon_grid - mosaic_lons[0]) / dx
-    row = (lat_grid - mosaic_lats[0]) / dy
     h, w = dem.shape
+    dx = mosaic_lons[1] - mosaic_lons[0]
+    # Terrarium pixels are evenly spaced in Mercator y, not latitude.
+    south, north = np.arcsinh(np.tan(np.radians(mosaic_lats[[0, -1]])))
+    dy = (north - south) / (h - 1)
+    col = (lon_grid - mosaic_lons[0]) / dx
+    row = (np.arcsinh(np.tan(np.radians(lat_grid))) - south) / dy
     valid = (col >= 0) & (col <= w - 1) & (row >= 0) & (row <= h - 1)
-    col = np.clip(col, 0, w - 1.001)
-    row = np.clip(row, 0, h - 1.001)
+    col = np.clip(col, 0, w - 1)
+    row = np.clip(row, 0, h - 1)
     c0 = np.floor(col).astype(np.int32)
     r0 = np.floor(row).astype(np.int32)
     c1 = np.minimum(c0 + 1, w - 1)

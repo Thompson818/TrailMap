@@ -1,6 +1,6 @@
 import Foundation
 import SQLite3
-import Compression
+import zlib
 
 struct IncludedRouteSummary: Identifiable, Equatable {
     var routeID: String
@@ -125,23 +125,54 @@ enum IncludedRouteCatalogLoader {
         case "identity-json":
             return blob
         case "zlib-json":
-            var capacity = max(blob.count * 8, 4096)
-            for _ in 0..<8 {
+            let maxCapacity = 16 * 1024 * 1024
+            guard !blob.isEmpty, blob.count <= maxCapacity else { throw IncludedRouteCatalogError.invalidDetail }
+            var capacity = min(max(blob.count * 8, 4096), maxCapacity)
+            while capacity <= maxCapacity {
                 var output = [UInt8](repeating: 0, count: capacity)
-                let written = blob.withUnsafeBytes { source in
+                var written = uLongf(capacity)
+                let result = blob.withUnsafeBytes { source in
                     output.withUnsafeMutableBytes { destination in
-                        compression_decode_buffer(destination.baseAddress!.assumingMemoryBound(to: UInt8.self), capacity,
-                                                  source.baseAddress!.assumingMemoryBound(to: UInt8.self), blob.count,
-                                                  nil, COMPRESSION_ZLIB)
+                        uncompress(destination.baseAddress!.assumingMemoryBound(to: Bytef.self), &written,
+                                   source.baseAddress!.assumingMemoryBound(to: Bytef.self), uLong(blob.count))
                     }
                 }
-                if written > 0 { return Data(output.prefix(written)) }
-                capacity *= 2
+                switch result {
+                case Z_OK:
+                    return Data(output.prefix(Int(written)))
+                case Z_BUF_ERROR:
+                    guard capacity < maxCapacity else { throw IncludedRouteCatalogError.invalidDetail }
+                    capacity = min(capacity * 2, maxCapacity)
+                default:
+                    throw IncludedRouteCatalogError.invalidDetail
+                }
             }
             throw IncludedRouteCatalogError.invalidDetail
         default:
             throw IncludedRouteCatalogError.invalidDetail
         }
+    }
+
+    fileprivate static func decodedWarningCodes(json: String) -> [String] {
+        guard let value = try? JSONSerialization.jsonObject(with: Data(json.utf8)),
+              let entries = value as? [Any] else { return [] }
+        var seen = Set<String>()
+        var codes: [String] = []
+        for entry in entries {
+            let rawCode: String?
+            if let code = entry as? String {
+                rawCode = code
+            } else if let object = entry as? [String: Any] {
+                rawCode = (object["code"] as? String) ?? (object["type"] as? String)
+            } else {
+                rawCode = nil
+            }
+            guard let code = rawCode?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !code.isEmpty,
+                  seen.insert(code).inserted else { continue }
+            codes.append(code)
+        }
+        return codes
     }
 
     static func validate(_ url: URL, regionID: String, catalogRevision: String?, compatibleMapRevision: String?) -> Bool {
@@ -199,7 +230,7 @@ extension IncludedRouteSummary {
         if let profileData = try? IncludedRouteCatalogLoader.decodedJSONData(encoding: text(2), blob: blob(3)) {
             profile = try? JSONDecoder().decode(TrailElevation.self, from: profileData)
         }
-        let warnings = (try? JSONDecoder().decode([String].self, from: Data(text(4).utf8))) ?? []
+        let warnings = IncludedRouteCatalogLoader.decodedWarningCodes(json: text(4))
         let endpoints = [geometry.first, geometry.last].compactMap { $0 }.enumerated().map { index, coordinates in
             TrailRoutePoint(id: "\(typedID)-endpoint-\(index)", name: index == 0 ? "Start" : "End", order: index, coordinates: coordinates)
         }

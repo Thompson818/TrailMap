@@ -19,6 +19,105 @@ enum RouteMapCoverage: Equatable {
     case none, partial, full
 }
 
+/// Resolution of a custom route to the one library map allowed to offer it.
+///
+/// An explicit persisted link is authoritative whenever its map record exists,
+/// even if overlap is partial. A link whose target record is absent is preserved
+/// but makes the route unassigned until that map returns; it is never treated as
+/// permission to offer the route elsewhere. Unlinked routes may be inferred only
+/// when geometry coverage has one unambiguous owner. Inference is purely
+/// presentational/reporting state and never writes `routeMapLinks`.
+enum CustomRouteOwnership: Equatable {
+    enum UnassignedReason: String, Equatable {
+        case noCoverage
+        case ambiguousCoverage
+    }
+
+    case explicit(map: MapRecord)
+    case inferred(map: MapRecord, coverage: RouteMapCoverage)
+    case missingLinkedMap(mapID: String)
+    case unassigned(reason: UnassignedReason)
+
+    /// The owning map when this route may be offered under exactly one map.
+    var assignedMap: MapRecord? {
+        switch self {
+        case .explicit(let map): map
+        case .inferred(let map, _): map
+        case .missingLinkedMap, .unassigned: nil
+        }
+    }
+
+    /// Whether the route belongs in the Library unassigned aggregate. Missing
+    /// explicit targets are intentionally included here while their link persists.
+    var isUnassigned: Bool { assignedMap == nil }
+
+    /// Pure ownership decision shared by the library and host tests. `maps` is
+    /// the library record list used to resolve explicit IDs; `coverageCandidates`
+    /// must contain only available maps whose geometry coverage is not `.none`.
+    /// The function performs no file IO and never mutates links.
+    static func resolve(explicitLinkedMapID: String?, maps: [MapRecord],
+                        coverageCandidates: [(map: MapRecord, coverage: RouteMapCoverage)]) -> CustomRouteOwnership {
+        if let linkedID = explicitLinkedMapID {
+            if let linked = maps.first(where: { $0.id.uuidString == linkedID }) {
+                return .explicit(map: linked)
+            }
+            return .missingLinkedMap(mapID: linkedID)
+        }
+
+        let full = coverageCandidates.filter { $0.coverage == .full }
+        if full.count == 1, let owner = full.first {
+            return .inferred(map: owner.map, coverage: .full)
+        }
+        if full.count > 1 {
+            return .unassigned(reason: .ambiguousCoverage)
+        }
+        let partial = coverageCandidates.filter { $0.coverage == .partial }
+        if partial.count == 1, let owner = partial.first {
+            return .inferred(map: owner.map, coverage: .partial)
+        }
+        if partial.count > 1 {
+            return .unassigned(reason: .ambiguousCoverage)
+        }
+        return .unassigned(reason: .noCoverage)
+    }
+}
+
+/// Exact managed locations for one custom route. `v2URL` is the current archive;
+/// `legacyURL` is the surviving per-route legacy JSON location that may or may
+/// not exist after migration. The URLs are read-only inventory information and
+/// must not be used as a second save path implementation.
+struct SavedRouteStorageLocation: Equatable {
+    var v2URL: URL
+    var legacyURL: URL
+}
+
+struct ImportedMapStorageEntry: Equatable {
+    var map: MapRecord
+    var url: URL
+}
+
+struct SavedRouteStorageEntry: Equatable {
+    var route: TrailRoute
+    var location: SavedRouteStorageLocation
+    var ownership: CustomRouteOwnership
+}
+
+/// Read-only inventory of the files owned by `MapLibrary`. Byte accounting is
+/// centralized in `StorageSnapshot`; this type only exposes real locations.
+struct LibraryStorageInventory: Equatable {
+    var importedMaps: [ImportedMapStorageEntry]
+    var savedRoutes: [SavedRouteStorageEntry]
+    /// Route-shaped files that could not be matched to a decoded route ID
+    /// (SHA-256 route filenames are one-way). They still occupy storage and are
+    /// reported through the unassigned aggregate.
+    var orphanedRouteFiles: [URL]
+    /// Shared route-store files such as the legacy multi-route index. They are
+    /// never divided across guessed per-route owners.
+    var sharedRouteFiles: [URL]
+    /// True when a route-store directory itself could not be enumerated.
+    var routeStoreEnumerationPartial: Bool
+}
+
 @MainActor final class MapLibrary: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var maps: [MapRecord] = []
     @Published var routes: [TrailRoute] = [] {
@@ -78,6 +177,13 @@ enum RouteMapCoverage: Equatable {
     private func legacyRouteURL(_ id: String) -> URL {
         let key = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
         return routeDocuments.appendingPathComponent(key + ".json")
+    }
+
+    /// Read-only access to the exact managed filenames used for a route. This
+    /// keeps storage inventory aligned with save/delete instead of reconstructing
+    /// SHA-256 paths in a second subsystem.
+    func storageLocation(for route: TrailRoute) -> SavedRouteStorageLocation {
+        SavedRouteStorageLocation(v2URL: routeURL(route.id), legacyURL: legacyRouteURL(route.id))
     }
 
     private func packRefs(for route: TrailRoute) -> [TrailPackRefV2] {
@@ -156,6 +262,53 @@ enum RouteMapCoverage: Equatable {
         if needsRecovery { message = "Some routes could not be read. Their files are retained." }
     }
 
+    /// One read-only inventory of library-owned storage. It includes exact
+    /// current/legacy locations for decoded routes, route-shaped orphans whose
+    /// one-way filenames cannot be mapped back to IDs, and shared route-store
+    /// files. It does not count bytes, follow links, or mutate anything.
+    func storageInventory() -> LibraryStorageInventory {
+        let fileManager = FileManager.default
+        let routeEntries = sortedCustomRoutes(routes).map {
+            SavedRouteStorageEntry(route: $0, location: storageLocation(for: $0), ownership: ownership(for: $0))
+        }
+        let expectedV2Names = Set(routeEntries.map { $0.location.v2URL.lastPathComponent })
+        let expectedLegacyNames = Set(routeEntries.map { $0.location.legacyURL.lastPathComponent })
+        var orphaned: [URL] = []
+        var enumerationPartial = false
+
+        if let children = try? fileManager.contentsOfDirectory(at: routeV2Documents, includingPropertiesForKeys: nil) {
+            orphaned += children.filter {
+                $0.pathExtension == "trailmaproute" && !expectedV2Names.contains($0.lastPathComponent)
+            }
+        } else {
+            enumerationPartial = true
+        }
+        if let children = try? fileManager.contentsOfDirectory(at: routeDocuments, includingPropertiesForKeys: nil) {
+            orphaned += children.filter {
+                $0.pathExtension == "json"
+                    && $0.lastPathComponent != "routes.json"
+                    && !expectedLegacyNames.contains($0.lastPathComponent)
+            }
+        } else {
+            enumerationPartial = true
+        }
+
+        var shared: [URL] = []
+        for candidate in [routesIndex, routeDocuments.appendingPathComponent("routes.json")]
+        where fileManager.fileExists(atPath: candidate.path) && !shared.contains(candidate) {
+            shared.append(candidate)
+        }
+
+        let imported = sortedMaps
+            .filter { $0.regionID == nil }
+            .map { ImportedMapStorageEntry(map: $0, url: url($0)) }
+        return LibraryStorageInventory(importedMaps: imported,
+                                       savedRoutes: routeEntries,
+                                       orphanedRouteFiles: orphaned.sorted { $0.path < $1.path },
+                                       sharedRouteFiles: shared,
+                                       routeStoreEnumerationPartial: enumerationPartial)
+    }
+
     override init() {
         defaults = Self.testMode ? UserDefaults(suiteName: "TrailMapUITest")! : .standard
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -164,7 +317,11 @@ enum RouteMapCoverage: Equatable {
         if Self.testMode && ProcessInfo.processInfo.arguments.contains("-reset-test-data") {
             try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
             defaults.removePersistentDomain(forName: "TrailMapUITest")
-            for key in ["metricScale", "mapLabelsVisible", "mapContoursVisible", "mapHiddenLayerGroups"] {
+            // DisplayUnits' migration sentinel keys are private; keep these
+            // literals synchronized so UI-test resets cannot trigger remigration.
+            for key in ["metricScale", "displayDistanceUnit", "displayElevationUnit",
+                        "displayDistanceUnitMigratedFromMetricScale", "displayElevationUnitMigratedFromMetricScale",
+                        "mapLabelsVisible", "mapContoursVisible", "mapHiddenLayerGroups"] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
@@ -257,6 +414,7 @@ enum RouteMapCoverage: Equatable {
     /// installed again. Package map bytes are owned by OfflinePackStore, never
     /// by this library index.
     func syncInstalledPacks(_ packs: [InstalledRegionPack]) {
+        routeCoverageCache.removeAll()
         let packIDs = Set(packs.map(\.id))
         var updated = maps.filter { map in
             guard map.checksum?.hasPrefix("pack:") == true else { return true }
@@ -267,19 +425,30 @@ enum RouteMapCoverage: Equatable {
         for pack in packs {
             guard let source = RegionMapRegistry.source(for: pack.id), let bounds = source.coverageBounds else { continue }
             let id = Self.deterministicUUID("trailmap-pack:\(pack.id)")
-            if let index = updated.firstIndex(where: { $0.regionID == pack.id }) {
-                if updated[index].id != id || updated[index].name != pack.name {
-                    updated[index] = MapRecord(id: id, name: pack.name, reference: GeoReference(bounds: bounds),
-                                               checksum: "pack:\(pack.id)", originalFilename: "manifest.json", regionID: pack.id)
+            let reference = GeoReference(bounds: bounds)
+            if let index = updated.firstIndex(where: {
+                $0.regionID == pack.id && $0.checksum?.hasPrefix("pack:") == true
+            }) {
+                let old = updated[index]
+                let boundsChanged = old.reference.lat0 != reference.lat0 || old.reference.lon0 != reference.lon0
+                    || old.reference.latX != reference.latX || old.reference.lonX != reference.lonX
+                    || old.reference.latY != reference.latY || old.reference.lonY != reference.lonY
+                if boundsChanged {
+                    updated[index] = MapRecord(id: old.id, name: old.name, reference: reference,
+                                               checksum: old.checksum, originalFilename: old.originalFilename,
+                                               regionID: old.regionID)
                     changed = true
                 }
-            } else {
-                updated.append(MapRecord(id: id, name: pack.name, reference: GeoReference(bounds: bounds),
+            } else if !updated.contains(where: { $0.regionID == pack.id }) {
+                updated.append(MapRecord(id: id, name: pack.name, reference: reference,
                                          checksum: "pack:\(pack.id)", originalFilename: "manifest.json", regionID: pack.id))
                 changed = true
             }
         }
-        guard changed else { return }
+        guard changed else {
+            updateMatches()
+            return
+        }
         do {
             try save(updated)
             if let active, !updated.contains(where: { $0.id == active.id }) { home() }
@@ -289,10 +458,11 @@ enum RouteMapCoverage: Equatable {
     }
 
     func url(_ map: MapRecord) -> URL {
-        if map.regionID == "tahoe-desolation", let url = TahoeResources.map { return url }
-        if let source = RegionMapRegistry.source(for: map.regionID), let url = source.pmtilesURL {
-            return url
+        if let source = RegionMapRegistry.source(for: map.regionID) {
+            if let url = source.pdfURL { return url }
+            if let url = source.pmtilesURL { return url }
         }
+        if map.regionID == "tahoe-desolation", let url = TahoeResources.map { return url }
         return directory.appendingPathComponent(map.filename)
     }
 
@@ -323,20 +493,110 @@ enum RouteMapCoverage: Equatable {
         } catch { message = "Glacier National Park could not be added to the library." }
     }
 
+    func registerBundledYosemite() {
+        let id = UUID(uuidString: "A1B2C3D4-55E6-4F7A-8B9C-D0E1F2A3B4C5")!
+        guard !defaults.bool(forKey: "yosemiteNationalParkRegistered"),
+              !maps.contains(where: { $0.id == id || $0.regionID == "yosemite-national-park" }),
+              let source = RegionMapRegistry.source(for: "yosemite-national-park"),
+              let bounds = source.coverageBounds else { return }
+        let reference = GeoReference(bounds: bounds)
+        let map = MapRecord(id: id, name: source.name, reference: reference,
+                            originalFilename: "yosemite-national-park-base.pmtiles",
+                            regionID: "yosemite-national-park")
+        do {
+            try save(maps + [map])
+            defaults.set(true, forKey: "yosemiteNationalParkRegistered")
+            updateMatches()
+        } catch { message = "Yosemite National Park could not be added to the library." }
+    }
+
     func linkRoute(_ routeID: String, to map: MapRecord) {
-        var links = defaults.dictionary(forKey: "routeMapLinks") as? [String: String] ?? [:]
+        var links = routeMapLinks()
         links[routeID] = map.id.uuidString
         defaults.set(links, forKey: "routeMapLinks")
         objectWillChange.send()
     }
+
+    private func routeMapLinks() -> [String: String] {
+        defaults.dictionary(forKey: "routeMapLinks") as? [String: String] ?? [:]
+    }
+
+    /// Raw persisted explicit link target. This is intentionally distinct from
+    /// provenance: `TrailProvenanceV2.packRefs` records data lineage and is not
+    /// a map assignment.
+    private func explicitLinkedMapID(for route: TrailRoute) -> String? {
+        routeMapLinks()[route.id]
+    }
+
     func linkedMap(for route: TrailRoute) -> MapRecord? {
-        let links = defaults.dictionary(forKey: "routeMapLinks") as? [String: String] ?? [:]
-        guard let id = links[route.id] else { return nil }
+        guard let id = explicitLinkedMapID(for: route) else { return nil }
         return maps.first { $0.id.uuidString == id }
     }
     func hasMissingLinkedMap(for route: TrailRoute) -> Bool {
-        let links = defaults.dictionary(forKey: "routeMapLinks") as? [String: String] ?? [:]
-        return links[route.id] != nil && linkedMap(for: route) == nil
+        explicitLinkedMapID(for: route) != nil && linkedMap(for: route) == nil
+    }
+
+    /// Whether the resource backing a library map is currently present. This is
+    /// used only for legacy ownership inference; an existing explicit link still
+    /// owns a route even when its target file is temporarily unreadable.
+    func mapResourceIsAvailable(_ map: MapRecord) -> Bool {
+        if let source = RegionMapRegistry.source(for: map.regionID) {
+            let declared = [source.pmtilesURL, source.pdfURL].compactMap { $0 }
+            if !declared.isEmpty {
+                return declared.contains { FileManager.default.fileExists(atPath: $0.path) }
+            }
+            if map.regionID == "tahoe-desolation", let url = TahoeResources.map {
+                return FileManager.default.fileExists(atPath: url.path)
+            }
+            return false
+        }
+        return FileManager.default.fileExists(atPath: url(map).path)
+    }
+
+    /// Resolve the single map that may offer a custom route.
+    ///
+    /// Resolution order required by the route ownership contract:
+    /// 1. an explicit link to an existing `MapRecord` owns the route;
+    /// 2. an explicit link to a missing record remains unassigned/restorable;
+    /// 3. unlinked legacy geometry may infer a unique full-coverage owner;
+    /// 4. if no full owner exists, it may infer a unique partial-coverage owner;
+    /// 5. overlapping ties, absent coverage, and malformed/missing targets stay
+    ///    unassigned. This function never writes or clears the persisted link.
+    func ownership(for route: TrailRoute) -> CustomRouteOwnership {
+        let explicitID = explicitLinkedMapID(for: route)
+        if explicitID != nil {
+            return CustomRouteOwnership.resolve(explicitLinkedMapID: explicitID, maps: maps, coverageCandidates: [])
+        }
+        let candidates: [(map: MapRecord, coverage: RouteMapCoverage)] = sortedMaps
+            .filter { mapResourceIsAvailable($0) }
+            .compactMap { map in
+                let coverage = routeCoverage(route, on: map)
+                return coverage == .none ? nil : (map, coverage)
+            }
+        return CustomRouteOwnership.resolve(explicitLinkedMapID: nil, maps: maps, coverageCandidates: candidates)
+    }
+
+    /// The assigned owner for presentation/navigation, if exactly one exists.
+    func ownerMap(for route: TrailRoute) -> MapRecord? {
+        ownership(for: route).assignedMap
+    }
+
+    private func sortedCustomRoutes(_ input: [TrailRoute]) -> [TrailRoute] {
+        input.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    /// Custom routes owned by `map` under the explicit/inferred ownership policy.
+    func routesOwned(by map: MapRecord) -> [TrailRoute] {
+        sortedCustomRoutes(routes.filter { ownership(for: $0).assignedMap?.id == map.id })
+    }
+
+    /// Custom routes that have no safe single owner: unlinked ambiguous/no-coverage
+    /// routes plus routes whose explicit target map is currently missing.
+    func unassignedCustomRoutes() -> [TrailRoute] {
+        sortedCustomRoutes(routes.filter { ownership(for: $0).isUnassigned })
     }
 
 
@@ -433,10 +693,16 @@ enum RouteMapCoverage: Equatable {
             && (-180...180).contains(coordinate[0]) && (-90...90).contains(coordinate[1])
     }
     func routeCoordinate(_ coordinate: [Double], isCoveredBy map: MapRecord) -> Bool {
-        guard isValidRouteCoordinate(coordinate),
-              let point = map.reference.point(latitude: coordinate[1], longitude: coordinate[0]),
+        guard isValidRouteCoordinate(coordinate) else { return false }
+        let source = RegionMapRegistry.source(for: map.regionID)
+        if let footprint = source?.footprint, let bounds = source?.coverageBounds {
+            return (bounds.west...bounds.east).contains(coordinate[0])
+                && (bounds.south...bounds.north).contains(coordinate[1])
+                && footprint.contains(coordinate)
+        }
+        guard let point = map.reference.point(latitude: coordinate[1], longitude: coordinate[0]),
               map.reference.box.contains(point) else { return false }
-        guard let source = RegionMapRegistry.source(for: map.regionID), let bounds = source.coverageBounds else { return true }
+        guard let bounds = source?.coverageBounds else { return true }
         return (bounds.west...bounds.east).contains(coordinate[0])
             && (bounds.south...bounds.north).contains(coordinate[1])
     }
@@ -490,6 +756,7 @@ enum RouteMapCoverage: Equatable {
         routeCoverage(sequences: [coordinates], on: map)
     }
     func routeCoverage(sequences: [[[Double]]], on map: MapRecord) -> RouteMapCoverage {
+        let footprint = RegionMapRegistry.source(for: map.regionID)?.footprint
         var sawValid = false
         var overlaps = false
         var complete = true
@@ -504,7 +771,13 @@ enum RouteMapCoverage: Equatable {
                 else { complete = false }
             }
             for (first, second) in zip(sequence, sequence.dropFirst()) {
-                if routeSegment(first, second, overlaps: map) { overlaps = true }
+                if let footprint, isValidRouteCoordinate(first), isValidRouteCoordinate(second) {
+                    let covered = footprint.segmentCoverage(first, second)
+                    overlaps = overlaps || covered.overlaps
+                    complete = complete && covered.complete
+                } else if footprint == nil && routeSegment(first, second, overlaps: map) {
+                    overlaps = true
+                }
             }
         }
         guard sawValid, overlaps else { return .none }
@@ -520,13 +793,19 @@ enum RouteMapCoverage: Equatable {
         routeCoverageCache[key] = result
         return result
     }
+    /// Raw geometry overlap with no ownership policy applied. This remains useful
+    /// for diagnostics, editing, and coverage tests; Navigate must not use it as
+    /// the route-offering list when an explicit link points at another map.
+    func routesGeometricallyOverlapping(_ map: MapRecord) -> [TrailRoute] {
+        sortedCustomRoutes(routes.filter { routeCoverage($0, on: map) != .none })
+    }
+
+    /// Custom routes offered on `map`. The historical name is retained for the
+    /// existing UI seam, but the result is ownership-scoped rather than a raw
+    /// overlap query: explicit links win, links elsewhere suppress overlap on
+    /// this map, and unlinked geometry appears only for its unambiguous owner.
     func routesOverlapping(_ map: MapRecord) -> [TrailRoute] {
-        routes
-            .filter { routeCoverage($0, on: map) != .none }
-            .sorted {
-                let order = $0.name.localizedCaseInsensitiveCompare($1.name)
-                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
-            }
+        routesOwned(by: map)
     }
 
     #if DEBUG
@@ -575,7 +854,13 @@ enum RouteMapCoverage: Equatable {
         let outside = route("qa-nav-outside", "QA Outside Route", [
             [0.0, 0.0], [0.1, 0.1]
         ])
-        for seeded in [alpine, lake, partial, crossing, outside] {
+        let pdfOutBack = route("qa-nav-pdf-out-back", "QA PDF Out and Back", [
+            [-119.910, 38.164], [-119.900, 38.169], [-119.891, 38.166],
+            [-119.900, 38.169], [-119.910, 38.164]
+        ])
+        let includePDFOutBack = ProcessInfo.processInfo.arguments.contains("-seed-pdf-direction-route")
+        let seededRoutes = [alpine, lake, partial, crossing, outside] + (includePDFOutBack ? [pdfOutBack] : [])
+        for seeded in seededRoutes {
             if let existing = routes.first(where: { $0.id == seeded.id }) {
                 if existing.name != seeded.name || existing.segments != seeded.segments || existing.pins != seeded.pins {
                     saveRoute(seeded)
@@ -586,7 +871,7 @@ enum RouteMapCoverage: Equatable {
         }
         if ProcessInfo.processInfo.arguments.contains("-link-seeded-routes"),
            let bear = maps.first(where: { $0.name == "Bear Lake" }) {
-            for seeded in [alpine, lake, partial, crossing] {
+            for seeded in [alpine, lake, partial, crossing] + (includePDFOutBack ? [pdfOutBack] : []) {
                 linkRoute(seeded.id, to: bear)
             }
         }
@@ -809,6 +1094,7 @@ enum RouteMapCoverage: Equatable {
                 try save(maps.filter { $0.id != map.id })
                 if map.regionID == "tahoe-desolation" { defaults.removeObject(forKey: "tahoeDevelopmentRegistered") }
                 if map.regionID == "glacier-national-park" { defaults.removeObject(forKey: "glacierNationalParkRegistered") }
+                if map.regionID == "yosemite-national-park" { defaults.removeObject(forKey: "yosemiteNationalParkRegistered") }
                 if active?.id == map.id {
                     activeRouteID = nil
                     home()
@@ -842,6 +1128,7 @@ enum RouteMapCoverage: Equatable {
             }
             if map.regionID == "tahoe-desolation" { defaults.removeObject(forKey: "tahoeDevelopmentRegistered") }
             if map.regionID == "glacier-national-park" { defaults.removeObject(forKey: "glacierNationalParkRegistered") }
+            if map.regionID == "yosemite-national-park" { defaults.removeObject(forKey: "yosemiteNationalParkRegistered") }
             if active?.id == map.id {
                 activeRouteID = nil
                 home()
@@ -853,10 +1140,23 @@ enum RouteMapCoverage: Equatable {
         active = map
         defaults.set("map", forKey: "lastPage")
         defaults.set(map.id.uuidString, forKey: "lastMap")
-        if let routeID = activeRouteID {
-            let overlaps = routes.first(where: { $0.id == routeID })
-                .map { routeCoverage($0, on: map) != .none } ?? false
-            if !overlaps { activeRouteID = nil }
+        guard let routeID = activeRouteID else { return }
+
+        if routeID.hasPrefix("included:") {
+            // Included routes are catalog-owned. The old overlap-only check
+            // looked exclusively in the custom route array and therefore cleared
+            // every persisted included route as soon as its map was activated.
+            guard let included = includedRouteSummary(typedID: routeID), included.map.id == map.id else {
+                activeRouteID = nil
+                return
+            }
+            return
+        }
+
+        guard let route = routes.first(where: { $0.id == routeID }),
+              ownerMap(for: route)?.id == map.id else {
+            activeRouteID = nil
+            return
         }
     }
 
@@ -894,7 +1194,13 @@ enum RouteMapCoverage: Equatable {
     func isAtLocation(_ map: MapRecord) -> Bool { matches.contains(where: { $0.id == map.id }) }
     func updateMatches() {
         guard let fix = validLocation else { matches = []; return }
-        matches = sortedMaps.filter { $0.reference.contains(fix) }
+        let coordinate = [fix.coordinate.longitude, fix.coordinate.latitude]
+        matches = sortedMaps.filter { map in
+            if RegionMapRegistry.source(for: map.regionID)?.footprint != nil {
+                return routeCoordinate(coordinate, isCoveredBy: map)
+            }
+            return map.reference.contains(fix)
+        }
     }
     func viewport(_ id: UUID) -> ViewportState? {
         guard let data = defaults.data(forKey: "viewport." + id.uuidString) else { return nil }
@@ -909,7 +1215,10 @@ enum RouteMapCoverage: Equatable {
             manager.startUpdatingLocation()
             if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
         default:
-            manager.stopUpdatingLocation(); manager.stopUpdatingHeading()
+            manager.stopUpdatingLocation()
+            #if os(iOS)
+            manager.stopUpdatingHeading()
+            #endif
             location = nil; heading = nil
         }
     }
@@ -1021,4 +1330,3 @@ enum StorageReport {
 
     static func totalBytes() -> Int64 { items().reduce(0) { $0 + $1.bytes } }
 }
-

@@ -34,6 +34,8 @@ function evaluate(expression, properties, geometry = 'LineString') {
   const value = arg => evaluate(arg, properties, geometry);
   switch (operator) {
     case 'get': return properties[args[0]] ?? null;
+    case 'slice': return value(args[0]).slice(args[1], args[2]);
+    case 'length': return value(args[0]).length;
     case 'has': return Object.hasOwn(properties, args[0]);
     case 'geometry-type': return geometry;
     case 'literal': return args[0];
@@ -43,10 +45,32 @@ function evaluate(expression, properties, geometry = 'LineString') {
     case '==': return value(args[0]) === value(args[1]);
     case '!=': return value(args[0]) !== value(args[1]);
     case '<': return value(args[0]) < value(args[1]);
+    case '<=': return value(args[0]) <= value(args[1]);
+    case '>': return value(args[0]) > value(args[1]);
     case '>=': return value(args[0]) >= value(args[1]);
+    case '*': return args.map(value).reduce((product, item) => product * item, 1);
+    case 'round': return Math.round(value(args[0]));
     case 'in': return value(args[1]).includes(value(args[0]));
     case 'coalesce': return args.map(value).find(result => result !== null);
     case 'to-number': return Number(value(args[0]));
+    case 'concat': return args.map(value).join('');
+    case 'to-string': return String(value(args[0]));
+    case 'downcase': return String(value(args[0])).toLowerCase();
+    case 'case': {
+      for (let i = 0; i < args.length - 1; i += 2) {
+        if (value(args[i])) return value(args[i + 1]);
+      }
+      return value(args.at(-1));
+    }
+    case 'resolved-locale': return 'en-US';
+    case 'number-format': {
+      const options = {};
+      for (const [key, raw] of Object.entries(args[1] ?? {})) {
+        const optionKey = key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        options[optionKey] = value(raw);
+      }
+      return new Intl.NumberFormat('en-US', options).format(value(args[0]));
+    }
     default: assert.fail(`Unhandled style expression: ${operator}`);
   }
 }
@@ -70,6 +94,107 @@ function assertFade(item, property, cutoff) {
   assert.equal(zoomValue(ramp, cutoff), 0, `${item.id} starts at zero at z${cutoff}`);
   assert.ok(zoomValue(ramp, cutoff + .5) > 0, `${item.id} fades in after z${cutoff}`);
 }
+
+test('major and secondary transportation refs select exactly one offline highway shield in each shared style', () => {
+  const yosemite = JSON.parse(vm.runInNewContext(`${source}
+    JSON.stringify({layers: TrailMapCartography.layers('yosemite'), groups: TrailMapCartography.layerGroups})`));
+  for (const style of [...Object.values(styles), yosemite]) {
+    const shields = ['interstate', 'us', 'state'].map(id => layer(style, `road-labels-shield-${id}`));
+    for (const shield of shields) {
+      assert.equal(shield.type, 'symbol');
+      assert.equal(shield.source, 'region-base');
+      assert.equal(shield['source-layer'], 'transportation');
+      assert.equal(shield.minzoom, 7.8);
+      assert.ok(style.groups.roads.includes(shield.id));
+      assert.equal(shield.layout['icon-image'], shield.id.replace('road-labels-', 'icon-'));
+      assert.deepEqual(shield.layout['text-font'], ['Noto Sans Regular']);
+      assert.equal(shield.layout['symbol-placement'], 'line');
+      assert.ok(shield.layout['symbol-spacing'] >= 350);
+      for (const part of ['icon', 'text']) {
+        assert.equal(shield.layout[`${part}-rotation-alignment`], 'viewport');
+        assert.equal(shield.layout[`${part}-pitch-alignment`], 'viewport');
+        assert.equal(shield.layout[`${part}-allow-overlap`], false);
+        assert.equal(shield.layout[`${part}-optional`], false);
+      }
+    }
+
+    for (const [ref, highway, system, number] of [
+      // Exact tags observed in pack transportation data, not screenshots.
+      ['US 89', 'primary', 'us', '89'], ['US 50', 'trunk', 'us', '50'],
+      ...['88', '89', '41', '49', '120', '140'].map(n => [`CA ${n}`, 'primary', 'state', n]),
+      ['CA 120', 'secondary', 'state', '120'],
+      ['I 5', 'motorway', 'interstate', '5'], ['SR 520', 'primary', 'state', '520'],
+      ['WA 1234', 'primary', 'state', '1234']
+    ]) {
+      const properties = {ref, highway};
+      const matches = shields.filter(shield => evaluate(shield.filter, properties));
+      assert.deepEqual(matches.map(shield => shield.id), [`road-labels-shield-${system}`], ref);
+      assert.equal(evaluate(matches[0].layout['text-field'], properties), number);
+      assert.ok(shields.every(shield => !evaluate(shield.filter, properties, 'Point')));
+    }
+    for (const ref of [null, 89, '', '89', 'CR 89', 'FS 89', 'FR 89', 'NF 89',
+      'ZZ 89', 'I-5', 'US ', 'US 0', 'US A9', 'US 9A', 'US 8.9', 'US 8e9', 'US  89',
+      'US 89 ', 'US 89012', 'US 89;US 2']) {
+      assert.ok(shields.every(shield => !evaluate(shield.filter, {ref, highway: 'primary'})), String(ref));
+    }
+    for (const highway of ['path', 'track', 'footway', 'service', 'secondary_link', 'tertiary', 'tertiary_link']) {
+      assert.ok(shields.every(shield => !evaluate(shield.filter, {ref: 'US 89', highway})), highway);
+    }
+    const labels = layer(style, 'road-labels-major');
+    const road = {highway: 'primary', name: 'Named Highway', ref: 'US 89'};
+    assert.equal(evaluate(labels.filter, road), true);
+    assert.equal(evaluate(labels.layout['text-field'], road), road.name);
+    assert.equal(evaluate(labels.layout['text-field'], {...road, ref: 'FS 89'}), road.name);
+    assert.equal(evaluate(labels.filter, {...road, name: road.ref}), false);
+    const minor = layer(style, 'road-labels-minor');
+    const secondary = {...road, highway: 'secondary', ref: 'CA 120'};
+    assert.equal(evaluate(labels.filter, secondary), false);
+    assert.equal(evaluate(minor.filter, secondary), true);
+    assert.equal(evaluate(minor.layout['text-field'], secondary), road.name);
+    assert.equal(evaluate(minor.filter, {...secondary, name: secondary.ref}), false);
+    const tertiary = {...secondary, highway: 'tertiary'};
+    assert.equal(evaluate(minor.layout['text-field'], tertiary), 'Named Highway · CA 120');
+    assert.equal(evaluate(minor.filter, {...tertiary, name: tertiary.ref}), true);
+    assert.equal(evaluate(minor.layout['text-field'], {...secondary, ref: 'FS 89'}), road.name);
+  }
+});
+
+test('named villages use the intermediate place tier without appearing in high or detail tiers', () => {
+  for (const style of Object.values(styles)) {
+    const village = {name: 'Example Village', place: 'village'};
+    const intermediate = layer(style, 'town-range-labels-intermediate');
+    assert.equal(intermediate.minzoom, 8.2);
+    assert.equal(evaluate(intermediate.filter, village, 'Point'), true);
+    assert.equal(evaluate(intermediate.filter, {place: 'village'}, 'Point'), false);
+    assert.equal(evaluate(layer(style, 'town-range-labels').filter, village, 'Point'), false);
+    assert.equal(evaluate(layer(style, 'town-range-labels-detail').filter, village, 'Point'), false);
+  }
+});
+
+test('loadIcons registers three built-in high contrast shield SVGs under their style IDs', async () => {
+  const images = new Map();
+  const canvas = {getContext: () => new Proxy({}, {get: () => () => {}})};
+  class Image {
+    set src(url) {
+      this.url = url;
+      this.onload();
+    }
+  }
+  await vm.runInNewContext(`${source}\nTrailMapCartography.loadIcons(map)`, {
+    Image, document: {createElement: () => canvas}, map: {addImage: (id, image) => images.set(id, image)}
+  });
+  const svg = id => {
+    const url = images.get(`icon-shield-${id}`).url;
+    assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
+    const markup = decodeURIComponent(url.split(',')[1]);
+    assert.doesNotMatch(markup, /href=|<image\b/);
+    assert.match(markup, /width="24" height="24"/);
+    return markup;
+  };
+  assert.match(svg('us'), /<path .*fill="#fff" stroke="#17202a"/);
+  assert.match(svg('interstate'), /fill="#164382".*fill="#b82538".*stroke="#fff"/);
+  assert.match(svg('state'), /<rect .*fill="#fff" stroke="#17202a"/);
+});
 
 test('web map opens a built region without a legacy raster basemap', () => {
   assert.match(app, /id:'tahoe'/);
@@ -167,8 +292,16 @@ test('park and trail-service icons retain names, omit unnamed text, and use bund
     }
     const peaks = layer(style, 'peak-symbols-elevation');
     assert.equal(peaks.minzoom, 13);
-    assert.match(JSON.stringify(peaks.layout['text-field']), /"ele".*" ft"/);
     assertFade(peaks, 'text-opacity', 13);
+    for (const unit of ['ft', 'm']) {
+      const unitLayers = JSON.parse(vm.runInNewContext(`${source}
+        JSON.stringify(TrailMapCartography.layers(region, {elevationUnit: unit}))`, {region, unit}));
+      const unitPeaks = layer({layers: unitLayers}, 'peak-symbols-elevation');
+      const factor = unit === 'm' ? 1 : 3.28084;
+      const expectedValue = Math.round(100 * factor);
+      assert.equal(evaluate(unitPeaks.layout['text-field'], {name: 'Peak', ele: 100}, 'Point'),
+        `Peak · ${expectedValue} ${unit}`, `${region} peak elevation evaluates in ${unit}`);
+    }
   }
 });
 
@@ -180,19 +313,26 @@ const significantClasses = ['primary', 'wilderness', 'state-park'];
 test('boundary stroke and named line labels filter out local boundaries', () => {
   for (const style of Object.values(styles)) {
     const stroke = layer(style, 'boundary-cartography-line');
+    const parkStroke = layer(style, 'boundary-cartography-line-park');
     const label = layer(style, 'boundary-cartography-labels');
+    const strokes = [stroke, parkStroke];
+    const visible = properties => strokes.some(item => evaluate(item.filter, properties));
     assert.equal(stroke.source, 'cartography-boundaries');
+    assert.equal(parkStroke.source, stroke.source);
     assert.equal(label.source, stroke.source);
     assert.equal(label.layout['symbol-placement'], 'line');
     for (const boundary_class of [...significantClasses, 'local']) {
       const properties = {name: 'Park boundary', boundary_class};
-      assert.equal(evaluate(stroke.filter, properties), boundary_class !== 'local');
+      assert.equal(visible(properties), boundary_class !== 'local');
       assert.equal(evaluate(label.filter, properties), boundary_class !== 'local');
     }
-    assert.ok(evaluate(stroke.filter, {}), 'legacy sidecars do not require boundary_class');
+    assert.ok(visible({}), 'legacy sidecars do not require boundary_class');
+    assert.ok(evaluate(parkStroke.filter, {boundary_class: 'primary', agency: 'National Park Service'}));
+    assert.equal(evaluate(stroke.filter, {boundary_class: 'primary', agency: 'National Park Service'}), false);
+    assert.deepEqual(parkStroke.paint['line-width'].slice(3), [7, 1.8, 10, 1.55, 13, .9, 15, .75]);
     assert.equal(evaluate(label.filter, {boundary_class: 'primary', name: ''}), false);
-    assertFade(stroke, 'line-opacity', 7);
-    assertFade(label, 'text-opacity', 8);
+    assertFade(stroke, 'line-opacity', 6.7);
+    assertFade(label, 'text-opacity', 7.2);
   }
 });
 
@@ -272,17 +412,47 @@ test('perennial river and stream flows are separated from intermittent flows and
     }
     const labels = style.layers.filter(item => item.id.startsWith('water-area-labels-'));
     const fills = style.layers.filter(item => item.id.startsWith('water-fill'));
-    assert.equal(labels.length, 5);
-    for (const [i, [rank, tier, cutoff]] of [
-      [99, 'major', 6], [100, 'major', 8], [1000, 'medium', 10], [10000, 'minor', 12], [50000, 'minor', 13]
-    ].entries()) {
-      const properties = {name: 'Lake', label_rank: rank, label_tier: tier};
-      assert.deepEqual(fills.filter(item => evaluate(item.filter, properties, 'Polygon')), [fills[i]]);
-      assertFade(fills[i], 'fill-opacity', cutoff);
-      assert.deepEqual(labels.filter(item => evaluate(item.filter, properties, 'Polygon')), [labels[i]]);
-      assert.equal(evaluate(labels[i].filter, {...properties, name: ''}, 'Polygon'), false);
-      assert.equal(evaluate(labels[i].layout['text-field'], properties), 'Lake');
-      assertFade(labels[i], 'text-opacity', cutoff - (region === 'glacier' ? .3 : 0));
+    if (region === 'glacier') {
+      assert.equal(labels.length, 2);
+      const broad = layer(style, 'water-area-labels-glacier');
+      const detail = layer(style, 'water-area-labels-glacier-detail');
+      for (const properties of [
+        {name: 'Lake', water: 'lake'},
+        {'NHD:GNIS_Name': 'Federal Lake', 'NHD:FCode': '39009', water: 'unknown'}
+      ]) {
+        assert.equal(evaluate(broad.filter, properties, 'Polygon'), true);
+        assert.equal(evaluate(detail.filter, properties, 'Polygon'), false);
+      }
+      for (const properties of [
+        {name: 'Pond', water: 'pond'},
+        {name: 'Wetland', water: 'wetland'}
+      ]) {
+        assert.equal(evaluate(broad.filter, properties, 'Polygon'), false);
+        assert.equal(evaluate(detail.filter, properties, 'Polygon'), true);
+      }
+      assert.equal(evaluate(broad.layout['text-field'], {'NHD:GNIS_Name': 'Federal Lake'}), 'Federal Lake');
+      assert.equal(evaluate(broad.filter, {water: 'lake'}, 'Polygon'), false);
+      assertFade(broad, 'text-opacity', 7.8);
+      assert.ok(zoomValue(broad.paint['text-opacity'], 8.4) >= .8);
+      assertFade(detail, 'text-opacity', 13);
+    } else {
+      assert.equal(labels.length, 5);
+      for (const [i, [rank, tier, cutoff]] of [
+        [99, 'major', 6], [100, 'major', 8], [1000, 'medium', 10], [10000, 'minor', 12], [50000, 'minor', 13]
+      ].entries()) {
+        const properties = {name: 'Lake', label_rank: rank, label_tier: tier};
+        assert.deepEqual(fills.filter(item => evaluate(item.filter, properties, 'Polygon')), [fills[i]]);
+        assertFade(fills[i], 'fill-opacity', cutoff);
+        assert.deepEqual(labels.filter(item => evaluate(item.filter, properties, 'Polygon')), [labels[i]]);
+        assert.equal(evaluate(labels[i].filter, {...properties, name: ''}, 'Polygon'), false);
+        assert.equal(evaluate(labels[i].layout['text-field'], properties), 'Lake');
+        if (cutoff === 8 || cutoff === 10) {
+          assert.equal(labels[i].minzoom, cutoff);
+          assert.ok(zoomValue(labels[i].paint['text-opacity'], cutoff) >= .65);
+        } else {
+          assertFade(labels[i], 'text-opacity', cutoff);
+        }
+      }
     }
   }
 });
@@ -311,7 +481,10 @@ for (const [region, directory] of [['tahoe', 'TahoeDevelopment'], ['glacier', 'G
     assert.equal(artifact.required, false);
     assert.equal(artifact.filename, `cartography-${region}.json`);
     const bounds = fixtures.footprints[region];
-    assert.deepEqual(manifest.coverage, region === 'tahoe' ? fixtures.regions[region].footprint : bounds);
+    const manifestCoverage = Array.isArray(manifest.coverage)
+      ? manifest.coverage
+      : [manifest.coverage.west, manifest.coverage.south, manifest.coverage.east, manifest.coverage.north];
+    assert.deepEqual(manifestCoverage, [bounds.west, bounds.south, bounds.east, bounds.north]);
     const files = [pack, path.join(root, 'data-pipeline/build/tahoe-cartography'),
       ...(region === 'glacier' ? [path.join(root, 'data-pipeline/build/glacier')] : [])]
       .map(dir => path.join(dir, artifact.filename)).filter(file => fs.existsSync(file));
@@ -321,6 +494,7 @@ for (const [region, directory] of [['tahoe', 'TahoeDevelopment'], ['glacier', 'G
       Number.isFinite(lon) && lon >= west && lon <= east && Number.isFinite(lat) && lat >= south && lat <= north;
     const style = styles[region];
     const stroke = layer(style, 'boundary-cartography-line');
+    const parkStroke = layer(style, 'boundary-cartography-line-park');
     const label = layer(style, 'boundary-cartography-labels');
     for (const file of files) {
       const bytes = fs.readFileSync(file);
@@ -348,7 +522,7 @@ for (const [region, directory] of [['tahoe', 'TahoeDevelopment'], ['glacier', 'G
       assert.deepEqual(seenTiers, new Set(trailTiers.map(([, tier]) => tier)));
       for (const {properties} of data.boundaries.features) {
         const significant = significantClasses.includes(properties.boundary_class);
-        assert.equal(evaluate(stroke.filter, properties), significant);
+        assert.equal(evaluate(stroke.filter, properties) || evaluate(parkStroke.filter, properties), significant);
         assert.equal(evaluate(label.filter, properties), significant && !!properties.name);
       }
       assert.ok(data.search.length > 0 && data.search.every(hit => hit.name && covered(hit.coordinate)),
@@ -434,4 +608,30 @@ test('stable local preview URL never needs a manual script cache-buster', () => 
   assert.match(html, /<script src="\.\/app\.js"><\/script>/);
   assert.doesNotMatch(html, /app\.js\?v=/);
   assert.match(server, /path in \('\/', '\/index\.html'\)[\s\S]*'Cache-Control', 'no-store'/);
+});
+
+test('elevation labels follow the independent display unit in both unit-bearing layers', () => {
+  for (const region of ['tahoe', 'glacier']) {
+    for (const unit of ['ft', 'm']) {
+      const layers = JSON.parse(vm.runInNewContext(`${source}
+        JSON.stringify(TrailMapCartography.layers(region, {elevationUnit: unit}))`, {region, unit}));
+      const contour = layers.find(item => item.id === 'contour-labels-index');
+      const peak = layers.find(item => item.id === 'peak-symbols-elevation');
+      assert.ok(contour && peak, `${region} exposes both unit-bearing layers`);
+      const factor = unit === 'm' ? 1 : 3.28084;
+      const expectedValue = Math.round(100 * factor);
+      assert.equal(evaluate(contour.layout['text-field'], {elevation_m: 100}, 'LineString'),
+        `${expectedValue} ${unit}`, `${region} contour label evaluates in ${unit}`);
+      assert.equal(evaluate(peak.layout['text-field'], {name: 'Peak', ele: 100}, 'Point'),
+        `Peak · ${expectedValue} ${unit}`, `${region} peak label evaluates in ${unit}`);
+
+      // Runtime relayout reuses exactly the same shared expressions as style
+      // construction, so there is no divergence between seeded and updated labels.
+      const helpers = JSON.parse(vm.runInNewContext(`${source}
+        JSON.stringify({contour: TrailMapCartography.contourElevationField(unit),
+          peak: TrailMapCartography.peakElevationField(unit)})`, {unit}));
+      assert.deepEqual(helpers.contour, contour.layout['text-field']);
+      assert.deepEqual(helpers.peak, peak.layout['text-field']);
+    }
+  }
 });

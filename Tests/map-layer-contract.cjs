@@ -10,6 +10,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(pack, 'manifest.json')));
 const catalog = JSON.parse(fs.readFileSync(path.join(pack, 'catalog.json')));
 const coverage = JSON.parse(fs.readFileSync(path.join(pack, 'coverage.json')));
 const swift = fs.readFileSync(path.join(root, 'TrailMap/TileMapSurface.swift'), 'utf8');
+const navigationSwift = fs.readFileSync(path.join(root, 'TrailMap/NavigationTerrainView.swift'), 'utf8');
+const navigationTerrainJS = fs.readFileSync(path.join(root, 'TrailMap/navigation-terrain.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'web/app.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
@@ -35,7 +37,10 @@ test('optional contour PMTiles agrees with pack manifest and catalog', () => {
     assert.equal(artifact.bytes, data.length, `${artifact.filename} byte count`);
     assert.equal(artifact.sha256, sha256(data), `${artifact.filename} checksum`);
   }
-  assert.deepEqual(manifest.coverage, coverage.bounds);
+  const manifestCoverage = Array.isArray(manifest.coverage)
+    ? manifest.coverage
+    : [manifest.coverage.west, manifest.coverage.south, manifest.coverage.east, manifest.coverage.north];
+  assert.deepEqual(manifestCoverage, coverage.bounds);
   assert.deepEqual(catalog.regions[0].bounds, coverage.bounds);
   assert.ok(coverage.components.includes('contours'));
 });
@@ -83,6 +88,54 @@ test('iOS regional cartography emits shared vegetation for Glacier and registers
     'each generated vegetation pattern is registered under its loop-unique image name');
 });
 
+test('iOS registers the offline highway sprites and applies both label and road toggles', () => {
+  const nativeShield = swift.match(/let shieldSystems:[\s\S]*?let shieldOnlyName/)[0];
+  assert.ok(nativeShield.includes('let shieldHighway = transport(major + ["secondary"])'));
+  assert.match(nativeShield, /text\("road-labels-shield-\\\(id\)", "transportation", 7\.8, all\(shieldHighway, recognized\)/);
+  assert.match(nativeShield, /"symbol-placement": "line", "symbol-spacing": 420/);
+  assert.match(nativeShield, /"icon-image": "cartography-icon-shield-\\\(id\)"/);
+  for (const part of ['icon', 'text']) {
+    assert.ok(nativeShield.includes(`"${part}-rotation-alignment": "viewport"`));
+    assert.ok(nativeShield.includes(`"${part}-allow-overlap": false`));
+  }
+  const registration = swift.match(/private static func registerCartographyImages[\s\S]*?\n    private static func cartographyIcon/)[0];
+  for (const id of ['shield-interstate', 'shield-us', 'shield-state']) {
+    assert.ok(registration.includes(`"${id}"`));
+    assert.ok(swift.includes(`case "${id}":`));
+  }
+  assert.ok(registration.includes('style.setImage(cartographyIcon(icon), forName: "cartography-icon-\\(icon)")'));
+  assert.match(swift, /\("roads", \["road-",/);
+  assert.match(swift, /mapLabelPrefixes[\s\S]{0,190}"road-labels"/);
+});
+
+test('iOS elevation units seed the style and update only the three text expressions in place', () => {
+  assert.match(swift, /static func elevationField\([\s\S]{0,240}unit == \.feet \? 3\.28084 : 1\.0/,
+    'one shared native elevation expression owns the conversion factor');
+  assert.ok(swift.includes('" \\(unit.symbol)"'),
+    'the shared native elevation expression owns the display-unit suffix');
+  assert.match(swift, /static func json\([\s\S]*?elevationUnit: DisplayElevationUnit = \.feet/,
+    'style construction accepts the independent elevation unit');
+  assert.match(swift, /TileMapStyle\.json\([\s\S]*?elevationUnit: elevationUnit\),\s*pitchPolicy: pitchPolicy, elevationUnit: elevationUnit\)/,
+    'the initial native style and view are seeded with the same unit');
+  assert.match(swift, /if view\.elevationUnit != elevationUnit \{ view\.elevationUnit = elevationUnit \}/,
+    'coordinator updates diff the elevation unit like the pitch policy');
+
+  const apply = swift.match(/private func applyElevationUnit\(\) \{[\s\S]*?\n    \}/);
+  assert.ok(apply, 'TileMapView exposes an in-place elevation-unit updater');
+  const body = apply[0];
+  for (const id of ['peak-symbols-elevation', 'contour-labels-index', 'place-labels-peaks-ele']) {
+    assert.ok(body.includes(`("${id}"`), `runtime updater covers ${id}`);
+  }
+  assert.equal((body.match(/withIdentifier: identifier/g) || []).length, 1,
+    'the updater loops over exactly its three-entry field table');
+  assert.ok(body.includes('layer.text = NSExpression(mglJSONObject: expression)'),
+    'runtime updates mutate MLNSymbolStyleLayer.text in place');
+  assert.doesNotMatch(body, /styleURL|setCenter|setZoom|reload|camera/i,
+    'runtime updates cannot reload the style, refetch tiles, or reset the camera');
+  assert.match(swift, /applyElevationUnit\(\)\s*\n\s*applyOverlay\(\)/,
+    'freshly loaded styles receive the current unit before overlays');
+});
+
 test('web displays separate index and minor contour ramps from the optional tile source', () => {
   const source = fs.readFileSync(path.join(root, 'web/src/services/cartography.js'), 'utf8');
   for (const region of ['tahoe', 'glacier']) {
@@ -106,7 +159,15 @@ test('web displays separate index and minor contour ramps from the optional tile
     assert.equal(label.type, 'symbol');
     assert.deepEqual(label.filter, index.filter);
     assert.equal(label.layout['symbol-placement'], 'line');
-    assert.match(JSON.stringify(label.layout['text-field']), /"elevation_m".*" ft"/);
+    for (const unit of ['ft', 'm']) {
+      const factor = unit === 'm' ? 1 : 3.28084;
+      const generated = JSON.parse(vm.runInNewContext(`${source}
+        JSON.stringify(TrailMapCartography.layers(region, {elevationUnit: unit}))`, {region, unit}));
+      const unitLabel = generated.find(layer => layer.id === 'contour-labels-index');
+      assert.deepEqual(unitLabel.layout['text-field'],
+        ['concat', ['to-string', ['round', ['*', ['to-number', ['get', 'elevation_m']], factor]]], ` ${unit}`],
+        `${region} contour label uses the ${unit} expression`);
+    }
   }
   assert.match(app, /fonts\/\{fontstack\}\/\{range\}\.pbf/);
   assert.match(html, /id="labels-layer-toggle"/);
@@ -146,12 +207,16 @@ test('iOS Glacier registry connects packaged terrain and contour archives to ren
   const terrain = glacierArtifacts.get('terrainTiles');
   const contours = glacierArtifacts.get('contours');
   assert.ok(terrain && contours, 'Glacier manifest declares both optional resources');
-  assert.match(regionMap, /appendingPathComponent\("glacier-terrain\.pmtiles"\)/,
-    'iOS registry resolves the packaged terrain URL');
-  assert.match(regionMap, /appendingPathComponent\("glacier-contours\.pmtiles"\)/,
-    'iOS registry resolves the packaged contour URL');
-  assert.match(regionMap, /terrainURL: FileManager\.default\.fileExists\(atPath: terrainURL\.path\) \? terrainURL : nil/);
-  assert.match(regionMap, /contoursURL: FileManager\.default\.fileExists\(atPath: contoursURL\.path\) \? contoursURL : nil/);
+  assert.equal(terrain.filename, 'glacier-terrain.pmtiles', 'Glacier terrain artifact filename');
+  assert.equal(contours.filename, 'glacier-contours.pmtiles', 'Glacier contour artifact filename');
+  assert.match(regionMap, /appendingPathComponent\("manifest\.json"/,
+    'iOS registry discovers bundled packs from manifest.json');
+  assert.match(regionMap, /manifest\.mapSource\(in: directory\)/,
+    'iOS registry resolves bundled packs through the manifest source resolver');
+  assert.match(regionMap, /artifactFile\(ids: \["terrainTiles", "terrain"\], extensions: \["pmtiles"\]\)/,
+    'iOS resolver maps terrain roles to PMTiles');
+  assert.match(regionMap, /artifactFile\(ids: \["contours"\], extensions: \["pmtiles"\]\)/,
+    'iOS resolver maps contour roles to PMTiles');
   assert.equal(terrain.encoding, 'terrarium');
   assert.equal(contours.sourceLayer, 'contour');
   for (const artifact of [terrain, contours]) {
@@ -169,4 +234,226 @@ test('iOS Glacier registry connects packaged terrain and contour archives to ren
     'MapLibre style opens the local contour PMTiles archive');
   assert.match(swift, /"id": "contour-lines"[\s\S]{0,180}"source-layer": "contour"/,
     'MapLibre style draws the contour source layer');
+});
+
+async function loadTerrainStyle({region = 'tahoe', contours = false, useSharedCartography = false,
+                                 cartographyModule = null, cartographyAssets = null, elevationUnit = 'ft'} = {}) {
+  const terrainSource = fs.readFileSync(path.join(root, 'TrailMap/navigation-terrain.js'), 'utf8');
+  let createdMap;
+  class StubMap {
+    constructor(options) {
+      this.options = options;
+      createdMap = this;
+    }
+    getCanvas() { return {addEventListener() {}}; }
+    on() {}
+    once() {}
+  }
+  const cartographyPayload = cartographyAssets && Buffer.from(JSON.stringify(cartographyAssets)).toString('base64');
+  const context = {
+    console,
+    devicePixelRatio: 2,
+    TextDecoder,
+    atob: value => Buffer.from(value, 'base64').toString('binary'),
+    queueMicrotask: callback => Promise.resolve().then(callback),
+    window: {webkit: {messageHandlers: {terrainOffline: {
+      postMessage: async message => message.operation === 'resource' && message.key === 'cartography' ? cartographyPayload || '' : ''
+    }}}},
+    maplibregl: {Map: StubMap, LngLat: {convert: value => value}, addProtocol() {}},
+    pmtiles: {
+      Protocol: class {
+        add() {}
+        get() { return true; }
+      },
+      PMTiles: class {
+        async getHeader() { return {minZoom: 4, maxZoom: 14}; }
+      }
+    }
+  };
+  vm.createContext(context);
+  if (useSharedCartography) {
+    vm.runInContext(fs.readFileSync(path.join(root, 'web/src/services/cartography.js'), 'utf8'), context);
+  } else {
+    context.TrailMapCartography = cartographyModule;
+  }
+  vm.runInContext(terrainSource, context);
+  await context.window.navigationTerrain.start({
+    bounds: {west: -10, south: -10, east: 10, north: 10},
+    region, contours, cartography: Boolean(cartographyAssets), elevationUnit
+  });
+  assert.ok(createdMap, 'offline terrain map is constructed');
+  return createdMap.options.style;
+}
+
+test('terrain renderer recomposes route ink between linework and geographic labels', async () => {
+  const cartographyModule = {
+    mask: () => ({}),
+    loadIcons: async () => {},
+    layerGroups: {trails: ['path-walk', 'trail-labels-merged']},
+    layers: () => [
+      {id: 'landcover-fill', type: 'fill', source: 'region-base'},
+      {id: 'contours-minor', type: 'line', source: 'region-contours'},
+      {id: 'contour-labels-index', type: 'symbol', source: 'region-contours'},
+      {id: 'path-walk', type: 'line', source: 'region-base'},
+      {id: 'transportation-tunnels', type: 'line', source: 'region-base'},
+      {id: 'trail-labels-merged', type: 'symbol', source: 'cartography-trails'}
+    ]
+  };
+  const style = await loadTerrainStyle({contours: true, cartographyModule});
+  const ids = style.layers.map(layer => layer.id);
+  const index = id => {
+    const value = ids.indexOf(id);
+    assert.notEqual(value, -1, `${id} is present`);
+    return value;
+  };
+  assert.ok(index('transportation-tunnels') < index('navigate-line-outline'),
+    'transportation strokes remain below route strokes');
+  assert.deepEqual(
+    Array.from(ids.slice(index('navigate-line-outline'), index('navigate-direction-arrows') + 1)),
+    ['navigate-line-outline', 'navigate-line-dashed-outline', 'navigate-line-fill',
+     'navigate-line-dashed-fill', 'navigate-direction-arrows'],
+    'route strokes and the direction layer form one ordered ink band');
+  assert.ok(index('navigate-direction-arrows') < index('contour-labels-index'),
+    'route ink is below even the earliest contour symbol');
+  assert.ok(index('contour-labels-index') < index('trail-labels-merged'),
+    'geographic symbols retain their relative collision order');
+  assert.ok(index('trail-labels-merged') < index('offline-footprint-mask'),
+    'the footprint mask remains above geographic labels');
+  assert.ok(index('offline-footprint-mask') < index('navigate-pin-dot') &&
+    index('offline-footprint-mask') < index('navigate-location') &&
+    index('offline-footprint-mask') < index('navigate-cursor'),
+    'pins, GPS and cursor remain above the footprint mask');
+});
+
+test('terrain Yosemite elevation peak handoff uses cartography peaks without feature hardcoding', async () => {
+  const cartographyAssets = {
+    peaks: {type: 'FeatureCollection', features: [{
+      type: 'Feature',
+      properties: {kind: 'peak', name: 'Relief Fixture Peak', ele: '3000', local_relief_m: 900},
+      geometry: {type: 'Point', coordinates: [0, 0]}
+    }]}
+  };
+  const style = await loadTerrainStyle({
+    region: 'yosemite', useSharedCartography: true, cartographyAssets
+  });
+  const byID = new Map(style.layers.map(layer => [layer.id, layer]));
+  assert.ok(!byID.has('peak-symbols') && !byID.has('peak-symbols-named'),
+    'ranked Yosemite replaces the two low-zoom peak handoff layers');
+  const elevation = byID.get('peak-symbols-elevation');
+  assert.ok(elevation, 'the elevation handoff layer exists');
+  assert.equal(elevation.source, 'cartography-peaks');
+  assert.equal(elevation['source-layer'], undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(elevation.layout['symbol-sort-key'])),
+    ['-', 0, ['to-number', ['get', 'ele'], 0]],
+    'the elevation handoff keeps elevation ordering after moving to the sidecar');
+  for (const id of ['peak-ranked-overview', 'peak-ranked-regional', 'peak-ranked-local']) {
+    const layer = byID.get(id);
+    assert.ok(layer, `${id} exists`);
+    assert.equal(layer.source, 'cartography-peaks');
+    assert.equal(layer['source-layer'], undefined);
+    assert.match(JSON.stringify(layer.layout['symbol-sort-key']), /local_relief_m/,
+      `${id} keeps local-relief ranking`);
+  }
+});
+
+test('terrain renderer seeds contour and peak elevation expressions in the requested unit', async () => {
+  const cartographyAssets = {
+    peaks: {type: 'FeatureCollection', features: [{
+      type: 'Feature',
+      properties: {kind: 'peak', name: 'Unit Fixture Peak', ele: '3000', local_relief_m: 900},
+      geometry: {type: 'Point', coordinates: [0, 0]}
+    }]}
+  };
+  for (const unit of ['ft', 'm']) {
+    const style = await loadTerrainStyle({region: 'yosemite', contours: true, useSharedCartography: true,
+      cartographyAssets, elevationUnit: unit});
+    const byID = new Map(style.layers.map(layer => [layer.id, layer]));
+    const factor = unit === 'm' ? 1 : 3.28084;
+    assert.deepEqual(JSON.parse(JSON.stringify(byID.get('contour-labels-index').layout['text-field'])),
+      ['concat', ['to-string', ['round', ['*', ['to-number', ['get', 'elevation_m']], factor]]], ` ${unit}`],
+      `terrain contour labels are seeded in ${unit}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(byID.get('peak-symbols-elevation').layout['text-field'])),
+      ['case', ['>', ['coalesce', ['to-number', ['get', 'ele']], 0], 0],
+       ['concat', ['get', 'name'], ' · ',
+        ['to-string', ['round', ['*', ['to-number', ['get', 'ele']], factor]]], ` ${unit}`],
+       ['get', 'name']],
+      `terrain peak labels are seeded in ${unit}`);
+  }
+});
+
+test('terrain treatment controller is diagnostic-only, ordered, and instrumentation-forwarding', () => {
+  for (const snippet of [
+    'final class NavigationTerrainTreatmentController: BatteryTestTreatmentController',
+    'private weak var renderer: TerrainRenderer?',
+    '.skipUnchangedOverlayUpdates',
+    '.stopIdleMapChecks',
+    '.combineRedundantMapUpdates',
+    'try await renderer.clearAllTreatments()',
+    'window.navigationTerrain.treatmentState()',
+    'window.navigationTerrain.resetTreatments(epoch)',
+    'window.navigationTerrain.setTreatment(name, enabled, epoch)'
+  ]) assert.ok(navigationSwift.includes(snippet), `treatment controller includes ${snippet}`);
+  assert.ok(!navigationSwift.includes('supportedTreatments: [.controlAA'),
+    'control A/A is not exposed as a treatment capability');
+  assert.ok(navigationSwift.includes('self.renderer?.detachTreatmentBinding()'),
+    'rebinding detaches the single previous diagnostic renderer');
+
+  const initialized = navigationSwift.indexOf('self.initialized = true');
+  const applyPending = navigationSwift.indexOf('try await self.applyPendingTreatments()');
+  const firstFlush = navigationSwift.indexOf('self.flush()', initialized);
+  assert.ok(initialized >= 0 && applyPending > initialized && firstFlush > applyPending,
+    'explicit diagnostic treatment state is applied before overlays can flush');
+
+  const cameraMetrics = navigationSwift.indexOf('forwardRendererMetrics(body["metrics"])');
+  const metricsOperation = navigationSwift.indexOf('if operation == "metrics"');
+  const keyGuard = navigationSwift.indexOf('guard let key = body["key"] as? String');
+  assert.ok(cameraMetrics >= 0 && metricsOperation > cameraMetrics && keyGuard > metricsOperation,
+    'camera piggyback and standalone metrics are consumed before file-key validation');
+  assert.ok(navigationSwift.includes('instrumentation: treatmentController != nil'),
+    'production Swift explicitly disables renderer-only metric emission');
+  assert.ok(navigationTerrainJS.includes('options.instrumentation !== false'),
+    'diagnostics opt in while legacy direct-JS harnesses remain instrumented');
+  for (const snippet of [
+    'recordRendererSourceWrite(staticBytes: bytes, transientBytes: nil)',
+    'recordRendererSourceWrite(staticBytes: nil, transientBytes: bytes)',
+    'sink.recordRendererIdleCallback()',
+    'sink.recordMarkerLatency(milliseconds: milliseconds)',
+    'readMetricsSink?.recordRendererLocalRead(bytes: UInt64(actualReadBytes))',
+    'sink.recordRendererBridgeMessage(bytes: bytes)'
+  ]) assert.ok(navigationSwift.includes(snippet), `metrics forwarding includes ${snippet}`);
+});
+
+test('iOS route composition, ranked cartography images, and flat pitch policy are explicit', () => {
+  const overlay = swift.match(/private static func overlayLayers\(\)[\s\S]*?\n    \}\n\}/);
+  assert.ok(overlay, 'overlayLayers source exists');
+  const overlayIDs = ['route-lines', 'route-direct-lines', 'route-direction-arrows', 'route-points', 'pin-points', 'cursor-point'];
+  const positions = overlayIDs.map(id => overlay[0].indexOf(`"id": "${id}"`));
+  assert.ok(positions.every(position => position >= 0), 'overlay layer IDs exist');
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions,
+    'route strokes and direction arrows precede edit points, pins and cursor');
+
+  for (const snippet of [
+    'let inkIDs: Set<String> = ["route-lines", "route-direct-lines", "route-direction-arrows"]',
+    'let firstSymbolIndex = cartographyAndMask.firstIndex',
+    'cartographyAndMask.insert(contentsOf: routeInk, at: insertionIndex)',
+    'style["layers"] = cartographyAndMask + markers',
+    'A partial route is therefore clipped outside'
+  ]) assert.ok(swift.includes(snippet), `native composition includes ${snippet}`);
+
+  const registration = swift.match(/private static func registerCartographyImages[\s\S]*?\n    private static func cartographyIcon/);
+  assert.ok(registration, 'registerCartographyImages source exists');
+  assert.ok(!registration[0].includes('guard style.layer(withIdentifier: "peak-symbols") != nil'),
+    'cartography image registration is not gated on the unranked low-zoom peak layer');
+  assert.ok(registration[0].includes('Ranked regions'), 'ranked peak registration is documented');
+
+  for (const snippet of [
+    'enum TileMapPitchPolicy',
+    'case flat',
+    'var pitchPolicy: TileMapPitchPolicy = .unrestricted',
+    'isPitchEnabled = !flat',
+    'maximumPitch = flat ? 0 : 60',
+    'setCamera(cameraEnforcingPitchPolicy(camera), animated: animated)',
+    'setCamera(cameraEnforcingPitchPolicy(fitted), animated: true)',
+    'pitchPolicy: pitchPolicy'
+  ]) assert.ok(swift.includes(snippet), `flat pitch policy includes ${snippet}`);
 });
