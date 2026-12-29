@@ -85,6 +85,12 @@ A full 30-test simulator lane completed with 26 passes and 4 failures. Those fou
 
 At the time this handoff was written, a final focused rerun of contour/Echo probe tests was in progress. Check the transcript/session or rerun locally before making further changes.
 
+## Local checkout bootstrap already performed
+
+The cloud session cloned the branch to `/Users/jlampertius/Developer/TrailMap` without modifying `~/Desktop/Offline Map App`. Because the local Intel Mac did not have Git LFS or Homebrew, a user-local Git LFS binary was installed at `/Users/jlampertius/Developer/git-lfs`; no system directory was changed. The large map assets were copied from the original project after their SHA-256 hashes were verified against the Git LFS object IDs, then registered in the clone's local LFS object store. `git status` was clean after renormalization.
+
+If a fresh clone is ever made instead, either install Git LFS normally or copy those same large assets before running tests. Do not commit the 130-byte LFS pointer files as if they were real `.pmtiles`/`.sqlite` payloads.
+
 ## Commands for the local model
 
 Use a dedicated simulator UUID. The cloud QA simulator was `EDD9B083-63F1-44E6-9A7B-0A6964CC2561`; create or choose a local equivalent rather than using a personal simulator with important state.

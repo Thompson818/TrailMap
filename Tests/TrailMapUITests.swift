@@ -1304,14 +1304,8 @@ final class TrailMapUITests: XCTestCase {
             app.buttons["Save route"].tap()
             waitForValue("Saved", element: saveStatus(), timeout: 8)
             app.tabBars.buttons["Library"].tap()
-            let tahoeDisclosure = app.buttons["Show routes for Tahoe / Desolation"]
-            XCTAssertTrue(tahoeDisclosure.waitForExistence(timeout: 8))
-            tahoeDisclosure.tap()
-            let customGroup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Custom Routes")).firstMatch
-            XCTAssertTrue(customGroup.waitForExistence(timeout: 5))
-            customGroup.tap()
+            revealTahoeCustomRoute(named: "Untitled Route")
             let route = app.staticTexts["Untitled Route"].firstMatch
-            XCTAssertTrue(route.waitForExistence(timeout: 8))
             route.tap()
             let navigate = app.buttons["Open in Navigate"]
             XCTAssertTrue(navigate.waitForExistence(timeout: 6))
