@@ -982,8 +982,8 @@ final class TrailMapUITests: XCTestCase {
             assertStraightLeg()
             app.buttons["Save route"].tap()
             app.tabBars.buttons["Library"].tap()
+            revealTahoeCustomRoute(named: "New Route")
             let route = app.staticTexts["New Route"].firstMatch
-            XCTAssertTrue(route.waitForExistence(timeout: 8))
             route.tap()
             let navigate = app.buttons["Open in Navigate"]
             XCTAssertTrue(navigate.waitForExistence(timeout: 6))

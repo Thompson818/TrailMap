@@ -1155,6 +1155,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var qaFullyRendered = false
     private var qaLastStatus: String?
     private var qaProbeView: UIView?
+    private var qaRefreshTimer: Timer?
 #endif
 
     convenience init(styleJSON: String) {
@@ -1215,11 +1216,19 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         super.didMoveToWindow()
         guard qaProbeEnabled, let probe = qaProbeView else { return }
         probe.removeFromSuperview()
+        qaRefreshTimer?.invalidate()
+        qaRefreshTimer = nil
         if let window {
             // A window-level sibling remains visible to XCUITest even though
             // MapLibre treats the map canvas as an accessibility container.
             window.addSubview(probe)
             probe.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+            // Do not depend on a particular MapLibre delegate callback ordering
+            // on a cold simulator; visibleFeatures is cheap at this QA cadence
+            // and reflects tiles as they become available.
+            qaRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                self?.refreshQaStatus()
+            }
         }
     }
 #endif
