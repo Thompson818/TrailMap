@@ -52,12 +52,18 @@ def merge_region(region_id: str, payload: dict) -> tuple[list[dict], dict]:
                 continue
             seen[route_id] = {'batch': batch_number, 'routeIndex': route_index}
             recipes.append(route)
-    validation_errors = []
-    try:
-        validated = build_tahoe_routes.validate_recipes({'schemaVersion': 1, 'routes': recipes}) if recipes else []
-    except build_tahoe_routes.InputError as exc:
-        validated = []
-        validation_errors.append(str(exc))
+    validated = []
+    invalid_recipes = []
+    for index, route in enumerate(recipes):
+        try:
+            validated.extend(build_tahoe_routes.validate_recipes({'schemaVersion': 1, 'routes': [route]}))
+        except build_tahoe_routes.InputError as exc:
+            invalid_recipes.append({
+                'mergedIndex': index,
+                'id': route.get('id'),
+                'name': route.get('name'),
+                'error': str(exc),
+            })
     report = {
         'region': region_id,
         'inventoryCandidates': len((payload.get('inventory') or {}).get('routes') or []),
@@ -71,11 +77,11 @@ def merge_region(region_id: str, payload: dict) -> tuple[list[dict], dict]:
             {'batch': batch.get('batch'), 'rejections': batch.get('rejectedRoutes') or []}
             for batch in batches if isinstance(batch, dict) and batch.get('rejectedRoutes')
         ],
-        'validationErrors': validation_errors,
+        'invalidRecipes': invalid_recipes,
         'meetsMinimum50': len(validated) >= 50,
         'approvalStatus': 'draft-unapproved',
     }
-    return recipes, report
+    return validated, report
 
 
 def main() -> int:
