@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import io
+import json
 import math
 import sqlite3
 import sys
@@ -128,11 +129,31 @@ def load_mosaic(source: Path, bounds):
     return lons, lats_desc[::-1].copy(), np.flipud(elevation), z
 
 
-def build(bounds, out_dir: Path):
+
+def resolve_repo_path(path: Path) -> Path:
+    if path.is_absolute() or path.exists():
+        return path
+    repo_relative = Path(__file__).resolve().parents[1] / path
+    return repo_relative if repo_relative.exists() else path
+
+
+def load_footprint(plan_path: Path):
+    from shapely import make_valid
+    from shapely.geometry import shape
+
+    plan = json.loads(plan_path.read_text())
+    footprint = shape(plan['footprint'])
+    if not footprint.is_valid:
+        footprint = make_valid(footprint)
+    return footprint
+
+def build(bounds, out_dir: Path, source_mbtiles: Path | None = None,
+          source_revision: str = 'glacier-terrarium', footprint_plan: Path | None = None):
     west, south, east, north = bounds
     out_dir.mkdir(parents=True, exist_ok=True)
+    footprint = load_footprint(resolve_repo_path(footprint_plan)) if footprint_plan else None
 
-    source = out_dir / 'terrarium-source.mbtiles'
+    source = source_mbtiles.resolve() if source_mbtiles else out_dir / 'terrarium-source.mbtiles'
     if not source.exists():
         download_source(source, bounds)
     else:
@@ -171,10 +192,11 @@ def build(bounds, out_dir: Path):
         'INSERT INTO grid VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         (1, west, north, STEP_LON, STEP_LAT, columns, rows, 'int16-le',
          'EPSG:4326', 'NAVD88', NODATA,
-         f'glacier-terrarium-z{zsrc}-{time.strftime("%Y%m%d")}'))
+         f'{source_revision}-z{zsrc}-{time.strftime("%Y%m%d")}'))
     db.commit()
 
     total_bytes = 0
+    skipped_blocks = 0
     t0 = time.time()
     for by in range(blocks_y):
         # Sample one stripe of 256 output rows (row 0 = northernmost).
@@ -221,6 +243,15 @@ def build(bounds, out_dir: Path):
             block = np.full((BLOCK, BLOCK), NODATA, dtype=np.int16)
             x0 = bx * BLOCK
             xw = min(BLOCK, columns - x0)
+            if footprint is not None:
+                from shapely.geometry import box
+                block_west = west + x0 * STEP_LON
+                block_east = min(east, west + (x0 + BLOCK) * STEP_LON)
+                block_north = north - by * BLOCK * STEP_LAT
+                block_south = max(south, north - (by + 1) * BLOCK * STEP_LAT)
+                if not footprint.intersects(box(block_west, block_south, block_east, block_north)):
+                    skipped_blocks += 1
+                    continue
             block[:stripe_rows, :xw] = stripe[:, x0:x0 + xw]
             raw = block.astype('<i2').tobytes()
             compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
@@ -234,7 +265,7 @@ def build(bounds, out_dir: Path):
     db.commit()
     db.execute('VACUUM')
     db.close()
-    print(f'wrote {db_path} compressed blob bytes {total_bytes:,}', flush=True)
+    print(f'wrote {db_path} compressed blob bytes {total_bytes:,}; skipped outside blocks {skipped_blocks:,}', flush=True)
     return db_path
 
 
@@ -303,10 +334,15 @@ def main():
     parser.add_argument('--output', type=Path,
                         default=Path(__file__).parent / 'build' / 'glacier-elevation')
     parser.add_argument('--bounds', default=','.join(str(v) for v in BOUNDS))
+    parser.add_argument('--source-mbtiles', type=Path,
+                        help='existing Terrarium z13 cache for exactly these bounds; avoids duplicate downloads')
+    parser.add_argument('--source-revision', default='glacier-terrarium')
+    parser.add_argument('--footprint-plan', type=Path,
+                        help='omit elevation blocks wholly outside this usable footprint')
     args = parser.parse_args()
     bounds = tuple(float(v) for v in args.bounds.split(','))
     out_dir = args.output.resolve()
-    db_path = build(bounds, out_dir)
+    db_path = build(bounds, out_dir, args.source_mbtiles, args.source_revision, footprint_plan=args.footprint_plan)
     validate(db_path)
 
 

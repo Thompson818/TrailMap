@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "id": "sequoia-kings-canyon",
+  "name": "Sequoia–Kings Canyon National Parks",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -119.03919322008608,
+      36.24635863584907,
+      -118.17897514406742,
+      37.282670103705534
+    ],
+    "bufferKm": 5.0,
+    "plan": "data-pipeline/footprints/sequoia-kings-canyon-plan.json",
+    "boundarySource": "data-pipeline/boundary-sources/sequoia-kings-canyon-padus.geojson",
+    "accessSources": [],
+    "note": "Envelope of the Glacier-style padded MultiPolygon footprint. The rectangular bounds are acquisition/framing coverage; the plan JSON carries the usable non-square MultiPolygon."
+  },
+  "fixtureNames": [
+    "Whitney Portal approach",
+    "Crescent Meadow",
+    "Giant Forest",
+    "Cedar Grove",
+    "Mineral King",
+    "Rae Lakes"
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "fallbackEndpoints": [
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
+      ],
+      "attribution": "Map data © OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/<region-id>/work/*.geojsonl"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data © USGS 3DEP / Mapzen Terrarium"
+    },
+    "boundary": {
+      "type": "PAD-US",
+      "service": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+      "snapshot": "data-pipeline/boundary-sources/sequoia-kings-canyon-padus.geojson",
+      "attribution": "USGS Protected Areas Database of the United States (PAD-US)"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/sequoia-kings-canyon",
+        "--region-id",
+        "sequoia-kings-canyon",
+        "--name",
+        "sequoia-kings-canyon-base",
+        "--bounds={boundsCsv}",
+        "--footprint-plan",
+        "data-pipeline/footprints/sequoia-kings-canyon-plan.json"
+      ],
+      "artifact": "{build}/sequoia-kings-canyon/sequoia-kings-canyon-base.pmtiles",
+      "notes": "first run fetches Overpass; add --skip-fetch only after work/*.geojsonl staging exists"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/sequoia-kings-canyon-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Sequoia–Kings Canyon National Parks terrain"
+      ],
+      "artifact": "{build}/sequoia-kings-canyon-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/sequoia-kings-canyon-contours/sequoia-kings-canyon-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14",
+        "--source-mbtiles",
+        "{build}/sequoia-kings-canyon-terrain/terrarium-source.mbtiles"
+      ],
+      "artifact": "{build}/sequoia-kings-canyon-contours/sequoia-kings-canyon-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/sequoia-kings-canyon/work",
+        "--output",
+        "{build}/sequoia-kings-canyon",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "sequoia-kings-canyon"
+      ],
+      "artifacts": [
+        "{build}/sequoia-kings-canyon/graph.sqlite",
+        "{build}/sequoia-kings-canyon/places.sqlite"
+      ],
+      "requires": "base staging work dir present"
+    },
+    "elevation": {
+      "script": "build_glacier_elevation.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/sequoia-kings-canyon-elevation",
+        "--source-mbtiles",
+        "{build}/sequoia-kings-canyon-terrain/terrarium-source.mbtiles",
+        "--source-revision",
+        "sequoia-kings-canyon-terrarium",
+        "--footprint-plan",
+        "data-pipeline/footprints/sequoia-kings-canyon-plan.json"
+      ],
+      "artifact": "{build}/sequoia-kings-canyon-elevation/elevation.sqlite",
+      "notes": "built-in validation references are Glacier-specific; perform region-specific sampled elevation validation before release"
+    },
+    "cartography": {
+      "script": "build_region_cartography.py",
+      "args": [
+        "--region-id",
+        "sequoia-kings-canyon",
+        "--work",
+        "{build}/sequoia-kings-canyon/work",
+        "--boundary",
+        "data-pipeline/boundary-sources/sequoia-kings-canyon-padus.geojson",
+        "--footprint-plan",
+        "data-pipeline/footprints/sequoia-kings-canyon-plan.json",
+        "--output",
+        "{build}/sequoia-kings-canyon/cartography-sequoia-kings-canyon.json"
+      ],
+      "artifact": "{build}/sequoia-kings-canyon/cartography-sequoia-kings-canyon.json",
+      "requires": "base staging work dir and footprint plan present"
+    }
+  }
+}

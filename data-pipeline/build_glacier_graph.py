@@ -90,8 +90,15 @@ def build_graph(work: Path, bounds):
         if geom.get('type') != 'LineString':
             stats['skippedGeometry'] += 1
             continue
-        coords = geom.get('coordinates') or []
-        if len(coords) < 2:
+        if geom.get('type') == 'LineString':
+            lines = [geom.get('coordinates') or []]
+        elif geom.get('type') == 'MultiLineString':
+            lines = geom.get('coordinates') or []
+        else:
+            stats['skippedGeometry'] += 1
+            continue
+        lines = [coords for coords in lines if len(coords) >= 2]
+        if not lines:
             stats['skippedGeometry'] += 1
             continue
         stats['ways'] += 1
@@ -104,19 +111,20 @@ def build_graph(work: Path, bounds):
         # also respect vehicle oneway for road classes when no foot override
         if oneway is None and highway in ROADS:
             oneway = props.get('oneway') if props.get('oneway') in ('yes', '1', 'true', '-1') else None
-        for a, b in zip(coords, coords[1:]):
-            if a == b:
-                continue
-            ia, ib = node_index(a), node_index(b)
-            if ia == ib:
-                continue
-            if not permitted:
-                stats['skippedPermission'] += 1
-                continue
-            if oneway != '-1':
-                directed.add((ia, ib))
-            if oneway not in ('yes', '1', 'true'):
-                directed.add((ib, ia))
+        for coords in lines:
+            for a, b in zip(coords, coords[1:]):
+                if a == b:
+                    continue
+                ia, ib = node_index(a), node_index(b)
+                if ia == ib:
+                    continue
+                if not permitted:
+                    stats['skippedPermission'] += 1
+                    continue
+                if oneway != '-1':
+                    directed.add((ia, ib))
+                if oneway not in ('yes', '1', 'true'):
+                    directed.add((ib, ia))
     return node_coords, sorted(directed), stats
 
 
@@ -227,8 +235,15 @@ def write_places_sqlite(work: Path, output: Path, bounds):
         if t == 'LineString' and c:
             p = c[len(c) // 2]
             return float(p[0]), float(p[1])
+        if t == 'MultiLineString' and c and c[0]:
+            line = c[0]
+            p = line[len(line) // 2]
+            return float(p[0]), float(p[1])
         if t == 'Polygon' and c and c[0]:
             ring = c[0]
+            return (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+        if t == 'MultiPolygon' and c and c[0] and c[0][0]:
+            ring = c[0][0]
             return (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
         return None
 
@@ -312,7 +327,7 @@ def main():
 
     # revision from input hash
     digest = sha256(args.work / 'transportation.geojsonl')[:10]
-    revision = f'glacier-osm-{digest}'
+    revision = f'{args.region_id}-osm-{digest}'
 
     graph_out = args.output / 'graph.sqlite'
     gstats = write_graph_sqlite(node_coords, directed, graph_out, args.region_id, revision, bounds)

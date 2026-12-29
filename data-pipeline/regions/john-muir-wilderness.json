@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "id": "john-muir-wilderness",
+  "name": "John Muir Wilderness / Eastern Sierra",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -119.1883789051271,
+      36.41827014781872,
+      -118.0406682438614,
+      37.65847932646266
+    ],
+    "bufferKm": 5.0,
+    "plan": "data-pipeline/footprints/john-muir-wilderness-plan.json",
+    "boundarySource": "data-pipeline/boundary-sources/john-muir-wilderness-padus.geojson",
+    "accessSources": [],
+    "note": "Envelope of the Glacier-style padded MultiPolygon footprint. The rectangular bounds are acquisition/framing coverage; the plan JSON carries the usable non-square MultiPolygon."
+  },
+  "fixtureNames": [
+    "Bishop Pass",
+    "Piute Pass",
+    "Rock Creek",
+    "Convict Lake",
+    "Onion Valley",
+    "Mono Pass"
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "fallbackEndpoints": [
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
+      ],
+      "attribution": "Map data © OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/<region-id>/work/*.geojsonl"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data © USGS 3DEP / Mapzen Terrarium"
+    },
+    "boundary": {
+      "type": "PAD-US",
+      "service": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+      "snapshot": "data-pipeline/boundary-sources/john-muir-wilderness-padus.geojson",
+      "attribution": "USGS Protected Areas Database of the United States (PAD-US)"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/john-muir-wilderness",
+        "--region-id",
+        "john-muir-wilderness",
+        "--name",
+        "john-muir-wilderness-base",
+        "--bounds={boundsCsv}",
+        "--footprint-plan",
+        "data-pipeline/footprints/john-muir-wilderness-plan.json"
+      ],
+      "artifact": "{build}/john-muir-wilderness/john-muir-wilderness-base.pmtiles",
+      "notes": "first run fetches Overpass; add --skip-fetch only after work/*.geojsonl staging exists"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/john-muir-wilderness-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap John Muir Wilderness / Eastern Sierra terrain"
+      ],
+      "artifact": "{build}/john-muir-wilderness-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/john-muir-wilderness-contours/john-muir-wilderness-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14",
+        "--source-mbtiles",
+        "{build}/john-muir-wilderness-terrain/terrarium-source.mbtiles"
+      ],
+      "artifact": "{build}/john-muir-wilderness-contours/john-muir-wilderness-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/john-muir-wilderness/work",
+        "--output",
+        "{build}/john-muir-wilderness",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "john-muir-wilderness"
+      ],
+      "artifacts": [
+        "{build}/john-muir-wilderness/graph.sqlite",
+        "{build}/john-muir-wilderness/places.sqlite"
+      ],
+      "requires": "base staging work dir present"
+    },
+    "elevation": {
+      "script": "build_glacier_elevation.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/john-muir-wilderness-elevation",
+        "--source-mbtiles",
+        "{build}/john-muir-wilderness-terrain/terrarium-source.mbtiles",
+        "--source-revision",
+        "john-muir-wilderness-terrarium",
+        "--footprint-plan",
+        "data-pipeline/footprints/john-muir-wilderness-plan.json"
+      ],
+      "artifact": "{build}/john-muir-wilderness-elevation/elevation.sqlite",
+      "notes": "built-in validation references are Glacier-specific; perform region-specific sampled elevation validation before release"
+    },
+    "cartography": {
+      "script": "build_region_cartography.py",
+      "args": [
+        "--region-id",
+        "john-muir-wilderness",
+        "--work",
+        "{build}/john-muir-wilderness/work",
+        "--boundary",
+        "data-pipeline/boundary-sources/john-muir-wilderness-padus.geojson",
+        "--footprint-plan",
+        "data-pipeline/footprints/john-muir-wilderness-plan.json",
+        "--output",
+        "{build}/john-muir-wilderness/cartography-john-muir-wilderness.json"
+      ],
+      "artifact": "{build}/john-muir-wilderness/cartography-john-muir-wilderness.json",
+      "requires": "base staging work dir and footprint plan present"
+    }
+  }
+}

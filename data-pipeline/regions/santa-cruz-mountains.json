@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "id": "santa-cruz-mountains",
+  "name": "Santa Cruz Mountains",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -122.46993537367784,
+      36.92999926705063,
+      -121.91373673032054,
+      37.5301930469058
+    ],
+    "bufferKm": 2.0,
+    "plan": "data-pipeline/footprints/santa-cruz-mountains-plan.json",
+    "boundarySource": "data-pipeline/boundary-sources/santa-cruz-mountains-padus.geojson",
+    "accessSources": [
+      "data-pipeline/access-corridors/santa-cruz-mountains-coast-280.geojson"
+    ],
+    "note": "Continuous coast-to-Highway-280 usable MultiPolygon: Pacific coastline from Santa Cruz to roughly Half Moon Bay, CA-92 northern connector, I-280 eastern boundary, and CA-17 southern connector. Rectangular bounds are acquisition/framing coverage only."
+  },
+  "fixtureNames": [
+    "Santa Cruz",
+    "Half Moon Bay",
+    "Los Gatos",
+    "Saratoga",
+    "Cupertino",
+    "Big Basin",
+    "Skyline-to-the-Sea corridor",
+    "Castle Rock",
+    "Henry Cowell",
+    "Portola Redwoods",
+    "Butano",
+    "Purisima Creek",
+    "Windy Hill",
+    "Pescadero"
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "fallbackEndpoints": [
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
+      ],
+      "attribution": "Map data \u00a9 OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/<region-id>/work/*.geojsonl"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen Terrarium"
+    },
+    "boundary": {
+      "type": "PAD-US",
+      "service": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+      "snapshot": "data-pipeline/boundary-sources/santa-cruz-mountains-padus.geojson",
+      "attribution": "USGS Protected Areas Database of the United States (PAD-US)"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/santa-cruz-mountains",
+        "--region-id",
+        "santa-cruz-mountains",
+        "--name",
+        "santa-cruz-mountains-base",
+        "--bounds={boundsCsv}",
+        "--footprint-plan",
+        "data-pipeline/footprints/santa-cruz-mountains-plan.json"
+      ],
+      "artifact": "{build}/santa-cruz-mountains/santa-cruz-mountains-base.pmtiles",
+      "notes": "first run fetches Overpass; add --skip-fetch only after work/*.geojsonl staging exists"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/santa-cruz-mountains-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Santa Cruz Mountains Redwoods terrain"
+      ],
+      "artifact": "{build}/santa-cruz-mountains-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/santa-cruz-mountains-contours/santa-cruz-mountains-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14",
+        "--source-mbtiles",
+        "{build}/santa-cruz-mountains-terrain/terrarium-source.mbtiles"
+      ],
+      "artifact": "{build}/santa-cruz-mountains-contours/santa-cruz-mountains-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/santa-cruz-mountains/work",
+        "--output",
+        "{build}/santa-cruz-mountains",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "santa-cruz-mountains"
+      ],
+      "artifacts": [
+        "{build}/santa-cruz-mountains/graph.sqlite",
+        "{build}/santa-cruz-mountains/places.sqlite"
+      ],
+      "requires": "base staging work dir present"
+    },
+    "elevation": {
+      "script": "build_glacier_elevation.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/santa-cruz-mountains-elevation",
+        "--source-mbtiles",
+        "{build}/santa-cruz-mountains-terrain/terrarium-source.mbtiles",
+        "--source-revision",
+        "santa-cruz-mountains-terrarium",
+        "--footprint-plan",
+        "data-pipeline/footprints/santa-cruz-mountains-plan.json"
+      ],
+      "artifact": "{build}/santa-cruz-mountains-elevation/elevation.sqlite",
+      "notes": "built-in validation references are Glacier-specific; perform region-specific sampled elevation validation before release"
+    },
+    "cartography": {
+      "script": "build_region_cartography.py",
+      "args": [
+        "--region-id",
+        "santa-cruz-mountains",
+        "--work",
+        "{build}/santa-cruz-mountains/work",
+        "--boundary",
+        "data-pipeline/boundary-sources/santa-cruz-mountains-padus.geojson",
+        "--footprint-plan",
+        "data-pipeline/footprints/santa-cruz-mountains-plan.json",
+        "--output",
+        "{build}/santa-cruz-mountains/cartography-santa-cruz-mountains.json"
+      ],
+      "artifact": "{build}/santa-cruz-mountains/cartography-santa-cruz-mountains.json",
+      "requires": "base staging work dir and footprint plan present"
+    }
+  }
+}

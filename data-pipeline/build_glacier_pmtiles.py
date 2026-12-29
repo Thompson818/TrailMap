@@ -26,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -82,8 +83,16 @@ POI_AMENITY = {
 
 def poi_class(tags: dict) -> str | None:
     """Stable, cross-platform POI class. Raw OSM tags stay in the feature."""
-    if tags.get('natural') == 'peak': return 'peak'
+    if tags.get('natural') in ('peak', 'volcano'): return 'peak'
     if tags.get('highway') == 'trailhead': return 'trailhead'
+    if tags.get('boundary') == 'national_park': return 'national_park'
+    if tags.get('boundary') == 'protected_area' or tags.get('leisure') == 'nature_reserve':
+        wilderness = (
+            tags.get('protected_area') == 'wilderness_preserve'
+            or tags.get('protection_title') == 'Wilderness Area'
+            or tags.get('protect_class') in ('1a', '1b')
+        )
+        return 'wilderness' if wilderness else 'place'
     if tags.get('tourism') in POI_TOURISM: return POI_TOURISM[tags['tourism']]
     if tags.get('amenity') in POI_AMENITY: return POI_AMENITY[tags['amenity']]
     if tags.get('information') in ('visitor_centre', 'visitor_center') or tags.get('tourism') == 'information':
@@ -131,13 +140,46 @@ def overpass_query(query: str, timeout: int = DEFAULT_TIMEOUT, tries: int = 5) -
     raise RuntimeError(f'Overpass query failed after {tries} tries: {last_error}')
 
 
-def write_feature(handle, feature: dict) -> None:
+def annotate_feature(feature: dict) -> None:
     props = feature['properties']
     if feature['geometry']['type'] == 'Point' and props.get('name'):
         place = props.get('place')
-        if place in ('city', 'region', 'state', 'country', 'town', 'village'):
-            feature.setdefault('tippecanoe', {}).setdefault('minzoom', 8 if place == 'village' else 7)
+        place_minzoom = {
+            'country': 4, 'state': 5, 'region': 5, 'city': 6,
+            'town': 8, 'village': 10, 'hamlet': 11, 'locality': 12,
+            'neighbourhood': 12,
+        }.get(place)
+        if place_minzoom is not None:
+            feature.setdefault('tippecanoe', {}).setdefault('minzoom', place_minzoom)
+    # Hiking maps need city access context, not a complete urban street atlas.
+    # Keep routing geometry intact in the staged extract, but defer dense local
+    # visual roads in the vector tiles. Major/minor connectors and trails are
+    # deliberately unaffected.
+    road_minzoom = {
+        'service': 15,
+        'residential': 14,
+        'unclassified': 14,
+        'living_street': 14,
+        'road': 14,
+    }.get(props.get('highway'))
+    if road_minzoom is not None:
+        feature.setdefault('tippecanoe', {}).setdefault('minzoom', road_minzoom)
+
+
+def write_feature(handle, feature: dict) -> None:
+    annotate_feature(feature)
     handle.write(json.dumps(feature, separators=(',', ':'), sort_keys=True) + '\n')
+
+
+def representative_point_coordinates(geometry: dict) -> list[float] | None:
+    try:
+        from shapely.geometry import shape
+        point = shape(geometry).representative_point()
+    except Exception:
+        return None
+    if point.is_empty:
+        return None
+    return [round(point.x, 6), round(point.y, 6)]
 
 
 # ---- OSM multipolygon assembly ---------------------------------------------
@@ -322,24 +364,38 @@ def _fetch_and_write(query: str, handle, label: str, timeout: int, stats: dict |
     for element in document.get('elements', []):
         if element.get('type') not in ('way', 'node', 'relation'):
             continue
-        # Relations are only meaningful to this builder as landcover
-        # multipolygons. Keep historical way/node behavior unchanged for the
-        # transportation, water, and place extracts.
-        if element.get('type') == 'relation' and group_stats is None:
+        # Relations are landcover multipolygons, except named protected areas in
+        # the place extract, which become a single center-point label.
+        if element.get('type') == 'relation' and group_stats is None and not label.startswith('place'):
             continue
         geometry = element.get('geometry')
-        if not geometry and element.get('type') == 'way':
+        if (not geometry and element.get('type') == 'way'
+                and not (label.startswith('place') and element.get('center'))):
             continue
         tags = element.get('tags', {}) or {}
         props = dict(tags)
         props['osm_id'] = element.get('id')
         props['osm_type'] = element.get('type')
-        if label == 'place':
+        if label.startswith('place'):
             classification = poi_class(tags)
             if classification:
                 props['poi_class'] = classification
                 props.setdefault('kind', classification)
         if element.get('type') == 'relation':
+            if label.startswith('place'):
+                if poi_class(tags):
+                    center = element.get('center')
+                    coordinates = ([round(center['lon'], 6), round(center['lat'], 6)] if center else None)
+                    if coordinates is None:
+                        relation_geom, _ = _relation_multipolygon(element)
+                        coordinates = representative_point_coordinates(relation_geom) if relation_geom else None
+                    if coordinates:
+                        geom = {'type': 'Point', 'coordinates': coordinates}
+                        feature = {'type': 'Feature', 'properties': props, 'geometry': geom}
+                        if tags.get('name'): props['label'] = '1'
+                        write_feature(handle, feature)
+                        count += 1
+                continue
             geom, relation_info = _relation_multipolygon(element)
             if group_stats is not None:
                 group_stats['relations'] += 1
@@ -355,12 +411,27 @@ def _fetch_and_write(query: str, handle, label: str, timeout: int, stats: dict |
         elif element.get('type') == 'way':
             # Place features use a single center point for small vector tiles;
             # preserve source tags and IDs for names, classes, and attribution.
-            center = element.get('center')
-            if label == 'place' and poi_class(tags) and center:
-                geom = {'type': 'Point', 'coordinates': [round(center['lon'], 6), round(center['lat'], 6)]}
+            if label.startswith('place') and poi_class(tags):
+                center = element.get('center')
+                coordinates = [round(center['lon'], 6), round(center['lat'], 6)] if center else None
+                if coordinates is None:
+                    if not geometry:
+                        continue
+                    coords = [[round(p['lon'], 6), round(p['lat'], 6)] for p in geometry]
+                    if len(coords) < 2:
+                        continue
+                    source_geom = ({'type': 'Polygon', 'coordinates': [coords]}
+                                   if coords[0] == coords[-1] and len(coords) > 2
+                                   else {'type': 'LineString', 'coordinates': coords})
+                    coordinates = representative_point_coordinates(source_geom)
+                if not coordinates:
+                    continue
+                geom = {'type': 'Point', 'coordinates': coordinates}
                 feature = {'type': 'Feature', 'properties': props, 'geometry': geom}
                 if tags.get('name'): props['label'] = '1'
                 write_feature(handle, feature); count += 1
+                continue
+            if not geometry:
                 continue
             coords = [[round(p['lon'], 6), round(p['lat'], 6)] for p in geometry]
             if len(coords) < 2:
@@ -407,21 +478,134 @@ def append_layer(query: str, out_path: Path, label: str, timeout: int = DEFAULT_
         return _fetch_and_write(query, handle, label, timeout, stats=stats)
 
 
-def build_transportation(south, west, north, east, out_path: Path) -> int:
+
+def resolve_repo_path(path: Path) -> Path:
+    if path.is_absolute() or path.exists():
+        return path
+    repo_relative = Path(__file__).resolve().parents[1] / path
+    return repo_relative if repo_relative.exists() else path
+
+
+def load_footprint(plan_path: Path):
+    from shapely import make_valid
+    from shapely.geometry import shape
+
+    plan = json.loads(plan_path.read_text())
+    footprint = shape(plan['footprint'])
+    if not footprint.is_valid:
+        footprint = make_valid(footprint)
+    if footprint.is_empty:
+        raise ValueError(f'empty footprint in {plan_path}')
+    return footprint
+
+
+def spatial_selector(south, west, north, east, poly_filter: str | None = None) -> str:
+    return poly_filter or f'({south},{west},{north},{east})'
+
+
+def _flatten_geometry(geometry, target_type: str) -> list:
+    multi_type = {'Point': 'MultiPoint', 'LineString': 'MultiLineString', 'Polygon': 'MultiPolygon'}[target_type]
+    if geometry.geom_type == target_type:
+        return [geometry]
+    if geometry.geom_type == multi_type:
+        return list(geometry.geoms)
+    if geometry.geom_type == 'GeometryCollection':
+        parts = []
+        for member in geometry.geoms:
+            parts.extend(_flatten_geometry(member, target_type))
+        return parts
+    return []
+
+
+def clip_feature_geometry(geometry, footprint):
+    from shapely import make_valid
+    from shapely.errors import GEOSException
+    from shapely.geometry import MultiLineString, MultiPoint, MultiPolygon
+
+    family = {
+        'Point': 'Point', 'MultiPoint': 'Point',
+        'LineString': 'LineString', 'MultiLineString': 'LineString',
+        'Polygon': 'Polygon', 'MultiPolygon': 'Polygon',
+    }.get(geometry.geom_type)
+    if family is None:
+        return None
+    fb = footprint.bounds
+    gb = geometry.bounds
+    if gb[2] < fb[0] or gb[0] > fb[2] or gb[3] < fb[1] or gb[1] > fb[3]:
+        return None
+    if not geometry.is_valid:
+        geometry = make_valid(geometry)
+    try:
+        clipped = geometry if footprint.covers(geometry) else geometry.intersection(footprint)
+    except GEOSException:
+        clipped = make_valid(geometry).intersection(footprint)
+    if clipped.is_empty:
+        return None
+    parts = [part for part in _flatten_geometry(clipped, family) if not part.is_empty]
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0]
+    if family == 'Point':
+        return MultiPoint(parts)
+    if family == 'LineString':
+        return MultiLineString(parts)
+    return MultiPolygon(parts)
+
+
+def clip_layer(raw_path: Path, out_path: Path, footprint, label: str) -> dict:
+    from shapely.geometry import mapping, shape
+
+    total = kept = 0
+    duplicates = 0
+    seen = set()
+    with raw_path.open() as source, out_path.open('w') as target:
+        for line in source:
+            if not line.strip():
+                continue
+            total += 1
+            feature = json.loads(line)
+            props = feature.get('properties') or {}
+            source_key = (props.get('osm_type'), props.get('osm_id'))
+            if None not in source_key:
+                if source_key in seen:
+                    duplicates += 1
+                    continue
+                seen.add(source_key)
+            clipped = clip_feature_geometry(shape(feature['geometry']), footprint)
+            if clipped is None:
+                continue
+            if label.startswith('place') and clipped.geom_type not in ('Point', 'MultiPoint'):
+                clipped = clipped.representative_point()
+            feature['geometry'] = mapping(clipped)
+            annotate_feature(feature)
+            target.write(json.dumps(feature, separators=(',', ':'), sort_keys=True) + '\n')
+            kept += 1
+    stats = {'layer': label, 'inputFeatures': total, 'keptFeatures': kept, 'droppedFeatures': total - kept, 'duplicateFeatures': duplicates}
+    out_path.with_name(f'{label}-clip-report.json').write_text(json.dumps(stats, indent=2, sort_keys=True) + '\n')
+    print(f'{label} footprint clip: kept {kept:,}/{total:,} features ({duplicates:,} duplicates)', flush=True)
+    if kept == 0:
+        raise RuntimeError(f'{label} clipping removed every feature; check footprint plan')
+    return stats
+
+def build_transportation(south, west, north, east, out_path: Path, poly_filter: str | None = None) -> int:
     highways = '|'.join(TRANSPORT_HIGHWAYS)
+    spatial = spatial_selector(south, west, north, east, poly_filter)
     query = (
         f'[out:json][timeout:90];'
-        f'way["highway"~"^({highways})$"]({south},{west},{north},{east});'
+        f'way["highway"~"^({highways})$"]{spatial};'
         f'out tags geom;'
     )
     return fetch_layer(query, out_path, 'transportation')
 
 
-def build_water(south, west, north, east, out_path: Path) -> int:
+def build_water(south, west, north, east, out_path: Path, poly_filter: str | None = None) -> int:
     total = 0
     waterways = '|'.join(WATER_WAYS)
+    spatial = spatial_selector(south, west, north, east, poly_filter)
+    out_path.write_text('')
     total += append_layer(
-        f'[out:json][timeout:120];way["waterway"~"^({waterways})$"]({south},{west},{north},{east});'
+        f'[out:json][timeout:120];way["waterway"~"^({waterways})$"]{spatial};'
         f'out tags geom;',
         out_path,
         'waterways',
@@ -429,7 +613,7 @@ def build_water(south, west, north, east, out_path: Path) -> int:
     )
     # Named water areas only (keeps Glacier's many lakes but bounds the payload).
     total += append_layer(
-        f'[out:json][timeout:120];way["natural"="water"]["name"]({south},{west},{north},{east});'
+        f'[out:json][timeout:120];way["natural"="water"]["name"]{spatial};'
         f'out tags geom;',
         out_path,
         'water-areas',
@@ -439,9 +623,10 @@ def build_water(south, west, north, east, out_path: Path) -> int:
     return total
 
 
-def build_landcover(south, west, north, east, out_path: Path) -> int:
+def build_landcover(south, west, north, east, out_path: Path, poly_filter: str | None = None) -> int:
     total = 0
     stats = _empty_landcover_stats()
+    spatial = spatial_selector(south, west, north, east, poly_filter)
     groups = [
         ('natural-wood-scrub', '["natural"~"^(wood|scrub)$"]'),
         ('natural-glacier-rock', '["natural"~"^(glacier|bare_rock|cliff|scree|talus)$"]'),
@@ -455,8 +640,8 @@ def build_landcover(south, west, north, east, out_path: Path) -> int:
     out_path.write_text('')
     for label, tag_filter in groups:
         total += append_layer(
-            f'[out:json][timeout:180];(way{tag_filter}({south},{west},{north},{east});'
-            f'rel{tag_filter}({south},{west},{north},{east}););out geom;',
+            f'[out:json][timeout:180];(way{tag_filter}{spatial};'
+            f'rel{tag_filter}{spatial};);out geom;',
             out_path,
             label,
             timeout=220,
@@ -480,31 +665,54 @@ def build_landcover(south, west, north, east, out_path: Path) -> int:
     return total
 
 
-def build_place(south, west, north, east, out_path: Path) -> int:
-    natural = '|'.join(('peak', 'saddle', 'spring', 'water'))
-    tourism = '|'.join(('camp_site', 'viewpoint'))
+def build_place(south, west, north, east, out_path: Path, poly_filter: str | None = None) -> int:
+    natural = '|'.join(('peak', 'volcano', 'saddle', 'spring', 'water'))
     place = '|'.join(('country', 'state', 'region', 'city', 'town', 'village', 'hamlet', 'locality', 'neighbourhood'))
-    bounds = f'({south},{west},{north},{east})'
+    bounds = spatial_selector(south, west, north, east, poly_filter)
     services = 'camp_site|chalet|guest_house|hostel|hotel|alpine_hut|wilderness_hut|viewpoint|information'
     amenities = 'shelter|toilets|drinking_water|parking|ranger_station'
     buildings = 'chalet|chateau|hotel|hostel|guest_house|shelter|hut'
-    query = (
-        f'[out:json][timeout:120];('
-        f'node["natural"~"^({natural})$"]{bounds};'
-        f'node["highway"="trailhead"]{bounds};'
-        f'node["place"~"^({place})$"]{bounds};'
-        f'node["tourism"~"^(camp_site|viewpoint)$"]{bounds};'
-        f'node["amenity"~"^({amenities})$"]{bounds};'
-        f'node["information"~"^(visitor_centre|visitor_center)$"]{bounds};'
-        f'node["shop"="outdoor"]{bounds};'
-        f'nwr["name"]["tourism"~"^({services})$"]{bounds};'
-        f'nwr["name"]["amenity"~"^({amenities})$"]{bounds};'
-        f'nwr["name"]["information"~"^(visitor_centre|visitor_center)$"]{bounds};'
-        f'nwr["name"]["shop"="outdoor"]{bounds};'
-        f'nwr["name"]["building"~"^({buildings})$"]{bounds};'
-        f');out center geom tags;'
-    )
-    return fetch_layer(query, out_path, 'place')
+
+    def query(clauses):
+        return f'[out:json][timeout:120];({"".join(clauses)});out center tags;'
+
+    # Keep individual Overpass unions small. Each bbox selector carries a fixed
+    # scan cost; one 12-clause union can exceed the public-server timeout in
+    # urban-adjacent envelopes even when the final payload is modest.
+    groups = [
+        ('place-core', [
+            f'node["natural"~"^({natural})$"]{bounds};',
+            f'node["highway"="trailhead"]{bounds};',
+            f'node["place"~"^({place})$"]{bounds};',
+        ]),
+        ('place-facilities', [
+            f'node["tourism"~"^(camp_site|viewpoint)$"]{bounds};',
+            f'node["amenity"~"^({amenities})$"]{bounds};',
+            f'node["information"~"^(visitor_centre|visitor_center)$"]{bounds};',
+            f'node["shop"="outdoor"]{bounds};',
+        ]),
+        ('place-named-services', [
+            f'nwr["name"]["tourism"~"^({services})$"]{bounds};',
+            f'nwr["name"]["information"~"^(visitor_centre|visitor_center)$"]{bounds};',
+            f'nwr["name"]["shop"="outdoor"]{bounds};',
+        ]),
+        ('place-named-buildings', [
+            f'nwr["name"]["amenity"~"^({amenities})$"]{bounds};',
+            f'nwr["name"]["building"~"^({buildings})$"]{bounds};',
+        ]),
+        ('place-protected-areas', [
+            f'nwr["name"]["boundary"~"^(national_park|protected_area)$"]{bounds};',
+            f'nwr["name"]["leisure"="nature_reserve"]{bounds};',
+        ]),
+    ]
+    total = 0
+    for index, (label, clauses) in enumerate(groups):
+        if index == 0:
+            total += fetch_layer(query(clauses), out_path, label, timeout=150)
+        else:
+            total += append_layer(query(clauses), out_path, label, timeout=150)
+    print(f'place: {total:,} features -> {out_path.name}', flush=True)
+    return total
 
 
 def run(command: list[str]) -> None:
@@ -536,6 +744,8 @@ def main() -> int:
     parser.add_argument('--max-zoom', type=int, default=15)
     parser.add_argument('--skip-fetch', action='store_true',
                         help='reuse existing work/*.geojsonl files')
+    parser.add_argument('--footprint-plan', type=Path,
+                        help='footprint plan JSON; spatially limits Overpass queries and exact-clips staged extracts')
     args = parser.parse_args()
 
     west, south, east, north = args.bounds
@@ -550,6 +760,18 @@ def main() -> int:
         'place': work / 'place.geojsonl',
     }
 
+    footprint = None
+    poly_filter = None
+    fetch_files = layer_files
+    if args.footprint_plan:
+        plan_path = resolve_repo_path(args.footprint_plan)
+        footprint = load_footprint(plan_path)
+        poly_filter = None
+        raw_dir = work / 'raw'
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        fetch_files = {name: raw_dir / path.name for name, path in layer_files.items()}
+        print(f'Using footprint plan {plan_path}; exact-clipping staged extracts', flush=True)
+
     if not args.skip_fetch:
         print(f'Fetching {args.name} ({west},{south},{east},{north}) from Overpass', flush=True)
         for name, builder in (
@@ -558,8 +780,15 @@ def main() -> int:
             ('landcover', build_landcover),
             ('place', build_place),
         ):
-            builder(south, west, north, east, layer_files[name])
+            builder(south, west, north, east, fetch_files[name], poly_filter)
             time.sleep(INTERLAYER_DELAY)
+
+    if footprint is not None:
+        for name, path in layer_files.items():
+            raw_path = fetch_files[name]
+            if not raw_path.exists() and path.exists():
+                shutil.copyfile(path, raw_path)
+            clip_layer(raw_path, path, footprint, name)
 
     for name, path in layer_files.items():
         if not path.is_file() or path.stat().st_size == 0:

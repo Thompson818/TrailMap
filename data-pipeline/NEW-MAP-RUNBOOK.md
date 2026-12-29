@@ -21,8 +21,8 @@ The repeatable path is now mostly config-driven on the **data** side (`build_reg
 
 ## 2. Non-negotiable contracts
 
-1. **Advertised footprint vs processing buffer.** Define the user-facing footprint once and keep the larger processing/clip buffer separate. Every component — base PMTiles, terrain PMTiles, contour PMTiles, graph/places/elevation SQLite, cartography sidecar, web coverage fixtures, pack `manifest.json` — must use the same advertised bounds. Do not let a processing buffer become advertised coverage.
-2. **Mask, don’t trust header bounds.** A PMTiles header is an index hint, not pixel clipping. Both web and iOS need an effective outside-footprint mask for terrain/hillshade, and vectors must be clipped to the advertised footprint.
+1. **ROI, usable footprint, and acquisition envelope are distinct.** Define the authoritative region-of-interest polygons and gateway/access corridors once. The user-facing `footprint` is that union after a metric buffer (Glacier-style default: 5 km) and must be stored as a valid MultiPolygon. The manifest `coverage` object is only the rectangular envelope of that footprint for acquisition, framing, indexing, and installer compatibility. Every component must cover the envelope; clients must present and mask the usable MultiPolygon, not the rectangle.
+2. **Mask, don’t trust header bounds.** A PMTiles header is an index hint, not pixel clipping. Both web and iOS need an effective outside-footprint mask for terrain/hillshade, and vectors must be clipped or visually constrained to the usable footprint.
 3. **Artifacts are independent.** Base vectors, Terrarium DEM, contour vectors, routing graph, places index, elevation profile grid, cartography sidecar, catalog, coverage report and manifest are separate artifacts with their own checksums. Do not derive one from another as a shortcut.
 4. **Capability flags must match files.** If routing/search/elevationProfile/cartography are advertised, ship readable `graph.sqlite`/`places.sqlite`/`elevation.sqlite`/the declared cartography JSON. Optional components may be absent; omit their manifest artifacts rather than shipping placeholders.
 5. **No silent schema fallback.** A new downloadable region uses its manifest to register; it does not get a new app code entry. A new tile schema needs explicit renderer support. Tahoe/Glacier/Yosemite legacy settings are not a template for another pack.
@@ -64,9 +64,11 @@ cp TrailMap/RegionMap.swift TrailMap/Library.swift TrailMap/TileMapSurface.swift
 |---|---|---|
 | `id` / `regionID` | Stable slug, e.g. `yosemite-national-park` | iOS registry, pack manifest, graph/places meta, catalog and web coverage fixtures must agree. Web may use a shorter display id (`tahoe`, `glacier`); document the mapping. |
 | `name` | Display name | Used in Library, Navigate pill, catalog, manifest and the low-zoom pack overview label. |
-| `coverage` | `{ "west": ..., "south": ..., "east": ..., "north": ... }` | Advertised coverage object required by the version-1 installer. A bbox is only an index. |
-| `footprint.bufferKm` | Processing buffer, e.g. `2` | Fetch/clip buffer only; do not advertise it. |
-| `gatewayFixtures` | Named interior/edge approach points | At least one gateway, one interior, one edge and one outside fixture set for coverage tests. |
+| `coverage` | `{ "west": ..., "south": ..., "east": ..., "north": ... }` | Rectangular envelope of the padded MultiPolygon, required by the version-1 installer. It is an acquisition/index envelope, not the usable map shape. |
+| `footprint` | Valid GeoJSON MultiPolygon | Required for new packs. Generated from the authoritative ROI plus access corridors after metric buffering; copied into the manifest for masking and coverage checks. |
+| `boundarySource` / `footprintPlan` | Version-controlled GeoJSON/JSON paths | Preserve exact PAD-US or agency inputs and the generated plan so the pack can be reproduced without relying on mutable service object IDs. |
+| `footprint.bufferKm` | Usable-footprint buffer, normally `5` | Part of the advertised footprint in the Glacier-style contract, not a hidden processing buffer. Increase or add corridors where gateways/trailheads require it. |
+| `gatewayFixtures` | Named interior/edge approach points | At least one gateway, one interior, one edge and one outside fixture set for coverage tests. Freeze names into coordinates before publication. |
 | `zooms` | base/terrain/contours min/max | Put `minZoom`/`maxZoom` on the base artifact for the native camera clamp. These are presentation thresholds, not guarantees that every feature exists at every zoom. |
 | `standardComponents` | base, terrain, contours, places, routing, elevationProfile | `elevationProfile` is a capability, not always a standard component. |
 | `capabilities` | routing/search/hillshade/contours/elevationProfile/cartography | Must match shipped files and client UI. |
@@ -87,7 +89,24 @@ If a pack advertises those capabilities, keep those exact filenames in the pack 
 
 ## 5. Build sequence
 
-### 5.1 Region config and dry run
+### 5.1 Materialize authoritative boundaries and padded footprint
+
+For inventory candidates with PAD-US object IDs, materialize exact source polygons before planning:
+
+```sh
+python3 data-pipeline/fetch_padus_boundaries.py \
+  --region-id <region-id> \
+  --output data-pipeline/boundary-sources/<region-id>-padus.geojson
+python3 data-pipeline/plan_pack_footprint.py \
+  data-pipeline/boundary-sources/<region-id>-padus.geojson \
+  --padding-km 5 \
+  [--access-corridors data-pipeline/access-corridors/<name>.geojson] \
+  > data-pipeline/footprints/<region-id>-plan.json
+```
+
+Commit both files. PAD-US object IDs are snapshot references, not stable API keys. `plan_pack_footprint.py` explicitly normalizes invalid source topology with Shapely `make_valid`; inspect the stderr count and spot-check large area deltas rather than silently accepting service geometry. For wilderness and multi-park clusters, add verified gateway/trailhead connector corridors before buffering. If connectors are not yet inventoried, mark the pack plan provisional instead of treating a raw polygon buffer as authoritative access coverage.
+
+### 5.2 Region config and dry run
 
 Create `data-pipeline/regions/<region-id>.json` using `glacier-national-park.json` as the template for the generic Overpass/Terrarium path, or `tahoe-desolation.json` only for a Tahoe-style PBF refresh.
 
@@ -99,7 +118,7 @@ python3 data-pipeline/build_region.py build-region \
 
 Verify the dry run expands `{build}`, `{boundsCsv}` and `{regionId}` correctly and lists every intended component. For a first Overpass build, do **not** keep `--skip-fetch` in the base component until `build/<region>/work/*.geojsonl` exists; `--skip-fetch` reuses staged extracts and will fail or produce empty layers if staging is absent.
 
-### 5.2 Base vectors
+### 5.3 Base vectors
 
 Preferred generic path: `build_glacier_pmtiles.py` despite the name — it is the reusable Overpass builder.
 
@@ -112,7 +131,9 @@ python3 data-pipeline/build_glacier_pmtiles.py \
   --pmtiles /tmp/trailmap-tools/pmtiles/pmtiles
 ```
 
-First run fetches per-layer Overpass extracts into `work/*.geojsonl`; later runs can add `--skip-fetch`. The script degrades per-layer failures to empty layers with warnings — inspect the log and staged counts before continuing. `transportation.geojsonl` must be non-empty or routing/search will be meaningless.
+New Glacier-style configs pass `--footprint-plan`. Overpass still uses the rectangular acquisition envelope because public-server polygon filters are slow and can miss boundary-crossing ways, but the builder retains unclipped extracts in `work/raw/*.geojsonl` and exact-clips the shipped staged layers to the usable footprint in `work/*.geojsonl`. This distinction matters most for urban-adjacent regions such as San Gabriel: the rectangular acquisition envelope may cross cities, but city roads/POIs outside the usable footprint must not bloat or leak into the offline pack. Place extraction is split into smaller unions because one large multi-selector query can exceed public Overpass timeouts. Place ways/relations must be reduced to center-point features (`out center tags`), not shipped as polygons in the `place` source layer; named national-park/protected-area/nature-reserve objects are part of that extract so wilderness and state-park fixture names render and index even when the authoritative PAD-US boundary is stored separately. Later runs can add `--skip-fetch` to reuse `work/raw` while reclipping. Missing or empty layer files now fail the build rather than silently producing a hollow map — inspect the log, staged counts, and `*-clip-report.json` before continuing. `transportation.geojsonl` must be non-empty or routing/search will be meaningless.
+
+Balance access context against visual clutter in the vector tiles. Do not delete local roads from the staged routing/search extract merely because they are visually minor. Instead use feature-level Tippecanoe zoom metadata so motorways/major connectors and trails remain continuous while dense urban `service`, `residential`, `unclassified`, `living_street`, and `road` features appear only at close zooms. City/town/village place nodes must carry explicit low-zoom metadata; validate named city labels in actual vector tiles, especially when a footprint is deliberately corridor-shaped and includes gateway cities.
 
 Check region-defining natural feature types explicitly. OSM volcanic high points use `natural=volcano`, not `natural=peak`; the extractor must classify them as peak POIs when they are part of the hiking geography. A positive tile/search fixture for the defining summit is required before publication.
 
@@ -120,7 +141,7 @@ For Glacier landcover, keep both tagged ways and assembled multipolygon relation
 
 Tahoe legacy path (`build_tahoe_pmtiles.py`) requires `python-osmium`, a pinned PBF, PAD-US/GNIS/NHD caches and emits the Tahoe schema (`water_label`, `boundary`, different label properties). Do not use it for a new region unless deliberately matching Tahoe’s schema.
 
-### 5.3 Routing graph and places index
+### 5.4 Routing graph and places index
 
 For the Overpass path:
 
@@ -134,7 +155,7 @@ python3 data-pipeline/build_glacier_graph.py \
 
 Outputs `graph.sqlite` and `places.sqlite` plus `graph-places-report.json`. Verify `meta` counts, place count, and that routable ways were found. For Tahoe-style packs, the legacy path is `build_tahoe_development.py` + `compact_tahoe_pack.py`; that contract is region-specific. Keep the fixed filenames above; the manifest may declare them under `routing`/`routingGraph`/`search`/`places` ids for cataloging, but the runtime lookup is filename-based.
 
-### 5.4 Terrain DEM
+### 5.5 Terrain DEM
 
 ```sh
 python3 data-pipeline/build_terrain_from_terrarium.py \
@@ -146,24 +167,36 @@ python3 data-pipeline/build_terrain_from_terrarium.py \
 
 Outputs `terrain.pmtiles` and `terrain.json`. Terrarium source is z13; package zooms are a product decision. Keep lossless Terrarium encoding; do not derive DEM from contours or use black/transparent pixels as a mask.
 
-### 5.5 Contours
+### 5.6 Contours
 
 ```sh
 python3 data-pipeline/build_region_contours_from_terrarium.py \
-  --download --bounds <west>,<south>,<east>,<north> \
+  --bounds <west>,<south>,<east>,<north> \
+  --source-mbtiles data-pipeline/build/<region-id>-terrain/terrarium-source.mbtiles \
   --output data-pipeline/build/<region-id>-contours/<region-id>-contours.pmtiles \
   --interval 20 --min-zoom 10 --max-zoom 14
 ```
 
 Outputs a PMTiles archive with source layer `contour`, `elevation_m`, and index booleans every fifth interval. Record `effectivePixelSizeMetersApprox`, interval, index interval and overzoom notes in the manifest. Contours are optional; omit the artifact when absent.
 
-### 5.6 Elevation profile sidecar (optional)
+### 5.7 Elevation profile sidecar (optional)
 
-`build_glacier_elevation.py --bounds <west>,<south>,<east>,<north> --output ...` produces the `elevation.sqlite` profile grid used by Tahoe-style elevation profiles. It is Glacier-named and its built-in validation references are Glacier-specific; for a new region, verify sampled elevations manually or generalize the validation points. Only advertise elevationProfile after decoding checks pass, and keep the file named `elevation.sqlite` beside the base archive.
+`build_glacier_elevation.py --bounds <west>,<south>,<east>,<north> --output ... --source-mbtiles <shared-terrarium-cache> --source-revision <region-id>-terrarium --footprint-plan <plan>` produces the `elevation.sqlite` profile grid used by Tahoe-style elevation profiles. Its grid envelope remains rectangular, but blocks wholly outside the usable footprint are omitted; the iOS reader already treats missing blocks as no-data. It is still Glacier-named and its built-in validation references are Glacier-specific; for a new region, verify sampled elevations manually or generalize the validation points. Only advertise elevationProfile after decoding checks pass, and keep the file named `elevation.sqlite` beside the base archive.
 
-### 5.7 Cartography sidecar
+### 5.8 Cartography sidecar
 
-`build_cartography_preview_features.py` has Tahoe/Glacier/Yosemite branches and hardcoded inputs. For a new region, reuse `preview_features`, `peak_features` and `federal_boundaries` with that region’s staged extracts and footprint, or generalize the script first. Output `cartography-<key>.json` with:
+Use the generic driver for Overpass regions:
+
+```sh
+python3 data-pipeline/build_region_cartography.py \
+  --region-id <region-id> \
+  --work data-pipeline/build/<region-id>/work \
+  --boundary data-pipeline/boundary-sources/<region-id>-padus.geojson \
+  --footprint-plan data-pipeline/footprints/<region-id>-plan.json \
+  --output data-pipeline/build/<region-id>/cartography-<region-id>.json
+```
+
+The older `build_cartography_preview_features.py` remains a Tahoe/Glacier-specific driver; new regions should use the generic script, which reuses `preview_features` and `peak_features` with the same staged extracts and padded MultiPolygon. Output `cartography-<key>.json` with:
 
 - `trails`: label-only LineStrings inside the footprint with `label_tier`, `label_width_m`, `carrier_length_m`, `label_rank`, `source_distance_m`, `ref`, `name`.
 - `boundaries`: clipped administrative boundary lines with `name`, `agency`, `boundary_class`; prefer USFS/NPS/PAD-US authoritative boundaries over ownership parcels; never turn a rectangular clip seam into a named boundary.
@@ -172,19 +205,35 @@ Outputs a PMTiles archive with source layer `contour`, `elevation_m`, and index 
 
 Use the same source snapshot for base and sidecar so labels do not point at removed features. The iOS resolver loads this file only through the declared `cartography` manifest role (`.json`); it never treats sidecar contents as executable or remote resources.
 
-### 5.8 Assemble pack, catalog, coverage and manifest
+### 5.9 Assemble pack, catalog, coverage and manifest
 
 Never leave stale artifacts in the final pack directory. The assembler must copy or regenerate every rebuilt artifact from the current staging outputs before hashing; do not rely on files left behind by a prior candidate. Preserve superseded candidates outside the pack directory.
 
-Create the final pack directory (bundled `TrailMap/<PackDir>/` or staging `data-pipeline/build/<region-id>/pack/`) and copy artifacts with the chosen filenames. Then write:
+Use `assemble_region_pack.py` for the standard Overpass/Terrarium path:
+
+```sh
+python3 data-pipeline/assemble_region_pack.py \
+  --config data-pipeline/regions/<region-id>.json \
+  --revision <immutable-revision>
+```
+
+It recreates `data-pipeline/build/<region-id>/pack/` from current staging outputs, copies base/terrain/contours/graph/places/elevation/cartography/icon artifacts, writes metadata, hashes final bytes, validates the zip, and emits `data-pipeline/build/<region-id>/<region-id>.trailmappack`. Never leave stale artifacts in the final pack directory. Preserve superseded candidates outside the pack directory. The generated files are:
 
 - `catalog.json` — build report/catalog consumed by web `/api/v1/catalog`; include components, artifacts, checksums, zooms, bounds, sources and capabilities.
-- `coverage.json` — advertised footprint and edge transects for diagnostics.
+- `coverage.json` — rectangular acquisition envelope plus the usable MultiPolygon footprint for diagnostics.
 - `manifest.json` — installer contract, schemaVersion 1.
+
+### 5.10 Production included-route requirement
+
+A region pack is not production-complete until it ships a reviewed schema-v2 `routes.sqlite` containing **at least 50 of the most popular hikes in the region**. “Popular” must be justified from managing-agency use data, official trail guides, agency-recommended hike lists, or another documented regional-source hierarchy; do not fill the count with obscure or redundant micro-routes merely to reach 50. Prefer a geographically balanced mix of day hikes, signature loops, and important point-to-point/backpacking corridors when those are part of the region’s normal hiking demand.
+
+Every shipped route must satisfy the production contract in `Plans/TrailMap-Route-Package-Contract.md`: authoritative itinerary evidence, explicit evidence-backed anchors, machine-generated geometry constrained by the pack graph, sampled pack elevation, provenance, warnings, editorial approval, and `status='published'`. Review-required or candidate rows do not count toward the 50-route minimum. Difficulty and area remain absent unless trustworthy sourced values exist.
+
+Document any exception before publication. A small or highly constrained region may ship fewer than 50 only when the coordinator records why the region cannot support 50 distinct authoritative popular hikes and the user explicitly approves that exception. Never ship an empty, synthetic, duplicated, or unreviewed catalog merely to satisfy the artifact contract.
 
 #### Version-1 manifest contract
 
-Required top-level fields: `schemaVersion: 1`, `regionID`, `revision`, `name`, object `coverage` `{west,south,east,north}`, and `artifacts[]`. Each artifact declares `id`, `filename`, `bytes`, `sha256`, `required`, plus optional `downloadBytes`, `installedBytes`, `encoding`, `schemaVersion`, `regionID`, `catalogRevision`, `compatibleMapRevision`, `dependencies`, `minZoom`, `maxZoom`. Unknown optional fields are ignored; a new `schemaVersion` major is rejected.
+Required top-level fields: `schemaVersion: 1`, `regionID`, `revision`, `name`, object `coverage` `{west,south,east,north}`, and `artifacts[]`. New Glacier-style packs also require a valid top-level `footprint` MultiPolygon; legacy rectangular packs may omit it. Each artifact declares `id`, `filename`, `bytes`, `sha256`, `required`, plus optional `downloadBytes`, `installedBytes`, `encoding`, `schemaVersion`, `regionID`, `catalogRevision`, `compatibleMapRevision`, `dependencies`, `minZoom`, `maxZoom`. Unknown optional fields are ignored; a new `schemaVersion` major is rejected.
 
 Role ids the iOS resolver understands:
 
@@ -193,6 +242,7 @@ Role ids the iOS resolver understands:
 - Contours: `contours` with `.pmtiles`.
 - Included routes: `includedRoutes` with `.sqlite` (installer enforces schemaVersion 2 metadata and `routes.sqlite` filename).
 - Cartography: `cartography` with `.json`.
+- Icon: `icon` with `icon.png`, a 128×128 black-on-transparent silhouette.
 
 Optional rendering metadata:
 
@@ -325,7 +375,7 @@ Install/run on device or simulator and verify:
 | ID | Gate | What to check | Evidence/command | Pass criteria |
 |---|---|---|---|---|
 | MAP-01 | Config | Region JSON valid and complete | `python3 data-pipeline/build_region.py build-region --config regions/<id>.json --output build --dry-run` | Dry run lists intended components; no missing placeholders. |
-| MAP-02 | Footprint | Advertised bounds identical everywhere | Compare config, manifest, catalog, `COVERAGE_FOOTPRINTS`, `coverage-fixtures.json`, iOS `coverageBounds` | Same `[w,s,e,n]`; buffer not advertised. |
+| MAP-02 | Footprint | Envelope and usable polygon identical everywhere | Compare config, manifest, catalog, `COVERAGE_FOOTPRINTS`, `coverage-fixtures.json`, iOS `coverageBounds` and top-level footprint | Same rectangular envelope and same MultiPolygon; hidden processing margin not advertised. |
 | MAP-03 | Base build | Staged Overpass extracts non-empty | Inspect `build/<region>/work/*.geojsonl` counts/log | `transportation.geojsonl` non-empty; no silent empty critical layer. |
 | MAP-04 | Base archive | PMTiles header/schema | `pmtiles verify`, header min/max zoom/bounds, layer list | Expected zooms/bounds; `transportation`, `water`, `landcover`, `place` present for Overpass schema; positive fixtures prove region-defining peaks/trailheads survive tiling. |
 | MAP-05 | Terrain archive | Terrarium PMTiles + `terrain.json` | `pmtiles verify`, header bounds/zooms, pixel decode spot check | Lossless Terrarium; no contour-derived DEM; no false NoData mask. |
@@ -334,7 +384,7 @@ Install/run on device or simulator and verify:
 | MAP-08 | Places | `places.sqlite` schema/count | SQLite `places` count, normalized names, coordinates inside footprint | Known gateway/interior names searchable; no bulk outside points. |
 | MAP-09 | Elevation | `elevation.sqlite` decode | Grid/block decode; sample known elevations | Matches terrain/3DEP within tolerance; absent ⇒ capability false. |
 | MAP-10 | Cartography | Sidecar schema/coverage | JSON validate; trails/boundaries/search/peaks inside footprint | Label-only trails; authoritative boundaries; no rectangular seam named as boundary. |
-| MAP-11 | Manifest | Installer contract | JSON validate; schemaVersion 1; sha256/bytes match; coverage object; filenames safe; rendering recognized | Downloadable pack uses object coverage; required artifacts present; unknown optional metadata tolerated. |
+| MAP-11 | Manifest | Installer contract | JSON validate; schemaVersion 1; sha256/bytes match; coverage object; footprint polygon; filenames safe; rendering recognized | Downloadable pack uses object coverage; new packs carry footprint; required artifacts present; unknown optional metadata tolerated. |
 | MAP-12 | Catalog | Build report consistency | `<id>-catalog.json` artifacts/zooms/bounds/capabilities | Matches final files; stale partial catalogs not shipped as manifest. |
 | MAP-13 | Coverage parity | Archive edge gate | `scripts/validate_coverage_parity.py --footprint=... --pack-dir ...` | Pass; tiles straddling edge allowed, wholly-outside rejected. |
 | MAP-14 | Web region | Registration and fixtures | `node --test Tests/web-built-regions.cjs Tests/map-layer-contract.cjs` | Region appears, switches, mask does not leak. |
@@ -352,11 +402,12 @@ Install/run on device or simulator and verify:
 
 ## 9. Known gaps to generalize before calling the process “config-only”
 
-- `build_cartography_preview_features.py` main still has Tahoe/Glacier/Yosemite branches and hardcoded inputs; reuse its functions or refactor before adding regions repeatedly.
+- `build_cartography_preview_features.py` main remains a legacy Tahoe/Glacier driver; new regions should use `build_region_cartography.py` instead of adding more branches.
 - The **web planner is still curated/legacy**: `web/app.js` regions, `web/coverage-fixtures.json`, and `scripts/serve-tahoe-web.py` do not consume `.trailmappack` manifests.
 - Built-in library IDs/icon assets for Tahoe/Glacier/Yosemite remain legacy fixed registrations; installed packs use deterministic pack-owned rows instead.
 - Diagnostic Yosemite paths intentionally retain some legacy seams for QA; do not copy them into new producer contracts.
-- `build_region.py` catalog is per-run; final pack manifest/catalog assembly is still manual.
+- `build_region.py` catalog is per-run; use `assemble_region_pack.py` for final manifest/catalog/archive assembly rather than treating that report as a release manifest.
+- Production schema-v2 route generation remains recipe/review-driven; packs are incomplete until the 50-popular-hike requirement in section 5.10 is met or an explicit user-approved exception is recorded. Do not ship empty or unreviewed `routes.sqlite` files merely to fill the package contract.
 - `build_glacier_elevation.py` validation references are Glacier-specific.
 - Coverage fixtures and several tests still hardcode `tahoe`/`glacier`/`yosemite`; extend them when adding regions to the curated web path.
 - `Tests/MapPackSourceSmoke.swift` installation expectations are fixture-specific; use or generalize a dynamic archive-ID harness when qualifying a new `.trailmappack`.

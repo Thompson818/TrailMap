@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "id": "san-gabriel-mountains",
+  "name": "Angeles National Forest / San Gabriel Mountains",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -118.85221226616888,
+      34.094507504320966,
+      -117.53716116137576,
+      34.79776409606731
+    ],
+    "bufferKm": 5.0,
+    "plan": "data-pipeline/footprints/san-gabriel-mountains-plan.json",
+    "boundarySource": "data-pipeline/boundary-sources/san-gabriel-mountains-padus.geojson",
+    "accessSources": [],
+    "note": "Envelope of the Glacier-style padded MultiPolygon footprint. The rectangular bounds are acquisition/framing coverage; the plan JSON carries the usable non-square MultiPolygon."
+  },
+  "fixtureNames": [
+    "Mount Wilson",
+    "Mount Baldy",
+    "Icehouse Canyon",
+    "San Gabriel Canyon",
+    "Chantry Flat",
+    "Cucamonga Wilderness"
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "fallbackEndpoints": [
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
+      ],
+      "attribution": "Map data © OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/<region-id>/work/*.geojsonl"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data © USGS 3DEP / Mapzen Terrarium"
+    },
+    "boundary": {
+      "type": "PAD-US",
+      "service": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+      "snapshot": "data-pipeline/boundary-sources/san-gabriel-mountains-padus.geojson",
+      "attribution": "USGS Protected Areas Database of the United States (PAD-US)"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/san-gabriel-mountains",
+        "--region-id",
+        "san-gabriel-mountains",
+        "--name",
+        "san-gabriel-mountains-base",
+        "--bounds={boundsCsv}",
+        "--footprint-plan",
+        "data-pipeline/footprints/san-gabriel-mountains-plan.json"
+      ],
+      "artifact": "{build}/san-gabriel-mountains/san-gabriel-mountains-base.pmtiles",
+      "notes": "first run fetches Overpass; add --skip-fetch only after work/*.geojsonl staging exists"
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/san-gabriel-mountains-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Angeles National Forest / San Gabriel Mountains terrain"
+      ],
+      "artifact": "{build}/san-gabriel-mountains-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/san-gabriel-mountains-contours/san-gabriel-mountains-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14",
+        "--source-mbtiles",
+        "{build}/san-gabriel-mountains-terrain/terrarium-source.mbtiles"
+      ],
+      "artifact": "{build}/san-gabriel-mountains-contours/san-gabriel-mountains-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/san-gabriel-mountains/work",
+        "--output",
+        "{build}/san-gabriel-mountains",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "san-gabriel-mountains"
+      ],
+      "artifacts": [
+        "{build}/san-gabriel-mountains/graph.sqlite",
+        "{build}/san-gabriel-mountains/places.sqlite"
+      ],
+      "requires": "base staging work dir present"
+    },
+    "elevation": {
+      "script": "build_glacier_elevation.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/san-gabriel-mountains-elevation",
+        "--source-mbtiles",
+        "{build}/san-gabriel-mountains-terrain/terrarium-source.mbtiles",
+        "--source-revision",
+        "san-gabriel-mountains-terrarium",
+        "--footprint-plan",
+        "data-pipeline/footprints/san-gabriel-mountains-plan.json"
+      ],
+      "artifact": "{build}/san-gabriel-mountains-elevation/elevation.sqlite",
+      "notes": "built-in validation references are Glacier-specific; perform region-specific sampled elevation validation before release"
+    },
+    "cartography": {
+      "script": "build_region_cartography.py",
+      "args": [
+        "--region-id",
+        "san-gabriel-mountains",
+        "--work",
+        "{build}/san-gabriel-mountains/work",
+        "--boundary",
+        "data-pipeline/boundary-sources/san-gabriel-mountains-padus.geojson",
+        "--footprint-plan",
+        "data-pipeline/footprints/san-gabriel-mountains-plan.json",
+        "--output",
+        "{build}/san-gabriel-mountains/cartography-san-gabriel-mountains.json"
+      ],
+      "artifact": "{build}/san-gabriel-mountains/cartography-san-gabriel-mountains.json",
+      "requires": "base staging work dir and footprint plan present"
+    }
+  }
+}

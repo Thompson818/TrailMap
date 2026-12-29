@@ -2116,19 +2116,27 @@
     {
       "rank": 21,
       "id": "santa-cruz-mountains",
-      "name": "Santa Cruz Mountains Redwoods",
+      "name": "Santa Cruz Mountains",
       "category": "state-park-cluster",
       "score": 62,
       "wave": 3,
       "evidence": "Henry Cowell had 810,189 FY2022/23 visits, Big Basin 254,370 during post-fire operations, Castle Rock 164,027; strong regional hiking/backpacking",
-      "strategy": "multi-park-cluster",
+      "strategy": "continuous-coast-skyline-corridor",
       "fixtures": [
+        "Santa Cruz",
+        "Half Moon Bay",
+        "Los Gatos",
+        "Saratoga",
+        "Cupertino",
         "Big Basin",
         "Skyline-to-the-Sea corridor",
         "Castle Rock",
         "Henry Cowell",
         "Portola Redwoods",
-        "Butano"
+        "Butano",
+        "Purisima Creek",
+        "Windy Hill",
+        "Pescadero"
       ],
       "boundary": {
         "type": "padus-selector-union",
@@ -2141,7 +2149,7 @@
         "boundsOrder": "west,south,east,north",
         "boundsSource": "PAD-US selector union envelope",
         "processingBufferKm": 2,
-        "footprintRule": "Use the exact union of matched PAD-US polygons as the starting advertised footprint; clip or extend it only where the notes define gateway or connector corridors. Store the materialized polygon in version control before building.",
+        "footprintRule": "Use a continuous coast-to-Highway-280 corridor as the advertised usable footprint: actual coastline from Santa Cruz to roughly Half Moon Bay, CA-92 northern connector, I-280 eastern boundary, and CA-17 southern connector. Union the PAD-US hiking units with the materialized corridor polygon and apply a 2 km access buffer.",
         "components": [
           {
             "selector": {
@@ -4089,8 +4097,8 @@
   ],
   "coverageRules": {
     "boundsOrder": "west,south,east,north",
-    "advertisedFootprint": "Materialize exact polygons in version control before building. A bbox is only an index/envelope, never clipping geometry.",
-    "processingFootprint": "Advertised footprint plus at least 2 km, extended farther where contour interpolation, tile buffers, gateway roads, or trailheads require it.",
+    "advertisedFootprint": "Materialize authoritative ROI polygons and access corridors in version control before building. The advertised usable footprint is their union after a metric buffer (Glacier-style default 5 km), stored as a valid MultiPolygon. The rectangular coverage value is only its acquisition/framing envelope, never clipping geometry.",
+    "processingFootprint": "The rectangular coverage envelope must contain the padded MultiPolygon. Add source/tile processing margin where interpolation or tile edges require it, but do not expose that margin as a separate advertised shape.",
     "overlapResolution": "When a specialized wilderness/state-park/NPS candidate overlaps a broader national-forest candidate, assign the overlapping advertised coverage to the more specific pack first. Backfill broader forests later with forest-minus-shipped-footprints rather than selling duplicate coverage.",
     "crossStateUnits": "Keep complete continuous hiking units and access corridors across state lines where they are part of the same park/forest/wilderness, even though this inventory is California-led.",
     "largeUnitSplitting": "Death Valley, Anza-Borrego, Mojave, Los Padres, and other very large units may be split into hiking corridors or subregions after measuring component sizes; keep the full unit as the parent inventory entry."

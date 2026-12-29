@@ -132,9 +132,11 @@ When the icon or any other byte changes, bump the revision and extend
 
 Generate a padded, version-1 MultiPolygon plan from authoritative GeoJSON
 with `plan_pack_footprint.py` (`shapely>=2`, `pyproj`). Keep the rectangular
-`coverage` envelope for acquisition and framing, and use optional `footprint`
-for the usable polygon. Validate topology, all components and holes; this
-contract does not support dateline-crossing regions.
+`coverage` envelope only for acquisition, framing, indexing, and installer
+compatibility. New packs must carry `footprint` as the usable non-square
+polygon; it is not optional for Glacier-style releases. Validate topology,
+all components and holes; this contract does not support dateline-crossing
+regions.
 
 Pass `--access-corridors PATH` for each authoritative gateway/approach
 fixture to preserve it before applying the metric buffer. Do not substitute a

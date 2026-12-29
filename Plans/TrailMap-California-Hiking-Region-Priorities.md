@@ -46,8 +46,8 @@ Before committing real build order, refresh this table with current permit-sales
 The inventory uses this contract for every candidate:
 
 1. **Bounds are envelopes only.** Values are `[west, south, east, north]` in WGS84 longitude/latitude degrees. A bbox is useful for indexing, extraction, and estimating; it is **not** the legal or advertised coverage geometry.
-2. **Authoritative starting geometry:** use the exact PAD-US selector union stored in the JSON candidate file. Before build, materialize a version-controlled GeoJSON footprint. Verify PAD-US against agency sources where precision matters; PAD-US can contain generalized or overlapping representations.
-3. **Processing footprint:** advertise the exact footprint but process a larger area — normally at least **2 km**, and farther when contour interpolation, tile buffering, gateway roads, trailheads, or boundary-crossing routes require it.
+2. **Authoritative starting geometry:** use the exact PAD-US selector union stored in the JSON candidate file. Before build, materialize a version-controlled GeoJSON ROI. Verify PAD-US against agency sources where precision matters; PAD-US can contain generalized or overlapping representations.
+3. **Glacier-style usable footprint:** combine the authoritative ROI with verified gateway/access corridors, apply a metric buffer (normally **5 km**), and advertise the resulting valid MultiPolygon as `footprint`. The rectangular `coverage` value is only its acquisition/framing envelope. Add any further source-processing margin without advertising it as a separate shape.
 4. **Gateways are part of coverage.** A wilderness polygon alone is insufficient when the useful trailhead is outside it. Each wave must explicitly add or reject named gateway corridors. The JSON includes starter fixtures for that review.
 5. **Resolve overlaps once.** When a specific wilderness/state-park/NPS candidate overlaps a broad forest candidate, assign overlapping advertised coverage to the more specific pack first. Later forest backfill is `forest minus already-shipped specialized footprints`, not duplicate coverage.
 6. **State lines do not clip continuous hiking geography.** Death Valley, Hoover, Tahoe, Toiyabe, Klamath, Six Rivers and similar units can cross state lines. Keep continuous access where useful, while keeping this a California-led inventory.
@@ -181,7 +181,7 @@ Several important hiking products are **corridors**, not administrative polygons
 
 For each candidate, regardless of wave:
 
-1. **Approve or adjust the boundary.** Create `data-pipeline/footprints/<region-id>.geojson` from the PAD-US selector union or the documented custom polygon. Include gateway corridors and record exclusions.
+1. **Approve or adjust the boundary.** Fetch/materialize `data-pipeline/boundary-sources/<region-id>-padus.geojson` from the inventory selectors or document the custom authoritative source. Generate `data-pipeline/footprints/<region-id>-plan.json` with `plan_pack_footprint.py`; include gateway corridors and record exclusions.
 2. **Freeze fixtures.** Convert the starter fixture names in the JSON into coordinates for gateway, interior, edge, and outside-negative tests.
 3. **Estimate before building.** Use the state-archive slicing architecture to estimate base/terrain/contour bytes and build time. Split very large units if the offline download would be unreasonable.
 4. **Check overlap.** Compare against already-shipped regions and assign or subtract overlapping coverage deliberately.
@@ -192,7 +192,7 @@ For each candidate, regardless of wave:
 ## Immediate next decisions
 
 1. **Product ranking review:** confirm whether overnight/backpacking demand should outweigh very high urban day-hiking demand. If not, promote Torrey Pines, Crystal Cove, Chino Hills, Auburn SRA, Mission Trails, Griffith Park, and similar small high-use networks into the candidate list.
-2. **Wave 1 footprint review:** materialize exact polygons for the first four Sierra/Tahoe candidates and measure their component sizes before adding all eight wave-1 builds.
+2. **Current five-pack build batch:** the active batch is Sequoia–Kings Canyon, John Muir Wilderness, Joshua Tree, Angeles/San Gabriel Mountains, and Santa Cruz Mountains Redwoods. Measure actual component sizes and validate gateway/connectors before publishing; Santa Cruz is included by explicit product request even though it is rank 21.
 3. **Gateway inventory:** for John Muir, Ansel Adams, Emigrant, Golden Trout, Hoover, and wilderness-heavy regions, list trailheads/roads that must be inside coverage even though they lie outside the legal wilderness polygon.
 4. **Regional connector inventory:** define the East Bay, Marin, Santa Monica, Santa Cruz, and San Diego connector networks using local agency open-space data rather than relying only on PAD-US state/federal units.
 5. **Current-source refresh:** update NPS/state/USFS popularity inputs before final build ordering; this v0 uses the most readily auditable consolidated sources rather than a live scrape.
