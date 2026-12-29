@@ -144,10 +144,19 @@ class TrailNetwork:
             return {'nodes': [start_node], 'steps': [], 'cost': 0.0}
         distances = {start_node: 0.0}
         previous = {}
-        heap = [(0.0, start_node)]
+        target = self.coords[end_node]
+
+        def heuristic(node):
+            return haversine(self.coords[node], target)
+
+        # A* is important on compact region graphs with hundreds of thousands of
+        # nodes. Straight-line distance is admissible because every physical edge
+        # costs at least its geographic length; relation preference multipliers
+        # are >= 1, so they cannot make the true cost lower than that bound.
+        heap = [(heuristic(start_node), 0.0, start_node)]
         visited = set()
         while heap:
-            cost, node = heapq.heappop(heap)
+            _priority, cost, node = heapq.heappop(heap)
             if node in visited:
                 continue
             visited.add(node)
@@ -167,7 +176,7 @@ class TrailNetwork:
                 if new_cost < distances.get(other, float('inf')):
                     distances[other] = new_cost
                     previous[other] = (node, edge_id)
-                    heapq.heappush(heap, (new_cost, other))
+                    heapq.heappush(heap, (new_cost + heuristic(other), new_cost, other))
         if end_node not in previous:
             raise NoPathError(f'no path between network nodes {start_node} and {end_node}')
 
