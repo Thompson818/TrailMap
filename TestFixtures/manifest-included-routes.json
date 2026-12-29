@@ -1,23 +1,48 @@
 {
   "artifacts": [
     {
-      "bytes": 45056,
+      "bytes": 57344,
       "catalogRevision": "fixture-routes-1",
       "compatibleMapRevision": "fixture-map-1",
       "dependencies": {
-        "cartography": "fixture-cartography-sha256",
-        "routing": "fixture-routing-sha256",
-        "terrain": "fixture-terrain-sha256"
+        "routingRevision": "fixture-routing-1",
+        "routingSha256": "cafec5eb6ee75dd1419c803ee896bfd1da22e1faa425f0cb484cfb848dc239ab",
+        "elevationSourceRevision": "fixture-terrain-1",
+        "elevationSha256": "eeb48ef5c6ff8cb71365c53dd3b0ccc55d0ef7f0dac76c3b65a8da1e80980016",
+        "profileAlgorithm": "trailmap-median-3m-v1",
+        "profileSpacingMeters": 25,
+        "verticalDatum": "NAVD88"
       },
-      "downloadBytes": 45056,
+      "downloadBytes": 57344,
       "encoding": "identity",
       "filename": "routes.sqlite",
       "id": "includedRoutes",
-      "installedBytes": 45056,
+      "installedBytes": 57344,
       "regionID": "tahoe-desolation",
       "required": false,
       "schemaVersion": 2,
-      "sha256": "d251ba04848c809799528105ad840043706511ff38aa8d7a79f3dd9c6bb1b352"
+      "sha256": "b96e46f8b521ee34d2c6def42e167df5230cb4fcd3e5544dcc8902fc36ad39a1",
+      "routeCount": 3
+    },
+    {
+      "id": "routingGraph",
+      "filename": "graph.sqlite",
+      "bytes": 8192,
+      "downloadBytes": 8192,
+      "installedBytes": 8192,
+      "encoding": "sqlite",
+      "required": false,
+      "sha256": "cafec5eb6ee75dd1419c803ee896bfd1da22e1faa425f0cb484cfb848dc239ab"
+    },
+    {
+      "id": "terrain",
+      "filename": "elevation.sqlite",
+      "bytes": 8192,
+      "downloadBytes": 8192,
+      "installedBytes": 8192,
+      "encoding": "deflate-blocks",
+      "required": false,
+      "sha256": "eeb48ef5c6ff8cb71365c53dd3b0ccc55d0ef7f0dac76c3b65a8da1e80980016"
     }
   ],
   "name": "Fixture Tahoe Routes",

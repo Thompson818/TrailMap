@@ -15,6 +15,7 @@ import math
 import shutil
 import sqlite3
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 from build_region import inspect_artifact
@@ -54,6 +55,69 @@ def artifact_entry(path: Path, role: str, required: bool, encoding: str, extra: 
     if extra:
         entry.update(extra)
     return entry
+
+
+def inspect_routes_catalog(path: Path, region_id: str, map_revision: str,
+                           routing_path: Path | None = None, elevation_path: Path | None = None) -> dict:
+    """Read required schema-v2 route metadata before copying it into a pack."""
+    try:
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError(f"routes.sqlite is not readable: {exc}") from exc
+    with closing(connection) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+            raise ValueError("routes.sqlite PRAGMA user_version is not 2")
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("routes.sqlite quick_check failed")
+        meta = dict(db.execute("SELECT key,value FROM meta"))
+        required_meta = {
+            "schemaVersion", "regionID", "catalogRevision", "compatibleMapRevision",
+            "generatedAt", "producer", "license", "attribution", "profileAlgorithm",
+            "profileSpacingMeters", "verticalDatum", "dependenciesJson",
+        }
+        missing = sorted(required_meta - set(meta))
+        if missing:
+            raise ValueError(f"routes.sqlite meta missing: {', '.join(missing)}")
+        if meta["schemaVersion"] != "2":
+            raise ValueError("routes.sqlite meta schemaVersion is not 2")
+        if meta["regionID"] != region_id:
+            raise ValueError(f"routes.sqlite regionID {meta['regionID']!r} does not match {region_id!r}")
+        if meta["compatibleMapRevision"] != map_revision:
+            raise ValueError(
+                f"routes.sqlite compatibleMapRevision {meta['compatibleMapRevision']!r} "
+                f"does not match pack revision {map_revision!r}")
+        if not meta["catalogRevision"].strip():
+            raise ValueError("routes.sqlite catalogRevision is empty")
+        try:
+            dependencies = json.loads(meta["dependenciesJson"])
+        except ValueError as exc:
+            raise ValueError(f"routes.sqlite dependenciesJson is invalid: {exc}") from exc
+        if not isinstance(dependencies, dict):
+            raise ValueError("routes.sqlite dependenciesJson is not an object")
+        required_dependencies = {
+            "routingRevision", "routingSha256", "elevationSourceRevision", "elevationSha256",
+            "profileAlgorithm", "profileSpacingMeters", "verticalDatum",
+        }
+        missing_dependencies = sorted(required_dependencies - set(dependencies))
+        if missing_dependencies:
+            raise ValueError(f"routes.sqlite dependenciesJson missing: {', '.join(missing_dependencies)}")
+        if routing_path is not None and dependencies.get("routingSha256") != sha256(Path(routing_path)):
+            raise ValueError("routes.sqlite routingSha256 does not match the pack graph.sqlite")
+        if elevation_path is not None and dependencies.get("elevationSha256") != sha256(Path(elevation_path)):
+            raise ValueError("routes.sqlite elevationSha256 does not match the pack elevation.sqlite")
+        row_count = db.execute("SELECT COUNT(*) FROM routes").fetchone()[0]
+        detail_count = db.execute("SELECT COUNT(*) FROM route_details").fetchone()[0]
+        unpublished = db.execute("SELECT COUNT(*) FROM routes WHERE status != 'published'").fetchone()[0]
+        if detail_count != row_count:
+            raise ValueError(f"routes.sqlite route/detail count mismatch: {row_count} routes, {detail_count} details")
+        if unpublished:
+            raise ValueError("routes.sqlite contains non-published rows")
+    return {
+        "catalogRevision": meta["catalogRevision"],
+        "compatibleMapRevision": meta["compatibleMapRevision"],
+        "dependencies": dependencies,
+        "routeCount": row_count,
+    }
 
 
 def pmtiles_zooms(path: Path) -> dict:
@@ -154,14 +218,17 @@ def main() -> int:
     if (pack_dir / "icon.png").is_file():
         artifacts.append(artifact_entry(pack_dir / "icon.png", "icon", False, "identity"))
     if args.routes:
+        routes_metadata = inspect_routes_catalog(
+            pack_dir / "routes.sqlite", region_id, args.revision,
+            pack_dir / "graph.sqlite", pack_dir / "elevation.sqlite")
         routes_entry = artifact_entry(pack_dir / "routes.sqlite", "includedRoutes", False, "identity", {
             "schemaVersion": 2,
             "regionID": region_id,
-            "catalogRevision": args.revision + "-routes",
-            "compatibleMapRevision": args.revision,
+            "catalogRevision": routes_metadata["catalogRevision"],
+            "compatibleMapRevision": routes_metadata["compatibleMapRevision"],
+            "dependencies": routes_metadata["dependencies"],
+            "routeCount": routes_metadata["routeCount"],
         })
-        with sqlite3.connect(f"file:{pack_dir / 'routes.sqlite'}?mode=ro", uri=True) as db:
-            routes_entry["routeCount"] = db.execute("SELECT COUNT(*) FROM routes WHERE status='published'").fetchone()[0]
         artifacts.append(routes_entry)
 
     today = __import__("time").strftime("%Y-%m-%d")
