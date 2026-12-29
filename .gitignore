@@ -1,34 +1,9 @@
-# macOS
+# macOS / Xcode
 .DS_Store
-
-# Xcode
-/build/
-DerivedData/
-*.xcuserstate
 xcuserdata/
-*.xccheckout
-*.moved-aside
-*.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings
+*.xcuserstate
 
-# Swift Package Manager
-.swiftpm/
-.build/
-
-# TrailMap generated build/pipeline artifacts
-data-pipeline/build/*
-!data-pipeline/build/glacier/
-data-pipeline/build/glacier/*
-!data-pipeline/build/glacier/glacier-contours-z8-15-full-resolution.pmtiles
-.trailmap-review/
-
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-
-# Node
-node_modules/
-
-# Logs and temporary files
-*.log
-*.tmp
+# Pipeline intermediates — regenerable staging, not source.
+# Raw inputs (OSM/DEM tiles) are never committed; see data-pipeline/README.md.
+data-pipeline/build/
+Home Offline Map.pdf
