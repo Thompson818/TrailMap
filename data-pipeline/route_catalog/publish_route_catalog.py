@@ -557,14 +557,18 @@ def warning_code(item):
 
 def validate_warnings(value, route_id, label='warnings_json'):
     require(isinstance(value, list), f'{route_id}: {label} must be an array')
+    kinds = {'string' if isinstance(item, str) else 'object' if isinstance(item, dict) else 'invalid'
+             for item in value}
+    require('invalid' not in kinds, f'{route_id}: {label} must contain stable code strings or objects')
+    require(len(kinds) <= 1, f'{route_id}: {label} must not mix code strings and warning objects')
     for item in value:
         if isinstance(item, str):
             require(item.strip(), f'{route_id}: {label} codes must be nonblank')
         elif isinstance(item, dict):
             code = warning_code(item)
             require(isinstance(code, str) and code.strip(), f'{route_id}: {label} object requires a stable code')
-        else:
-            raise InputError(f'{route_id}: {label} must contain stable code strings or objects')
+            if 'message' in item:
+                require(isinstance(item['message'], str), f'{route_id}: {label} object message must be text')
 
 
 def validate_production_warnings(value, route_id):
