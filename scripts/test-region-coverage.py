@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the archive parity gate for both shipped region footprints."""
+"""Run the archive coverage-parity gate for the shipped legacy region packs."""
 
 import json
 from pathlib import Path

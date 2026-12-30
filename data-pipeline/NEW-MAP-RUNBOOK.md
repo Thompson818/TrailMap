@@ -220,7 +220,7 @@ python3 data-pipeline/assemble_region_pack.py \
 It recreates `data-pipeline/build/<region-id>/pack/` from current staging outputs, copies base/terrain/contours/graph/places/elevation/cartography/icon artifacts, writes metadata, hashes final bytes, validates the zip, and emits `data-pipeline/build/<region-id>/<region-id>.trailmappack`. Never leave stale artifacts in the final pack directory. Preserve superseded candidates outside the pack directory. The generated files are:
 
 - `catalog.json` — build report/catalog consumed by web `/api/v1/catalog`; include components, artifacts, checksums, zooms, bounds, sources and capabilities.
-- `coverage.json` — rectangular acquisition envelope plus the usable MultiPolygon footprint for diagnostics.
+- `coverage.json` — rectangular acquisition envelope plus the authoritative usable Polygon/MultiPolygon footprint consumed by route generation, masking, diagnostics, and coverage validation.
 - `manifest.json` — installer contract, schemaVersion 1.
 
 ### 5.10 Production included-route requirement
@@ -305,7 +305,7 @@ scripts/test-web.sh
 TRAILMAP_CHECK_PACKS=1 scripts/test-web.sh   # includes archive edge gate; slower
 node --check web/app.js
 node --test Tests/map-layer-contract.cjs Tests/web-built-regions.cjs Tests/elevation-regression.cjs
-python3 -m unittest Tests.test_contour_pack_contract Tests.test_poi_classification -v
+python3 -m unittest Tests.test_contour_pack_contract Tests.test_poi_classification Tests.test_polygon_coverage -v
 ```
 
 `scripts/test-web.sh` runs Node checks plus Python unittests; the pack gate additionally runs `scripts/test-region-coverage.py`. Use `TRAILMAP_PYTHON` if the needed modules live in a different interpreter.
@@ -325,21 +325,35 @@ This covers the three bundled manifests, a synthetic unknown-ID pack with rename
 
 ### 7.2 Archive and coverage parity
 
-For the final pack files used by both clients:
+For final Glacier-style pack files, point the gate at the pack directory. It reads the rectangular acquisition envelope and usable Polygon/MultiPolygon footprint from `coverage.json`/`manifest.json` automatically. `coverage.json footprint` is authoritative and is the same usable polygon contract enforced by footprint-aware route generation:
+
+```sh
+python3 scripts/validate_coverage_parity.py --pack-dir <pack-dir>
+```
+
+Before assembly, or when validating staged artifacts without pack metadata, supply the committed footprint plan:
 
 ```sh
 python3 scripts/validate_coverage_parity.py \
-  --footprint=<west>,<south>,<east>,<north> \
-  --pack-dir <pack-dir>
-# or explicit names:
-python3 scripts/validate_coverage_parity.py \
-  --footprint=<west>,<south>,<east>,<north> \
-  --base <pack-dir>/base.pmtiles \
-  --terrain <pack-dir>/terrain.pmtiles \
-  --contours <pack-dir>/contours.pmtiles
+  --footprint-plan data-pipeline/footprints/<region-id>-plan.json \
+  --base <build>/<region>/<region>-base.pmtiles \
+  --terrain <build>/<region>-terrain/terrain.pmtiles \
+  --contours <build>/<region>-contours/<region>-contours.pmtiles \
+  --graph <build>/<region>/graph.sqlite \
+  --places <build>/<region>/places.sqlite \
+  --elevation <build>/<region>-elevation/elevation.sqlite
 ```
 
-Also run `pmtiles verify` on each PMTiles archive and decode-check `graph.sqlite`, `places.sqlite`, `elevation.sqlite`, and `routes.sqlite` schemas/meta. This gate rejects wholly-outside terrain/contour tiles and checks header bounds/vector edge samples; it does not prove DEM pixel masking or visual quality.
+Legacy rectangular packs can still use `--footprint=<west>,<south>,<east>,<north>`; they keep the older rectangle-edge transect behavior. In polygon mode the gate:
+
+- verifies that `coverage.json`, `manifest.json`, and any supplied footprint plan share the same rectangular acquisition envelope and usable footprint; graph SQLite metadata and the elevation grid must still match that acquisition envelope. PMTiles header bounds are data extents/index hints, not coverage contracts: they must be internally sane and must not materially exceed the acquisition envelope, but smaller exact-clipped vector extents are valid and headers do not need to agree with one another;
+- requires every terrain PMTiles cell with positive-area intersection with the usable footprint at each native zoom;
+- fails any tile wholly outside the rectangular acquisition envelope. Tiles or MVT/raster content outside the usable polygon but inside that envelope are acquisition margin: report counts, examples, and approximate vector outside-extent severity as diagnostics because web/iOS mask rendering to the footprint. Vector geometry is a failure only when it materially crosses outside the rectangular acquisition envelope;
+- samples base and contour MVTs at deterministic interior horizontal/vertical scanline transects, including concave corridors, holes, and disconnected MultiPolygon members, and fails systematic missing/empty tiles or zero `transportation`/`contour` features;
+- checks graph/places SQLite integrity, non-empty content, and scanline-proximity dispersion diagnostics. Outside-footprint nodes/rows inside the rectangular acquisition envelope are invisible internal overshoot: report them as diagnostics/warnings, not automatic coverage failures, because footprint-aware route generation independently rejects use of outside-footprint geometry. `--strict-outside-usable` remains an opt-in exact-clip experiment, not the publication gate;
+- decodes `elevation.sqlite` with the client-compatible deflate/int16 block lookup, requires interior footprint samples to return data, and reports outside-footprint elevation blocks as the same kind of invisible internal overshoot diagnostic.
+
+Also run `pmtiles verify` on each PMTiles archive and decode-check `graph.sqlite`, `places.sqlite`, `elevation.sqlite`, and `routes.sqlite` schemas/meta. The validator is intentionally practical rather than a geometric proof: sparse vector/routing/place data cannot be required at every interior point, so those checks use representative transects and dispersion thresholds. Vector clipping diagnostics decode exact geometry and estimate outside-footprint extent, but deterministically cap straddling tiles at high tile counts and use a small quantization tolerance; terrain raster pixels inside footprint-straddling tiles are not pixel-mask-audited. The checks do not prove DEM pixel masking, visual quality, attribute correctness, or that every individual trail/place survived extraction. Geometry is planar lon/lat for regional non-antimeridian packs.
 
 ### 7.3 Manual/web gates
 
@@ -381,14 +395,14 @@ Install/run on device or simulator and verify:
 | MAP-03 | Base build | Staged Overpass extracts non-empty | Inspect `build/<region>/work/*.geojsonl` counts/log | `transportation.geojsonl` non-empty; no silent empty critical layer. |
 | MAP-04 | Base archive | PMTiles header/schema | `pmtiles verify`, header min/max zoom/bounds, layer list | Expected zooms/bounds; `transportation`, `water`, `landcover`, `place` present for Overpass schema; positive fixtures prove region-defining peaks/trailheads survive tiling. |
 | MAP-05 | Terrain archive | Terrarium PMTiles + `terrain.json` | `pmtiles verify`, header bounds/zooms, pixel decode spot check | Lossless Terrarium; no contour-derived DEM; no false NoData mask. |
-| MAP-06 | Contours archive | Contour PMTiles contract | Header zooms; layer `contour`; properties `elevation_m`, index flag | 20 m minor / 100 m index; no lines wholly outside footprint. |
+| MAP-06 | Contours archive | Contour PMTiles contract | Header zooms; layer `contour`; properties `elevation_m`, index flag | 20 m minor / 100 m index; masked display shows no lines outside footprint. |
 | MAP-07 | Graph | `graph.sqlite` schema/meta | SQLite `meta`, node/edge counts, cell index | Nodes/edges/places non-zero; flags/oneway/access logic sane. |
 | MAP-08 | Places | `places.sqlite` schema/count | SQLite `places` count, normalized names, coordinates inside footprint | Known gateway/interior names searchable; no bulk outside points. |
 | MAP-09 | Elevation | `elevation.sqlite` decode | Grid/block decode; sample known elevations | Matches terrain/3DEP within tolerance; absent ⇒ capability false. |
 | MAP-10 | Cartography | Sidecar schema/coverage | JSON validate; trails/boundaries/search/peaks inside footprint | Label-only trails; authoritative boundaries; no rectangular seam named as boundary. |
 | MAP-11 | Manifest | Installer contract | JSON validate; schemaVersion 1; sha256/bytes match; coverage object; footprint polygon; filenames safe; rendering recognized | Downloadable pack uses object coverage; new packs carry footprint; required artifacts present; unknown optional metadata tolerated. |
 | MAP-12 | Catalog | Build report consistency | `<id>-catalog.json` artifacts/zooms/bounds/capabilities | Matches final files; stale partial catalogs not shipped as manifest. |
-| MAP-13 | Coverage parity | Archive edge gate | `scripts/validate_coverage_parity.py --footprint=... --pack-dir ...` | Pass; tiles straddling edge allowed, wholly-outside rejected. |
+| MAP-13 | Coverage parity | Polygon-aware archive gate | `scripts/validate_coverage_parity.py --pack-dir ...` (or `--footprint-plan ...` before assembly) | Pass; positive-area usable-footprint tile intersections covered; acquisition-margin coverage outside the polygon allowed but reported. |
 | MAP-14 | Web region | Registration and fixtures | `node --test Tests/web-built-regions.cjs Tests/map-layer-contract.cjs` | Region appears, switches, mask does not leak. |
 | MAP-15 | Web render | Visual edge/feature review | Local serve + blocked-network inspection | No shaded terrain outside; labels/routes/search work offline. |
 | MAP-16 | iOS region | Registration and pack resolution | `Tests/MapPackSourceSmoke.swift`; `python3 scripts/test-native.py fast`; app launch | Manifest resolves; Library/Create/Navigate open map offline. |
