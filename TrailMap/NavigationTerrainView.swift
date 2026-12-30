@@ -93,6 +93,8 @@ struct NavigationTerrainView: View {
     var selectedPinCoordinate: [Double]? = nil
     var onMapTap: (([Double]) -> Void)? = nil
     var onMarkerTap: (([Double]) -> Void)? = nil
+    var explorerOverlay: RouteExplorerRenderModel = .empty
+    var onExplorerTap: ((RouteExplorerTap) -> Void)? = nil
     let onCamera: (NavigationTerrainCamera) -> Void
     let onMode: (Bool) -> Void
     let onFailure: () -> Void
@@ -104,11 +106,11 @@ struct NavigationTerrainView: View {
                                        location: location?.timestamp == expiredFix ? nil : location,
                                        cursor: cursorCoordinate, layers: layers,
                                        selectedPoint: selectedPointCoordinate, selectedPin: selectedPinCoordinate,
-                                       editing: onMapTap != nil),
+                                       editing: onMapTap != nil, explorer: explorerOverlay),
                        elevationUnit: elevationUnit,
                        treatmentController: treatmentController,
                        callbacks: .init(camera: onCamera, mode: onMode, failure: onFailure, notice: onNotice,
-                                        mapTap: onMapTap, markerTap: onMarkerTap))
+                                        mapTap: onMapTap, markerTap: onMarkerTap, explorerTap: onExplorerTap))
         .id(pack.identity)
         .background(Color(red: 0.11, green: 0.13, blue: 0.15))
         .task(id: location?.timestamp) {
@@ -136,6 +138,7 @@ private struct TerrainCallbacks {
     let notice: (String) -> Void
     var mapTap: (([Double]) -> Void)? = nil
     var markerTap: (([Double]) -> Void)? = nil
+    var explorerTap: ((RouteExplorerTap) -> Void)? = nil
 }
 
 private struct TerrainOverlays: Encodable, Equatable {
@@ -150,9 +153,11 @@ private struct TerrainOverlays: Encodable, Equatable {
     let cursor: [Double]?
     let layers: [String: Bool]
     let editPoints: [EditPoint]?
+    let explorer: RouteExplorerRenderModel?
 
     init(segments: [CanvasRouteSegment], pins: [CanvasMapPin], location: CLLocation?, cursor: [Double]?, layers: [String: Bool],
-         selectedPoint: [Double]? = nil, selectedPin: [Double]? = nil, editing: Bool = false) {
+         selectedPoint: [Double]? = nil, selectedPin: [Double]? = nil, editing: Bool = false,
+         explorer: RouteExplorerRenderModel = .empty) {
         self.lines = segments.filter(\.visible).flatMap { line in
             var runs: [[[Double]]] = [[]]
             for coordinate in line.coordinates {
@@ -189,6 +194,7 @@ private struct TerrainOverlays: Encodable, Equatable {
                                  selected: coordinate == selectedPoint)
             }
         } : nil
+        self.explorer = explorer == .empty ? nil : explorer
     }
 
     static func valid(_ coordinate: [Double]) -> Bool {
@@ -397,11 +403,24 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
             let elevationUnit: String
             let instrumentation: Bool
             let editing: Bool
+            let center: [Double]?
+            let zoom: Double?
         }
         guard isActive(webView), !started else { return }
         started = true
         let seededUnit = elevationUnit
         seededElevationUnit = seededUnit
+        var debugCenter: [Double]?
+        var debugZoom: Double?
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "-debug-camera"), arguments.indices.contains(flag + 3),
+           let longitude = Double(arguments[flag + 1]), let latitude = Double(arguments[flag + 2]),
+           let zoom = Double(arguments[flag + 3]), (-180...180).contains(longitude), (-85...85).contains(latitude) {
+            debugCenter = [longitude, latitude]
+            debugZoom = zoom
+        }
+        #endif
         let options = Options(region: pack.region, name: pack.name, tileSchema: pack.tileSchema,
                               relief: pack.relief, attribution: pack.attribution, revision: pack.revision,
                               bounds: pack.bounds, footprint: pack.footprint,
@@ -409,7 +428,8 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
                               cartography: pack.files["cartography"] != nil,
                               elevationUnit: seededUnit == .meters ? "m" : "ft",
                               instrumentation: treatmentController != nil,
-                              editing: overlays?.editPoints != nil)
+                              editing: overlays?.editPoints != nil,
+                              center: debugCenter, zoom: debugZoom)
         guard let payload = Self.json(options) else { fail(webView); return }
         recordBridgeCall(script: "await window.navigationTerrain.start(JSON.parse(payload))", payload: payload)
         Task { @MainActor [weak self, weak webView] in
@@ -513,6 +533,15 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
         }
         if operation == "notice", let value = body["value"] as? String {
             callbacks?.notice(value)
+            replyHandler(NSNull(), nil)
+            return
+        }
+        if operation == "explorerTap" {
+            func stringList(_ value: Any?) -> [String] {
+                (value as? [Any])?.compactMap { $0 as? String } ?? []
+            }
+            callbacks?.explorerTap?(RouteExplorerTap(routeIDs: stringList(body["routeIDs"]),
+                                                     badgeRouteIDs: stringList(body["badgeRouteIDs"])))
             replyHandler(NSNull(), nil)
             return
         }

@@ -213,6 +213,17 @@
         paint: {'line-width': width, 'line-color': color, ...(dashed ? {'line-dasharray': [2, 2]} : {})}};
     }
     return [
+      {id: 'explorer-route-casing', type: 'line', source: 'explorer-routes',
+        layout: {'line-cap': 'round', 'line-join': 'round'},
+        paint: {'line-color': '#1b2025', 'line-width': ['case', ['==', ['get', 'emphasized'], true], 6.4, 5.2],
+          'line-opacity': ['case', ['==', ['get', 'emphasized'], true], 0.92, 0.72]}},
+      {id: 'explorer-route-core', type: 'line', source: 'explorer-routes',
+        layout: {'line-cap': 'round', 'line-join': 'round'},
+        paint: {'line-color': ['get', 'color'], 'line-width': ['case', ['==', ['get', 'emphasized'], true], 3.2, 2.1],
+          'line-opacity': ['get', 'opacity']}},
+      {id: 'explorer-route-glints', type: 'line', source: 'explorer-glints',
+        layout: {'line-cap': 'round', 'line-join': 'round'},
+        paint: {'line-color': '#f7f2e5', 'line-width': 3.1, 'line-opacity': 0.72}},
       routeLine('navigate-line-outline', false, 7, '#1b2025'),
       routeLine('navigate-line-dashed-outline', true, 7, '#1b2025'),
       routeLine('navigate-line-fill', false, 4, ['get', 'color']),
@@ -242,6 +253,19 @@
             'text-offset': [0, -1.15], 'text-anchor': 'bottom', 'text-allow-overlap': true},
           paint: {'text-color': '#ffffff', 'text-halo-color': '#20242a', 'text-halo-width': 1.2}}
       ] : []),
+      {id: 'explorer-start-badge-circles', type: 'circle', source: 'explorer-badges',
+        paint: {'circle-radius': ['case', ['>', ['get', 'count'], 1], 15, 12],
+          'circle-color': '#313438', 'circle-stroke-color': '#f2f2ef',
+          'circle-stroke-width': ['case', ['==', ['get', 'emphasized'], true], 2.2, 1.5]}},
+      {id: 'explorer-start-badge-icons', type: 'symbol', source: 'explorer-badges',
+        filter: ['==', ['get', 'count'], 1],
+        layout: {'icon-image': 'explorer-start-badge', 'icon-size': 1, 'icon-allow-overlap': true,
+          'icon-ignore-placement': true}},
+      {id: 'explorer-start-badge-counts', type: 'symbol', source: 'explorer-badges',
+        filter: ['>', ['get', 'count'], 1],
+        layout: {'text-field': ['to-string', ['get', 'count']], 'text-font': ['Noto Sans Regular'],
+          'text-size': 11, 'text-allow-overlap': true, 'icon-ignore-placement': true},
+        paint: {'text-color': '#f2f2ef'}},
       {id: 'navigate-pin-dot', type: 'circle', source: 'navigate-pins',
         paint: {'circle-radius': 6, 'circle-color': '#d96a42', 'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.5, 'circle-pitch-alignment': 'map'}},
@@ -294,6 +318,9 @@
         : TrailMapCartography.mask(options.bounds)},
       'navigate-lines': {type: 'geojson', data: empty},
       'navigate-directions': {type: 'geojson', data: empty},
+      'explorer-routes': {type: 'geojson', data: empty},
+      'explorer-glints': {type: 'geojson', data: empty},
+      'explorer-badges': {type: 'geojson', data: empty},
       'navigate-pins': {type: 'geojson', data: empty},
       'navigate-location': {type: 'geojson', data: empty},
       'navigate-cursor': {type: 'geojson', data: empty},
@@ -341,7 +368,8 @@
     // therefore clipped outside the offline footprint rather than leaking into
     // neighboring basemap tiles.
     const navigation = navigationLayers(options.editing === true);
-    const inkIDs = new Set(['navigate-line-outline', 'navigate-line-dashed-outline',
+    const inkIDs = new Set(['explorer-route-casing', 'explorer-route-core', 'explorer-route-glints',
+      'navigate-line-outline', 'navigate-line-dashed-outline',
       'navigate-line-fill', 'navigate-line-dashed-fill', 'navigate-direction-arrows']);
     const routeInk = navigation.filter(layer => inkIDs.has(layer.id));
     const markers = navigation.filter(layer => !inkIDs.has(layer.id));
@@ -625,6 +653,25 @@
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   }
 
+  let explorerBadgeRequested = false;
+  function installExplorerBadge() {
+    if (!map || explorerBadgeRequested || typeof Image === 'undefined') return;
+    explorerBadgeRequested = true;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 24 24">' +
+      '<path d="M7 16.5 L10.3 11.8 L13.7 13.7 L17 8.3" fill="none" stroke="#f2f2ef" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const image = new Image();
+    image.onload = () => {
+      try {
+        if (!map.hasImage || !map.hasImage('explorer-start-badge')) {
+          map.addImage('explorer-start-badge', image, {pixelRatio: 3});
+        }
+      } catch (error) { console.warn('Offline explorer badge:', error); }
+    };
+    image.onerror = () => console.warn('Offline explorer badge image did not decode');
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
   // The skip-unchanged-overlay-updates experiment guards static GeoJSON writes
   // so GPS/cursor-only updates do not churn route/direction tile work. Normal
   // production preserves the already-shipped output-identical memoization; the
@@ -663,6 +710,106 @@
     countTransientWrite(jsonByteCount(encoded));
   }
 
+  let explorerShimmerTimer = null;
+  let explorerShimmerPhase = 0;
+  const explorerLineLengthCache = new WeakMap();
+  function explorerLineLength(coordinates) {
+    let total = 0;
+    for (let index = 1; index < coordinates.length; index += 1) {
+      const first = coordinates[index - 1], second = coordinates[index];
+      if (!validCoordinate(first) || !validCoordinate(second)) continue;
+      const latitude = (first[1] + second[1]) / 2;
+      total += Math.hypot((second[0] - first[0]) * Math.max(1, 111320 * Math.cos(latitude * Math.PI / 180)),
+        (second[1] - first[1]) * 110540);
+    }
+    return total;
+  }
+
+  function explorerSubpath(coordinates, startMeters, lengthMeters) {
+    const output = [];
+    let traversed = 0;
+    for (let index = 1; index < coordinates.length; index += 1) {
+      const first = coordinates[index - 1], second = coordinates[index];
+      if (!validCoordinate(first) || !validCoordinate(second)) continue;
+      const latitude = (first[1] + second[1]) / 2;
+      const segmentLength = Math.hypot((second[0] - first[0]) * Math.max(1, 111320 * Math.cos(latitude * Math.PI / 180)),
+        (second[1] - first[1]) * 110540);
+      if (segmentLength <= 0) continue;
+      const segmentStart = traversed;
+      const segmentEnd = traversed + segmentLength;
+      const overlapStart = Math.max(startMeters, segmentStart);
+      const overlapEnd = Math.min(startMeters + lengthMeters, segmentEnd);
+      if (overlapEnd > overlapStart) {
+        const pointAt = distance => {
+          const fraction = Math.max(0, Math.min(1, (distance - segmentStart) / segmentLength));
+          return [first[0] + (second[0] - first[0]) * fraction,
+            first[1] + (second[1] - first[1]) * fraction];
+        };
+        if (!output.length) output.push(pointAt(overlapStart));
+        output.push(pointAt(overlapEnd));
+      }
+      traversed = segmentEnd;
+      if (traversed >= startMeters + lengthMeters) break;
+    }
+    return output.filter((coordinate, index) => index === 0 ||
+      Math.abs(coordinate[0] - output[index - 1][0]) > 1e-10 ||
+      Math.abs(coordinate[1] - output[index - 1][1]) > 1e-10);
+  }
+
+  function explorerStableOffset(routeID) {
+    let hash = 2166136261;
+    for (const character of String(routeID)) {
+      hash ^= character.codePointAt(0) || 0;
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return (hash % 1000) / 1000;
+  }
+
+  function updateExplorerShimmer() {
+    const explorer = overlay?.explorer;
+    const routeIDs = Array.isArray(explorer?.shimmerRouteIDs) ? explorer.shimmerRouteIDs.slice(0, 12) : [];
+    if (!ready || !explorer || !routeIDs.length) return;
+    if (!map.isMoving()) explorerShimmerPhase = (explorerShimmerPhase + 0.0125) % 1;
+    const feature = (type, coordinates, properties = {}) =>
+      ({type: 'Feature', geometry: {type, coordinates}, properties});
+    const collection = features => ({type: 'FeatureCollection', features});
+    const longestByRoute = new Map();
+    for (const line of explorer.lines || []) {
+      if (!routeIDs.includes(line.routeID) || !Array.isArray(line.coordinates) || line.coordinates.length < 2) continue;
+      let length = explorerLineLengthCache.get(line);
+      if (length === undefined) {
+        length = explorerLineLength(line.coordinates);
+        explorerLineLengthCache.set(line, length);
+      }
+      if ((longestByRoute.get(line.routeID)?.length ?? 0) < length) {
+        longestByRoute.set(line.routeID, {coordinates: line.coordinates, length});
+      }
+    }
+    const features = [];
+    for (const routeID of routeIDs) {
+      const line = longestByRoute.get(routeID);
+      if (!line || line.length <= 0) continue;
+      const lengthMeters = Math.min(240, Math.max(70, line.length * 0.07));
+      const localPhase = (explorerShimmerPhase + explorerStableOffset(routeID)) % 1;
+      const coordinates = explorerSubpath(line.coordinates, localPhase * line.length, lengthMeters);
+      if (coordinates.length > 1) features.push(feature('LineString', coordinates, {routeID}));
+    }
+    setTransientSourceData('explorer-glints', collection(features));
+  }
+
+  function syncExplorerShimmerClock() {
+    const routeIDs = overlay?.explorer?.shimmerRouteIDs;
+    const active = ready && Array.isArray(routeIDs) && routeIDs.length > 0;
+    if (active && explorerShimmerTimer === null) {
+      explorerShimmerTimer = setInterval(updateExplorerShimmer, 100);
+      updateExplorerShimmer();
+    } else if (!active && explorerShimmerTimer !== null) {
+      clearInterval(explorerShimmerTimer);
+      explorerShimmerTimer = null;
+      setTransientSourceData('explorer-glints', {type: 'FeatureCollection', features: []});
+    }
+  }
+
   function syncOverlay() {
     if (!ready || !overlay) return;
     const feature = (type, coordinates, properties = {}) =>
@@ -679,6 +826,23 @@
         visibilityTier: Number.isInteger(anchor.visibilityTier) && anchor.visibilityTier >= 0 && anchor.visibilityTier <= 3
           ? anchor.visibilityTier : 3,
         color: /^#[0-9a-f]{6}$/i.test(anchor.color) ? anchor.color : '#ce5f32'
+      }))));
+    const explorer = overlay.explorer || {};
+    setStaticSourceData('explorer-routes', collection((explorer.lines || [])
+      .filter(line => Array.isArray(line.coordinates) && line.coordinates.length > 1 && line.coordinates.every(validCoordinate))
+      .map(line => feature('LineString', line.coordinates, {
+        routeID: line.routeID,
+        routeIDs: Array.isArray(line.routeIDs) ? line.routeIDs : [line.routeID],
+        color: /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : '#ce5f32',
+        opacity: Number.isFinite(line.opacity) ? Math.max(0, Math.min(1, line.opacity)) : 0.52,
+        emphasized: line.emphasized === true
+      }))));
+    setStaticSourceData('explorer-badges', collection((explorer.badges || [])
+      .filter(badge => validCoordinate(badge.coordinate) && inside(badge.coordinate))
+      .map(badge => feature('Point', badge.coordinate, {
+        count: Number.isFinite(badge.count) ? Math.max(1, Math.min(99, Math.round(badge.count))) : 1,
+        emphasized: badge.emphasized === true,
+        routeIDs: Array.isArray(badge.routeIDs) ? badge.routeIDs : []
       }))));
     const images = {campsite: 'icon-campsite', water: 'icon-drinking-water',
       trailhead: 'icon-trailhead', viewpoint: 'icon-viewpoint'};
@@ -704,8 +868,9 @@
     const layers = overlay.layers ?? {labels: overlay.labels, contours: overlay.contours};
     const hidden = new Set(Object.entries(TrailMapCartography.layerGroups)
       .flatMap(([group, ids]) => layers[group] === false ? ids : []));
+    syncExplorerShimmerClock();
     for (const layer of map.getStyle().layers) {
-      if (layer.id.startsWith('navigate-') || layer.id === 'offline-footprint-mask' || layer.type === 'background') continue;
+      if (layer.id.startsWith('navigate-') || layer.id.startsWith('explorer-') || layer.id === 'offline-footprint-mask' || layer.type === 'background') continue;
       const visibility = hidden.has(layer.id) || (layer.type === 'symbol' && layers.labels === false)
         ? 'none' : 'visible';
       if ((map.getLayoutProperty(layer.id, 'visibility') || 'visible') !== visibility) {
@@ -753,7 +918,7 @@
     });
     map.getCanvas().addEventListener('webglcontextlost', () => fail('Graphics context lost'), {once: true});
     map.on('click', event => {
-      if (!ready || broken || !Array.isArray(overlay?.editPoints)) return;
+      if (!ready || broken) return;
       try {
         const screen = event?.point;
         if (!screen) return;
@@ -765,6 +930,49 @@
           if (!Number.isFinite(x) || !Number.isFinite(y)) return Infinity;
           return Math.hypot(x - screen.x, y - screen.y);
         };
+        const lineDistance = coordinates => {
+          if (!Array.isArray(coordinates) || coordinates.length < 2) return Infinity;
+          const projected = coordinates.map(coordinate => {
+            if (!validCoordinate(coordinate)) return null;
+            const point = map.project(coordinate);
+            const x = Array.isArray(point) ? point[0] : point?.x;
+            const y = Array.isArray(point) ? point[1] : point?.y;
+            return Number.isFinite(x) && Number.isFinite(y) ? {x, y} : null;
+          }).filter(Boolean);
+          if (projected.length < 2) return Infinity;
+          let best = Infinity;
+          for (let index = 1; index < projected.length; index += 1) {
+            const first = projected[index - 1], second = projected[index];
+            const dx = second.x - first.x, dy = second.y - first.y;
+            const lengthSquared = dx * dx + dy * dy;
+            const fraction = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+              ((screen.x - first.x) * dx + (screen.y - first.y) * dy) / lengthSquared));
+            best = Math.min(best, Math.hypot(screen.x - (first.x + dx * fraction), screen.y - (first.y + dy * fraction)));
+          }
+          return best;
+        };
+        if (overlay?.explorer) {
+          const badges = (overlay.explorer.badges || []).map(badge => ({badge, distance: distance(badge.coordinate)}))
+            .filter(hit => hit.distance <= (hit.badge.count > 1 ? 30 : 26))
+            .sort((a, b) => a.distance - b.distance);
+          if (badges.length) {
+            bridge.postMessage({operation: 'explorerTap', routeIDs: [], badgeRouteIDs: badges[0].badge.routeIDs || []}).catch(() => {});
+            return;
+          }
+          const lineHits = new Map();
+          for (const line of overlay.explorer.lines || []) {
+            const d = lineDistance(line.coordinates);
+            if (d > 20) continue;
+            const owners = Array.isArray(line.routeIDs) && line.routeIDs.length ? line.routeIDs : [line.routeID];
+            for (const routeID of owners) {
+              lineHits.set(routeID, Math.min(lineHits.get(routeID) ?? Infinity, d));
+            }
+          }
+          const routeIDs = [...lineHits.entries()].sort((a, b) => a[1] === b[1] ? a[0].localeCompare(b[0]) : a[1] - b[1]).map(hit => hit[0]);
+          bridge.postMessage({operation: 'explorerTap', routeIDs, badgeRouteIDs: []}).catch(() => {});
+          return;
+        }
+        if (!Array.isArray(overlay?.editPoints)) return;
         const nearest = rows => rows.reduce((best, row) => {
           const d = insidePack(row.coordinates) ? distance(row.coordinates) : Infinity;
           return d < best.distance ? {row, distance: d} : best;
@@ -821,6 +1029,7 @@
         applyElevationUnitLabels();
         ready = true;
         installDirectionChevron();
+        installExplorerBadge();
         syncOverlay();
         flatten();
         queueCameraReport();

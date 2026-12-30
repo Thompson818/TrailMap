@@ -435,8 +435,8 @@ test('iOS route composition, ranked cartography images, and flat pitch policy ar
   for (const snippet of [
     'let inkIDs: Set<String> = ["route-lines", "route-direct-lines", "route-direction-arrows"]',
     'let firstSymbolIndex = cartographyAndMask.firstIndex',
-    'cartographyAndMask.insert(contentsOf: routeInk, at: insertionIndex)',
-    'style["layers"] = cartographyAndMask + markers',
+    'cartographyAndMask.insert(contentsOf: explorerInk + routeInk, at: insertionIndex)',
+    'style["layers"] = cartographyAndMask + explorerMarkers + markers',
     'A partial route is therefore clipped outside'
   ]) assert.ok(swift.includes(snippet), `native composition includes ${snippet}`);
 
@@ -456,4 +456,38 @@ test('iOS route composition, ranked cartography images, and flat pitch policy ar
     'setCamera(cameraEnforcingPitchPolicy(fitted), animated: true)',
     'pitchPolicy: pitchPolicy'
   ]) assert.ok(swift.includes(snippet), `flat pitch policy includes ${snippet}`);
+});
+
+test('route explorer renderer contracts use separate static sources and local shimmer', () => {
+  for (const snippet of [
+    '"explorer-routes": ["type": "geojson", "data": empty]',
+    '"explorer-glints": ["type": "geojson", "data": empty]',
+    '"explorer-badges": ["type": "geojson", "data": empty]',
+    'private static func explorerLayers()',
+    'cartographyAndMask.insert(contentsOf: explorerInk + routeInk, at: insertionIndex)',
+    'style["layers"] = cartographyAndMask + explorerMarkers + markers',
+    'syncExplorerShimmerTimer()',
+    'updateExplorerShimmer(advance: false)',
+    'Self.explorerGlintsGeoJSON(explorerGlintLines, shimmerPhase: explorerShimmerPhase)',
+    'phase: shimmerPhase, totalMeters: item.length',
+    'onExplorerTap?(explorer)'
+  ]) assert.ok(swift.includes(snippet), `native explorer contract includes ${snippet}`);
+
+  for (const snippet of [
+    "'explorer-routes': {type: 'geojson', data: empty}",
+    "'explorer-glints': {type: 'geojson', data: empty}",
+    "'explorer-badges': {type: 'geojson', data: empty}",
+    "id: 'explorer-route-casing'",
+    "id: 'explorer-start-badge-circles'",
+    'syncExplorerShimmerClock()',
+    'setInterval(updateExplorerShimmer, 100)',
+    "operation: 'explorerTap'",
+    'badgeRouteIDs: badges[0].badge.routeIDs'
+  ]) assert.ok(navigationTerrainJS.includes(snippet), `terrain explorer contract includes ${snippet}`);
+
+  for (const snippet of [
+    'let explorer: RouteExplorerRenderModel?',
+    'if operation == "explorerTap"',
+    'callbacks?.explorerTap?(RouteExplorerTap'
+  ]) assert.ok(navigationSwift.includes(snippet), `terrain bridge contract includes ${snippet}`);
 });
