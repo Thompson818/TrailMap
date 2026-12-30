@@ -184,9 +184,39 @@ class TahoeRouteCatalogTest(unittest.TestCase):
             summary = json.loads(result.stdout)
             self.assertEqual((summary['candidates'], summary['exceptions']), (0, 1))
             review = json.loads((output / 'review.json').read_text())
-            self.assertEqual(review['exceptions'][0]['code'], 'no-path')
+            self.assertEqual(review['exceptions'][0]['code'], 'out-and-back-return-mismatch')
             with sqlite3.connect(output / 'routes.sqlite') as db:
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM routes').fetchone()[0], 0)
+
+    def test_out_and_back_retraces_outbound_geometry_exactly(self):
+        nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.0075, 39.0005]]
+        edges = [(0, 0, 1, 3), (1, 1, 2, 3)]
+        with tempfile.TemporaryDirectory() as folder:
+            pack, _grid = make_pack(folder, nodes, edges)
+            result, output = self.build(pack, folder, [recipe('exact-retrace', 'out-and-back', [nodes[0], nodes[2]])])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['candidates'], 1)
+            with sqlite3.connect(output / 'routes.sqlite') as db:
+                geometry = json.loads(db.execute('SELECT geometry_json FROM routes WHERE id=?', ('exact-retrace',)).fetchone()[0])
+            self.assertEqual(geometry, [nodes[0], nodes[1], nodes[2], nodes[1], nodes[0]])
+
+    def test_vehicle_oneway_does_not_constrain_pedestrian_routing(self):
+        index = {
+            'nodes': {
+                1: [-120.009, 39.0],
+                2: [-120.008, 39.0],
+            },
+            'ways': {
+                7: {'refs': [1, 2], 'tags': {'highway': 'service', 'oneway': 'yes'}},
+                8: {'refs': [1, 2], 'tags': {'highway': 'path', 'oneway:foot': 'yes'}},
+            },
+            'relations': {},
+        }
+        road_only = builder.TrailNetwork({'nodes': index['nodes'], 'ways': {7: index['ways'][7]}, 'relations': {}})
+        self.assertEqual(road_only.shortest_path(2, 1)['nodes'], [2, 1])
+        footway_only = builder.TrailNetwork({'nodes': index['nodes'], 'ways': {8: index['ways'][8]}, 'relations': {}})
+        with self.assertRaises(builder.NoPathError):
+            footway_only.shortest_path(2, 1)
 
     def test_directed_alternate_return_is_not_substituted_for_retrace(self):
         nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.0085, 39.0008]]

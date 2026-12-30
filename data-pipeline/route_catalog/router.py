@@ -62,9 +62,9 @@ class TrailNetwork:
                 self.stats['skippedPermission'] += 1
                 continue
             self.stats['ways'] += 1
+            # Vehicle one-way restrictions do not constrain pedestrian routing;
+            # only an explicit foot override can make a way directional here.
             oneway = tags.get('oneway:foot')
-            if oneway is None and highway in ROADS:
-                oneway = tags.get('oneway') if tags.get('oneway') in ('yes', '1', 'true', '-1') else None
             refs = way['refs']
             relations = set(main_way_relations.get(way_id, ()))
             for first, second in zip(refs, refs[1:]):

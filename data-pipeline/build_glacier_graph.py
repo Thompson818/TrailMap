@@ -34,6 +34,7 @@ from pathlib import Path
 
 CELL_DEGREES = 0.001
 EARTH_RADIUS_METERS = 6_371_000.0
+GRAPH_MODEL_REVISION = 'pedestrian-v2'
 
 TRAILS = {'path', 'footway', 'track', 'bridleway', 'steps', 'pedestrian', 'cycleway'}
 ROADS = {'living_street', 'service', 'residential', 'unclassified', 'tertiary',
@@ -107,10 +108,9 @@ def build_graph(work: Path, bounds):
                      (props.get('access') not in ('no', 'private') or
                       props.get('foot') in ('yes', 'designated', 'permissive')) and
                      props.get('construction') is None)
+        # Vehicle one-way restrictions do not constrain pedestrian routing;
+        # only an explicit foot override can make a way directional here.
         oneway = props.get('oneway:foot')
-        # also respect vehicle oneway for road classes when no foot override
-        if oneway is None and highway in ROADS:
-            oneway = props.get('oneway') if props.get('oneway') in ('yes', '1', 'true', '-1') else None
         for coords in lines:
             for a, b in zip(coords, coords[1:]):
                 if a == b:
@@ -161,6 +161,7 @@ def write_graph_sqlite(node_coords, directed, output: Path, region_id, revision,
             'schemaVersion': '1',
             'regionID': region_id,
             'revision': revision,
+            'graphModelRevision': GRAPH_MODEL_REVISION,
             'west': str(west), 'south': str(south), 'east': str(east), 'north': str(north),
             'cellDegrees': str(CELL_DEGREES),
             'nodeCount': str(len(node_coords)),
@@ -327,7 +328,7 @@ def main():
 
     # revision from input hash
     digest = sha256(args.work / 'transportation.geojsonl')[:10]
-    revision = f'{args.region_id}-osm-{digest}'
+    revision = f'{args.region_id}-osm-{digest}-{GRAPH_MODEL_REVISION}'
 
     graph_out = args.output / 'graph.sqlite'
     gstats = write_graph_sqlite(node_coords, directed, graph_out, args.region_id, revision, bounds)

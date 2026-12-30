@@ -487,10 +487,7 @@ def generate_candidate(route, network, sampler, effective_bounds, usable_footpri
         raise RouteFailure('snap-failed', str(exc)) from exc
 
     snap_nodes = [snap['node'] for snap in snaps]
-    if route['tripType'] == 'out-and-back':
-        nodes = snap_nodes + snap_nodes[-2::-1]
-    else:
-        nodes = list(snap_nodes)
+    nodes = list(snap_nodes)
 
     paths = []
     for index, (start, end) in enumerate(zip(nodes, nodes[1:])):
@@ -502,16 +499,23 @@ def generate_candidate(route, network, sampler, effective_bounds, usable_footpri
             raise RouteFailure('no-path', f'leg {index + 1}: {exc}') from exc
 
     if route['tripType'] == 'out-and-back':
-        outbound_leg_count = len(snap_nodes) - 1
-        outbound_ids = []
-        return_ids = []
-        for path in paths[:outbound_leg_count]:
-            outbound_ids.extend(physical_edge_ids(network, path))
-        for path in paths[outbound_leg_count:]:
-            return_ids.extend(physical_edge_ids(network, path))
-        if return_ids != outbound_ids[::-1]:
-            raise RouteFailure('out-and-back-return-mismatch',
-                               'directed return routing used a different physical edge sequence than the outbound trip')
+        outbound_paths = list(paths)
+        return_paths = []
+        for path in outbound_paths:
+            reverse_steps = []
+            for from_node, to_node, edge_id in reversed(path['steps']):
+                edge = network.edges[edge_id]
+                allowed, other = network.traversable(edge, to_node)
+                if not allowed or other != from_node:
+                    raise RouteFailure('out-and-back-return-mismatch',
+                                       'directed graph does not permit the out-and-back route to retrace the outbound trip')
+                reverse_steps.append((to_node, from_node, edge_id))
+            return_paths.append({
+                'nodes': list(reversed(path['nodes'])),
+                'steps': reverse_steps,
+                'cost': path['cost'],
+            })
+        paths = outbound_paths + list(reversed(return_paths))
 
     loop_reuse = None
     if route['tripType'] == 'loop':
