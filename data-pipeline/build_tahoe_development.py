@@ -73,9 +73,12 @@ def osm_ways(path, coordinates):
         if way.tags.get('name'):
             local = [coordinates[ref] for ref in refs if ref in coordinates]
             names.add((way.tags['name'], *local[len(local)//2]))
+        foot_override = way.tags.get('foot') in ('yes', 'designated', 'permissive')
+        closed_trail_infrastructure = (way.tags.get('access') == 'no' and
+                                   highway in TRAILS)
         permitted = (way.tags.get('foot') not in ('no', 'private') and
                      (way.tags.get('access') not in ('no', 'private') or
-                      way.tags.get('foot') in ('yes', 'designated', 'permissive')) and
+                      foot_override or closed_trail_infrastructure) and
                      way.tags.get('construction') is None)
         for first, second in zip(refs, refs[1:]):
             if first == second or first not in coordinates or second not in coordinates:

@@ -10,6 +10,7 @@ TRAILS = {'path', 'footway', 'track', 'bridleway', 'steps', 'pedestrian', 'cycle
 ROADS = {'living_street', 'service', 'residential', 'unclassified', 'tertiary',
          'secondary', 'primary', 'road'}
 MAIN_ROLES = {'', 'main', 'forward', 'backward'}
+CLOSED_TRAIL_INFRASTRUCTURE = TRAILS
 
 
 def haversine(a, b):
@@ -54,9 +55,12 @@ class TrailNetwork:
             if highway not in TRAILS | ROADS:
                 self.stats['skippedHighway'] += 1
                 continue
+            foot_override = tags.get('foot') in ('yes', 'designated', 'permissive')
+            closed_trail_infrastructure = (tags.get('access') == 'no' and
+                                       highway in CLOSED_TRAIL_INFRASTRUCTURE)
             permitted = (tags.get('foot') not in ('no', 'private') and
                          (tags.get('access') not in ('no', 'private') or
-                          tags.get('foot') in ('yes', 'designated', 'permissive')) and
+                          foot_override or closed_trail_infrastructure) and
                          tags.get('construction') is None)
             if not permitted:
                 self.stats['skippedPermission'] += 1

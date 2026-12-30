@@ -34,11 +34,12 @@ from pathlib import Path
 
 CELL_DEGREES = 0.001
 EARTH_RADIUS_METERS = 6_371_000.0
-GRAPH_MODEL_REVISION = 'pedestrian-v2'
+GRAPH_MODEL_REVISION = 'pedestrian-v3'
 
 TRAILS = {'path', 'footway', 'track', 'bridleway', 'steps', 'pedestrian', 'cycleway'}
 ROADS = {'living_street', 'service', 'residential', 'unclassified', 'tertiary',
          'secondary', 'primary', 'road'}
+CLOSED_TRAIL_INFRASTRUCTURE = TRAILS
 
 
 def normalize_place(name):
@@ -104,9 +105,12 @@ def build_graph(work: Path, bounds):
             continue
         stats['ways'] += 1
         # Permission logic mirrors build_tahoe_development.source_osm.
+        foot_override = props.get('foot') in ('yes', 'designated', 'permissive')
+        closed_trail_infrastructure = (props.get('access') == 'no' and
+                                   highway in CLOSED_TRAIL_INFRASTRUCTURE)
         permitted = (props.get('foot') not in ('no', 'private') and
                      (props.get('access') not in ('no', 'private') or
-                      props.get('foot') in ('yes', 'designated', 'permissive')) and
+                      foot_override or closed_trail_infrastructure) and
                      props.get('construction') is None)
         # Vehicle one-way restrictions do not constrain pedestrian routing;
         # only an explicit foot override can make a way directional here.

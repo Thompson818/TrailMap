@@ -218,6 +218,33 @@ class TahoeRouteCatalogTest(unittest.TestCase):
         with self.assertRaises(builder.NoPathError):
             footway_only.shortest_path(2, 1)
 
+    def test_closed_trail_infrastructure_remains_routable_but_private_access_does_not(self):
+        nodes = {
+            1: [-120.009, 39.0],
+            2: [-120.008, 39.0],
+        }
+
+        def network_for(tags):
+            return builder.TrailNetwork({
+                'nodes': nodes,
+                'ways': {7: {'refs': [1, 2], 'tags': tags}},
+                'relations': {},
+            })
+
+        closed_path = network_for({'highway': 'path', 'access': 'no'})
+        self.assertEqual(closed_path.shortest_path(1, 2)['nodes'], [1, 2])
+        closed_track = network_for({'highway': 'track', 'access': 'no'})
+        self.assertEqual(closed_track.shortest_path(1, 2)['nodes'], [1, 2])
+        closed_road = network_for({'highway': 'service', 'access': 'no'})
+        with self.assertRaises(builder.NoPathError):
+            closed_road.shortest_path(1, 2)
+        private_path = network_for({'highway': 'path', 'access': 'private'})
+        with self.assertRaises(builder.NoPathError):
+            private_path.shortest_path(1, 2)
+        foot_private_path = network_for({'highway': 'path', 'access': 'no', 'foot': 'private'})
+        with self.assertRaises(builder.NoPathError):
+            foot_private_path.shortest_path(1, 2)
+
     def test_directed_alternate_return_is_not_substituted_for_retrace(self):
         nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.0085, 39.0008]]
         edges = [(0, 0, 1, 1), (1, 1, 2, 1), (2, 2, 0, 1)]
