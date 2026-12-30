@@ -207,7 +207,31 @@ class TahoeRouteCatalogTest(unittest.TestCase):
             result, output = self.build(pack, folder, [recipe('false-loop', 'loop', [nodes[0], nodes[1], nodes[2], nodes[0]])])
             self.assertEqual(result.returncode, 0, result.stderr)
             review = json.loads((output / 'review.json').read_text())
-            self.assertEqual(review['exceptions'][0]['code'], 'reused-edge')
+            self.assertEqual(review['exceptions'][0]['code'], 'false-loop')
+
+    def test_lollipop_loop_access_stem_is_candidate_with_review_warning(self):
+        nodes = [
+            [-120.009, 39.0],
+            [-120.008, 39.0],
+            [-120.0078, 39.0007],
+            [-120.0084, 39.0011],
+        ]
+        edges = [
+            (0, 0, 1, 3),
+            (1, 1, 2, 3),
+            (2, 2, 3, 3),
+            (3, 3, 1, 3),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            pack, _grid = make_pack(folder, nodes, edges)
+            route = recipe('lollipop-loop', 'loop', [nodes[0], nodes[1], nodes[2], nodes[3], nodes[1], nodes[0]])
+            result, output = self.build(pack, folder, [route])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual((summary['candidates'], summary['exceptions']), (1, 0))
+            with sqlite3.connect(output / 'routes.sqlite') as db:
+                warnings = json.loads(db.execute('SELECT warnings_json FROM routes WHERE id=?', ('lollipop-loop',)).fetchone()[0])
+            self.assertIn('loop-reuses-edges', [warning['code'] for warning in warnings])
 
     def test_anchor_outside_usable_polygon_is_rejected_even_inside_rectangle(self):
         nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.007, 39.0]]

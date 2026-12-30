@@ -513,12 +513,19 @@ def generate_candidate(route, network, sampler, effective_bounds, usable_footpri
             raise RouteFailure('out-and-back-return-mismatch',
                                'directed return routing used a different physical edge sequence than the outbound trip')
 
+    loop_reuse = None
     if route['tripType'] == 'loop':
         ids = []
         for path in paths:
             ids.extend(physical_edge_ids(network, path))
-        if len(ids) != len(set(ids)):
-            raise RouteFailure('reused-edge', 'loop reuses an undirected physical graph edge')
+        if ids == ids[::-1]:
+            raise RouteFailure('false-loop', 'loop geometry exactly retraces itself and does not contain a loop')
+        repeated_count = len(ids) - len(set(ids))
+        if repeated_count:
+            loop_reuse = {
+                'count': repeated_count,
+                'fraction': repeated_count / float(len(ids) or 1),
+            }
 
     geometry, edge_ids, _node_sequence = route_geometry(network, paths)
     for coordinate in geometry:
@@ -540,6 +547,13 @@ def generate_candidate(route, network, sampler, effective_bounds, usable_footpri
         'code': 'alignment-access-review',
         'message': 'Compact graph does not preserve source corridors or current access; verify intended alignment and access before publication.',
     }]
+    if loop_reuse is not None:
+        warnings.append({
+            'code': 'loop-reuses-edges',
+            'message': 'loop repeats part of its access corridor; verify that the repeated segment is an intentional lollipop stem',
+            'reusedEdgeCount': loop_reuse['count'],
+            'reusedEdgeFraction': loop_reuse['fraction'],
+        })
     reference_distance = route['reference'].get('distanceMeters')
     if reference_distance is not None:
         relative = abs(distance - reference_distance) / reference_distance

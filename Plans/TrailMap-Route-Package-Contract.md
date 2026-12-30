@@ -125,6 +125,8 @@ python3 data-pipeline/route_catalog/build_tahoe_routes.py \
   --output <new-empty-output-directory>
 ```
 
+Loop recipes must describe the complete evidence-backed itinerary. A lollipop loop may intentionally repeat its trailhead-access stem; draft generation marks that shape with a `loop-reuses-edges` review warning rather than rejecting it. A route whose entire geometry exactly retraces itself is not a loop and is rejected as a false loop.
+
 Use the draft `routes.sqlite`, `review.json`, and `route-review.geojson` only for review. Publish approved candidates with the schema-v2 publisher, which writes a new output directory atomically and never mutates the source pack:
 
 ```sh
