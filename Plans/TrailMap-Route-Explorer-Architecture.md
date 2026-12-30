@@ -65,7 +65,7 @@ During `previewing` or `choosingOverlap`, the bottom route picker is replaced by
 
 Rows and the preview detail expose route name, source (`Included`/`Custom`), distance, and elevation gain. Ownership is never color-only: included routes use `map.fill` plus text; custom routes use the route-curve glyph plus text. **Use This Route** is the only committing action.
 
-A visually hidden accessibility summary exposes the number of discoverable routes and rotor actions for the first 20 candidates, including name, source, distance, and gain. This supplies a non-motion discovery path; the full accessible route picker remains available for complete catalogs. VoiceOver announcements are posted when a preview begins.
+A visually hidden accessibility summary exposes the number of discoverable routes and rotor actions for every candidate, including name, source, distance, and gain. This supplies a non-motion discovery path; the full accessible route picker remains available as a complete list as well. VoiceOver announcements are posted when a preview begins.
 
 ## Performance constraints and cache behavior
 

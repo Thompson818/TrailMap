@@ -2654,7 +2654,7 @@ struct ActiveMap: View {
                     .accessibilityHint("Use the rotor actions to preview a route without relying on shimmer")
                     .accessibilityIdentifier("routeExplorer.accessibilitySummary")
                     .accessibilityActions {
-                        ForEach(Array(explorerCandidates.prefix(20))) { candidate in
+                        ForEach(explorerCandidates) { candidate in
                             Button(explorerAccessibilityDescription(candidate)) {
                                 handleExplorerTap(RouteExplorerTap(routeIDs: [candidate.id], badgeRouteIDs: []))
                             }
