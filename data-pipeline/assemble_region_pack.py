@@ -14,6 +14,8 @@ import json
 import math
 import shutil
 import sqlite3
+import subprocess
+import sys
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -274,6 +276,16 @@ def main() -> int:
         "artifacts": artifacts,
     }
     (pack_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n")
+
+    if args.routes:
+        validator = Path(__file__).resolve().parents[1] / "scripts" / "validate-route-catalog.py"
+        validation = subprocess.run(
+            [sys.executable, str(validator), "--manifest", str(pack_dir / "manifest.json"),
+             "--pack-dir", str(pack_dir)],
+            text=True, capture_output=True, check=False)
+        if validation.returncode != 0:
+            detail = validation.stdout.strip() or validation.stderr.strip()
+            raise RuntimeError(f"assembled route catalog validation failed: {detail}")
 
     catalog = {
         "id": region_id,
