@@ -119,6 +119,20 @@ def route_summary(row):
     }
 
 
+class LocalThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """Threading HTTP server without reverse-DNS lookup during bind.
+
+    Python's HTTPServer.server_bind calls socket.getfqdn(host). In offline or
+    filtered-network environments that reverse lookup can hang before the
+    localhost listener is created, even though serving loopback needs no DNS.
+    """
+
+    def server_bind(self):
+        self.socket.bind(self.server_address)
+        self.server_name = self.server_address[0]
+        self.server_port = self.server_address[1]
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     terrain = ROOT / 'TrailMap/TahoeDevelopment/elevation.sqlite'
     pack_dir = PACK_DIR
@@ -378,6 +392,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     Handler.terrain = args.terrain.resolve()
     Handler.pack_dir = args.pack.resolve()
-    with http.server.ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+    with LocalThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
         print(f'TrailMap at http://localhost:{args.port}/ using {Handler.terrain}', flush=True)
         server.serve_forever()
