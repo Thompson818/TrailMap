@@ -42,7 +42,8 @@ class IncludedRoutesPackContractTest(unittest.TestCase):
         self.assertEqual(artifact['installedBytes'], len(self.bytes))
         self.assertEqual(artifact['sha256'], hashlib.sha256(self.bytes).hexdigest())
         self.assertRegex(artifact['sha256'], r'^[0-9a-f]{64}$')
-        for dependency in ('cartography', 'routing', 'terrain'):
+        for dependency in ('routingRevision', 'routingSha256', 'elevationSourceRevision', 'elevationSha256',
+                           'profileAlgorithm', 'profileSpacingMeters', 'verticalDatum'):
             self.assertIn(dependency, artifact['dependencies'])
             self.assertTrue(artifact['dependencies'][dependency])
 

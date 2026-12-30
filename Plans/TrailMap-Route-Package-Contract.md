@@ -125,7 +125,47 @@ python3 data-pipeline/route_catalog/build_tahoe_routes.py \
   --output <new-empty-output-directory>
 ```
 
-Use the draft `routes.sqlite`, `review.json`, and `route-review.geojson` only for review. Add a separate publish step that transforms approved candidates into schema-v2 production `routes.sqlite`, validates them, and writes output atomically.
+Use the draft `routes.sqlite`, `review.json`, and `route-review.geojson` only for review. Publish approved candidates with the schema-v2 publisher, which writes a new output directory atomically and never mutates the source pack:
+
+```sh
+python3 data-pipeline/route_catalog/publish_route_catalog.py \
+  --draft-output <draft-output-directory> \
+  --pack <source-pack-directory> \
+  --region-id <region-id> \
+  --catalog-revision <immutable-route-catalog-revision> \
+  --approvals <approvals.json> \
+  --license <license-string> \
+  --attribution <attribution-string> \
+  --output <new-empty-output-directory>
+```
+
+The approval file may be a JSON array of route IDs or an object with `approvedRouteIds`, `approved`, or `routes`. Object entries support `id`, optional `routeRevision`, optional `candidateFingerprint`, optional provenance metadata, and optional `warnings`:
+
+```json
+{
+  "schemaVersion": 1,
+  "approver": "user:example",
+  "approvalProcess": "documented editorial review",
+  "approvedAt": "2026-12-29T00:00:00Z",
+  "approvedRouteIds": [
+    {
+      "id": "example-route",
+      "routeRevision": 1,
+      "candidateFingerprint": "optional-draft-candidate-sha256",
+      "warnings": [
+        {
+          "code": "seasonal-closure",
+          "message": "Access is typically closed during winter snow conditions."
+        }
+      ]
+    }
+  ]
+}
+```
+
+Approval `warnings` are the complete production warning set for that route and default to `[]`. Draft `warnings_json` is generation/review evidence, not production copy: internal editorial codes such as `alignment-access-review` never ship, a generation caveat such as `reference-distance` ships only when the reviewer deliberately carries it forward in approval `warnings`, and evidence-backed closure/permit/seasonal/access caveats are attached deliberately through the same field. The publisher preserves draft warnings in approval provenance as generation/accepted caveats and records which warnings were carried forward.
+
+The draft and source pack fingerprints for `coverage.json`, `graph.sqlite`, `places.sqlite`, and `elevation.sqlite` must match exactly; footprint or search-content changes invalidate the draft and require regeneration or re-review. When `coverage.json` declares a usable Polygon/MultiPolygon footprint, both draft generation and publication must verify that approved geometry remains inside it.
 
 Validate the final package directory with:
 
@@ -137,7 +177,7 @@ Before shipping, verify:
 
 1. Every row is approved and has `status='published'`.
 2. Every route ID has exactly one detail row.
-3. Geometry is within the effective map/routing/elevation bounds and is not silently clipped.
+3. Geometry is within the effective map/routing/elevation bounds and any usable coverage footprint, and is not silently clipped.
 4. The database checksum and byte count match the manifest entry.
 5. `regionID`, `catalogRevision`, `compatibleMapRevision`, graph checksum/revision, elevation checksum/revision, profile algorithm, spacing, and datum match the sibling package artifacts and metadata.
 6. Profile distances are monotonic and totals agree with row metrics within tolerance.

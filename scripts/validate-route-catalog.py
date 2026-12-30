@@ -8,11 +8,92 @@ import math
 import re
 import sqlite3
 import sys
+import unicodedata
 import zlib
 from pathlib import Path
 
 ROUTE_ID = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
 COORDINATE_TOLERANCE_METERS = 1.0
+
+EXPECTED_TABLE_SQL = {
+    'meta': """CREATE TABLE meta(
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+)""",
+    'routes': """CREATE TABLE routes(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  trip_type TEXT NOT NULL CHECK (trip_type IN ('out-and-back','loop','point-to-point')),
+  status TEXT NOT NULL CHECK (status = 'published'),
+  distance_m REAL NOT NULL CHECK (distance_m >= 0),
+  gain_m REAL NOT NULL CHECK (gain_m >= 0),
+  loss_m REAL CHECK (loss_m >= 0),
+  difficulty TEXT NULL,
+  difficulty_source TEXT NULL,
+  area TEXT NULL,
+  area_source TEXT NULL,
+  west REAL NOT NULL,
+  south REAL NOT NULL,
+  east REAL NOT NULL,
+  north REAL NOT NULL,
+  start_name TEXT NULL,
+  end_name TEXT NULL,
+  start_lon REAL NULL,
+  start_lat REAL NULL,
+  end_lon REAL NULL,
+  end_lat REAL NULL,
+  route_revision INTEGER NOT NULL CHECK (route_revision > 0),
+  updated_at TEXT NOT NULL
+)""",
+    'route_details': """CREATE TABLE route_details(
+  route_id TEXT PRIMARY KEY REFERENCES routes(id) ON DELETE CASCADE,
+  geometry_encoding TEXT NOT NULL CHECK (geometry_encoding IN ('zlib-json','identity-json')),
+  geometry_blob BLOB NOT NULL,
+  profile_encoding TEXT NOT NULL CHECK (profile_encoding IN ('zlib-json','identity-json')),
+  profile_blob BLOB NOT NULL,
+  provenance_json TEXT NOT NULL,
+  warnings_json TEXT NOT NULL
+)""",
+}
+REQUIRED_INDEXES = {
+    'routes_normalized_name',
+    'routes_trip_type',
+    'routes_distance',
+    'routes_gain',
+    'routes_difficulty',
+    'routes_area',
+    'routes_bounds',
+}
+REQUIRED_META_KEYS = {
+    'schemaVersion', 'regionID', 'catalogRevision', 'compatibleMapRevision',
+    'generatedAt', 'producer', 'license', 'attribution', 'profileAlgorithm',
+    'profileSpacingMeters', 'verticalDatum', 'dependenciesJson',
+}
+REQUIRED_DEPENDENCY_KEYS = {
+    'routingRevision', 'routingSha256', 'elevationSourceRevision', 'elevationSha256',
+    'profileAlgorithm', 'profileSpacingMeters', 'verticalDatum',
+}
+
+
+def canonical_sql(sql):
+    compact = re.sub(r'\s+', ' ', sql.lower()).strip()
+    return re.sub(r'\s*([(),=<>])\s*', r'\1', compact)
+
+
+def finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def normalize_place_name(name):
+    folded = unicodedata.normalize('NFKD', name)
+    folded = ''.join(char for char in folded if not unicodedata.combining(char))
+    return ' '.join(''.join(char.lower() if char.isalnum() else ' ' for char in folded).split())
 
 
 def approximate_distance_meters(first, second):
@@ -241,25 +322,6 @@ def validate(manifest_path, pack_dir):
     if artifact.get('sha256') != digest:
         fail(errors, f'artifact sha256: expected {artifact.get("sha256")}, actual {digest}')
 
-    dependency_aliases = {
-        'routing': {'routing', 'routingGraph'},
-        'routingSha256': {'routing', 'routingGraph'},
-        'terrain': {'terrain', 'terrainTiles'},
-        'elevation': {'terrain', 'terrainTiles'},
-        'elevationSha256': {'terrain'},
-        'cartography': {'cartography'},
-        'map': {'map', 'basemap', 'baseTiles'},
-        'basemap': {'map', 'basemap', 'baseTiles'},
-    }
-    for dependency, expected in (artifact.get('dependencies') or {}).items():
-        aliases = dependency_aliases.get(dependency, {dependency})
-        sibling = next((item for item in manifest.get('artifacts', [])
-                        if item.get('id') != 'includedRoutes' and item.get('id') in aliases), None)
-        if dependency in ('routingSha256', 'elevationSha256') and sibling is None:
-            fail(errors, f'dependency {dependency}: sibling artifact missing')
-        elif sibling and str(expected).lower() != str(sibling.get('sha256', '')).lower():
-            fail(errors, f'dependency {dependency}: fingerprint does not match sibling artifact {sibling.get("id")}')
-
     row_count = 0
     try:
         db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
@@ -267,23 +329,80 @@ def validate(manifest_path, pack_dir):
             fail(errors, 'SQLite PRAGMA user_version is not 2')
         if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             fail(errors, 'SQLite quick_check failed')
+        table_sql = {name: sql for name, sql in db.execute(
+            "SELECT name,sql FROM sqlite_master WHERE type='table' AND name IN ('meta','routes','route_details')")}
+        for table, expected_sql in EXPECTED_TABLE_SQL.items():
+            if table not in table_sql:
+                fail(errors, f'required table {table} is missing')
+            elif canonical_sql(table_sql[table]) != canonical_sql(expected_sql):
+                fail(errors, f'table {table} does not match the schema-v2 contract')
+        user_indexes = {name for (name,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_autoindex%'")}
+        missing_indexes = sorted(REQUIRED_INDEXES - user_indexes)
+        extra_indexes = sorted(user_indexes - REQUIRED_INDEXES)
+        if missing_indexes:
+            fail(errors, f'missing required indexes: {", ".join(missing_indexes)}')
+        if extra_indexes:
+            fail(errors, f'unexpected indexes present: {", ".join(extra_indexes)}')
         meta = dict(db.execute('SELECT key,value FROM meta'))
-        required_meta = ('schemaVersion', 'regionID', 'catalogRevision', 'compatibleMapRevision',
-                         'generatedAt', 'producer', 'license', 'attribution', 'profileAlgorithm',
-                         'profileSpacingMeters', 'verticalDatum', 'dependenciesJson')
-        for key in required_meta:
-            if key not in meta:
-                fail(errors, f'meta missing {key}')
+        missing_meta = sorted(REQUIRED_META_KEYS - set(meta))
+        extra_meta = sorted(set(meta) - REQUIRED_META_KEYS)
+        for key in missing_meta:
+            fail(errors, f'meta missing {key}')
+        if extra_meta:
+            fail(errors, f'meta has unexpected keys: {", ".join(extra_meta)}')
         if meta.get('schemaVersion') != '2':
             fail(errors, 'meta schemaVersion is not 2')
         for key, expected in (('regionID', region_id), ('catalogRevision', artifact.get('catalogRevision')),
                               ('compatibleMapRevision', revision)):
             if meta.get(key) != expected:
                 fail(errors, f'meta {key}: expected {expected!r}, got {meta.get(key)!r}')
+        for key in ('generatedAt', 'producer', 'license', 'attribution', 'profileAlgorithm', 'verticalDatum'):
+            if not nonblank(meta.get(key)):
+                fail(errors, f'meta {key} is empty')
+        dependencies = None
         try:
-            json.loads(meta.get('dependenciesJson', ''))
+            decoded_dependencies = json.loads(meta.get('dependenciesJson', ''))
+            if isinstance(decoded_dependencies, dict):
+                dependencies = decoded_dependencies
+            else:
+                fail(errors, 'meta dependenciesJson is not an object')
         except Exception:
             fail(errors, 'meta dependenciesJson is not valid JSON')
+        if dependencies is not None:
+            missing_dependencies = sorted(REQUIRED_DEPENDENCY_KEYS - set(dependencies))
+            if missing_dependencies:
+                fail(errors, f'dependenciesJson missing: {", ".join(missing_dependencies)}')
+            for key in ('routingRevision', 'elevationSourceRevision', 'profileAlgorithm', 'verticalDatum'):
+                if key in dependencies and not nonblank(dependencies.get(key)):
+                    fail(errors, f'dependenciesJson {key} is empty')
+            for key in ('routingSha256', 'elevationSha256'):
+                if key in dependencies and not SHA256.fullmatch(str(dependencies.get(key, ''))):
+                    fail(errors, f'dependenciesJson {key} is not a lowercase SHA-256 hex digest')
+            spacing = dependencies.get('profileSpacingMeters')
+            if not finite_number(spacing) or spacing <= 0:
+                fail(errors, f'dependenciesJson profileSpacingMeters is not a positive finite number')
+            if dependencies != artifact.get('dependencies'):
+                fail(errors, 'artifact dependencies do not exactly match meta dependenciesJson')
+            if meta.get('profileAlgorithm') != dependencies.get('profileAlgorithm'):
+                fail(errors, 'meta profileAlgorithm does not match dependenciesJson')
+            try:
+                meta_spacing = float(meta.get('profileSpacingMeters', ''))
+            except (TypeError, ValueError):
+                meta_spacing = math.nan
+            if not math.isfinite(meta_spacing) or abs(meta_spacing - float(spacing or math.nan)) > 1e-9:
+                fail(errors, 'meta profileSpacingMeters does not match dependenciesJson')
+            if meta.get('verticalDatum') != dependencies.get('verticalDatum'):
+                fail(errors, 'meta verticalDatum does not match dependenciesJson')
+            for dependency, sibling_ids in (
+                    ('routingSha256', {'routing', 'routingGraph'}),
+                    ('elevationSha256', {'terrain', 'elevation'})):
+                sibling = next((item for item in manifest.get('artifacts', [])
+                                if item.get('id') != 'includedRoutes' and item.get('id') in sibling_ids), None)
+                if sibling is None:
+                    fail(errors, f'dependency {dependency}: sibling artifact missing')
+                elif str(dependencies.get(dependency, '')).lower() != str(sibling.get('sha256', '')).lower():
+                    fail(errors, f'dependency {dependency}: fingerprint does not match sibling artifact {sibling.get("id")}')
 
         rows = list(db.execute(
             'SELECT id,name,normalized_name,trip_type,status,distance_m,gain_m,loss_m,difficulty,difficulty_source,'
@@ -309,7 +428,7 @@ def validate(manifest_path, pack_dir):
             ids.add(route_id)
             if not ROUTE_ID.fullmatch(route_id or ''):
                 fail(errors, f'{route_id}: id is not a stable lowercase slug')
-            canonical_name = re.sub(r'[^a-z0-9]+', ' ', name.lower()).strip()
+            canonical_name = normalize_place_name(name)
             if not name.strip() or not normalized or normalized not in (canonical_name, name.lower()):
                 fail(errors, f'{route_id}: name/normalized_name invalid')
             if trip_type not in ('out-and-back', 'loop', 'point-to-point'):
@@ -389,6 +508,20 @@ def validate(manifest_path, pack_dir):
 
             profile = decode_json_blob(detail[2], detail[3], route_id + ' profile', errors)
             if isinstance(profile, dict):
+                profile_totals_valid = True
+                for key, row_value, tolerance in (
+                        ('distanceMeters', distance, max(0.5, distance * 1e-6)),
+                        ('gainMeters', gain, 0.01),
+                        ('lossMeters', loss or 0.0, 0.01)):
+                    profile_value = profile.get(key)
+                    if not finite_number(profile_value) or profile_value < 0:
+                        fail(errors, f'{route_id}: profile {key} is missing or invalid')
+                        profile_totals_valid = False
+                    elif loss is None and key == 'lossMeters':
+                        continue
+                    elif abs(profile_value - row_value) > tolerance:
+                        fail(errors, f'{route_id}: profile {key} {profile_value!r} does not match row metric {row_value!r}')
+                        profile_totals_valid = False
                 samples = profile.get('samples')
                 if not isinstance(samples, list) or len(samples) < 2:
                     fail(errors, f'{route_id}: profile has fewer than two samples')
@@ -431,6 +564,9 @@ def validate(manifest_path, pack_dir):
                     elif any(b == a and not coordinates_close(sample_coordinate_values[index], sample_coordinate_values[index + 1])
                              for index, (a, b) in enumerate(zip(distances, distances[1:]))):
                         fail(errors, f'{route_id}: equal-distance profile samples are not zero-length duplicates')
+                    elif (profile_totals_valid and finite_number(profile.get('distanceMeters')) and distances
+                          and abs(distances[-1] - profile['distanceMeters']) > 0.5):
+                        fail(errors, f'{route_id}: final profile sample distance does not match profile distanceMeters')
                     if geometry_is_line:
                         if first_sample_coordinates is None or last_sample_coordinates is None:
                             warnings.append(f'{route_id}: profile endpoint coordinates unavailable; stored direction not independently verified')
