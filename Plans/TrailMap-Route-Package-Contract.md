@@ -106,7 +106,7 @@ Required semantics:
 - Decoded `geometry_blob` is the approved route line as a JSON array of coordinates.
 - Decoded `profile_blob` follows the existing route-catalog profile shape and includes `distanceMeters`, `gainMeters`, `lossMeters`, and `samples` when elevation is available.
 - Bounds are valid and contain every decoded geometry coordinate.
-- `warnings_json` is a JSON array of stable warning codes.
+- `warnings_json` is a homogeneous JSON array: either stable non-empty warning-code strings or warning objects with stable `code`/`type` values. Object `message` values must be text; do not mix strings and objects in one route.
 - `provenance_json` carries generation provenance and source evidence. Clients must not need it for fast route browsing.
 - `difficulty`/`difficulty_source` and `area`/`area_source` are either both null or both non-null. Do not infer or synthesize either field.
 - `meta` includes `schemaVersion`, `regionID`, `catalogRevision`, `compatibleMapRevision`, `generatedAt`, `producer`, `license`, `attribution`, `profileAlgorithm`, `profileSpacingMeters`, `verticalDatum`, and `dependenciesJson`.
