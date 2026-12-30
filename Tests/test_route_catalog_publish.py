@@ -39,10 +39,12 @@ def pack_digests(pack):
 
 
 class PublishRouteCatalogTest(unittest.TestCase):
-    def make_draft(self, folder, routes=None):
+    def make_draft(self, folder, routes=None, prepare_pack=None):
         folder = Path(folder)
         nodes = [[-120.009, 39.0], [-120.008, 39.0005], [-120.007, 39.001]]
         pack, _grid = fixtures.make_pack(folder, nodes, [(0, 0, 1, 3), (1, 1, 2, 3)])
+        if prepare_pack is not None:
+            prepare_pack(pack)
         if routes is None:
             routes = [
                 fixtures.recipe('east-traverse', 'point-to-point', [nodes[0], nodes[2]]),
@@ -224,6 +226,66 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 self.assertEqual(row[0], 'out-and-back')
                 self.assertEqual(row[1], row[2])
                 self.assertEqual((row[3], row[4]), (row[5], row[6]))
+
+    def test_usable_footprint_is_independently_enforced_by_publisher(self):
+        def add_footprint(pack):
+            coverage_path = pack / 'coverage.json'
+            coverage = json.loads(coverage_path.read_text())
+            coverage['footprint'] = {
+                'type': 'Polygon',
+                'coordinates': [[
+                    [-120.0091, 38.9999], [-120.0069, 38.9999],
+                    [-120.0069, 39.0011], [-120.0091, 39.0011],
+                    [-120.0091, 38.9999],
+                ]],
+            }
+            coverage_path.write_text(json.dumps(coverage, separators=(',', ':')))
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            pack, drafts = self.make_draft(folder, prepare_pack=add_footprint)
+            approvals = self.write_approvals(folder, {'approvedRouteIds': [approved_entry('east-traverse')]})
+
+            valid_output = folder / 'published-inside-footprint'
+            result = self.run_publisher(pack, drafts, approvals, valid_output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            database = drafts / 'routes.sqlite'
+            with sqlite3.connect(database) as db:
+                geometry = json.loads(db.execute(
+                    "SELECT geometry_json FROM routes WHERE id='east-traverse'").fetchone()[0])
+                geometry[1][0] = -120.0065
+                db.execute('UPDATE routes SET geometry_json=? WHERE id=?',
+                           (json.dumps(geometry, separators=(',', ':')), 'east-traverse'))
+                db.commit()
+            result = self.run_publisher(pack, drafts, approvals, folder / 'published-outside-footprint')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('geometry-outside-usable-footprint', result.stderr)
+            self.assertFalse((folder / 'published-outside-footprint').exists())
+
+    def test_coverage_and_places_fingerprint_changes_invalidate_drafts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            pack, drafts = self.make_draft(folder)
+            approvals = self.write_approvals(folder, {'approvedRouteIds': [approved_entry('east-traverse')]})
+
+            coverage_path = pack / 'coverage.json'
+            original_coverage = coverage_path.read_bytes()
+            coverage_path.write_bytes(original_coverage + b'\n')
+            result = self.run_publisher(pack, drafts, approvals, folder / 'coverage-changed')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('coverage.json changed after draft generation', result.stderr)
+            self.assertFalse((folder / 'coverage-changed').exists())
+            coverage_path.write_bytes(original_coverage)
+
+            with sqlite3.connect(pack / 'places.sqlite') as db:
+                db.execute('INSERT INTO places(name,normalized,lon,lat) VALUES(?,?,?,?)',
+                           ('New Search Place', 'new search place', -120.008, 39.0005))
+                db.commit()
+            result = self.run_publisher(pack, drafts, approvals, folder / 'places-changed')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('places.sqlite changed after draft generation', result.stderr)
+            self.assertFalse((folder / 'places-changed').exists())
 
     def test_approval_warnings_control_production_caveats(self):
         with tempfile.TemporaryDirectory() as directory:

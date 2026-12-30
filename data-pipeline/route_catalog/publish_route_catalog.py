@@ -18,7 +18,10 @@ are attached the same way. Internal editorial review warnings (currently
 alignment-access-review) are forbidden in production even if listed. Draft
 warnings are preserved in approval provenance as generation/accepted caveats.
 Top-level approver, approvalProcess, approvedAt, sourceQueue, and notes strings
-are preserved in per-route provenance when present.
+are preserved in per-route provenance when present. Draft/source fingerprints
+for coverage, graph, places, and elevation inputs must match exactly. When the
+coverage declares a usable Polygon/MultiPolygon footprint, publication rejects
+approved geometry that crosses outside it.
 """
 from __future__ import annotations
 
@@ -190,6 +193,42 @@ def require_schema(db, table, required, nonempty=False):
         raise InputError(f'{table} is empty')
 
 
+def coverage_footprint(coverage):
+    """Return (usable footprint geometry, report) from coverage.json."""
+    payload = coverage.get('footprint')
+    if payload is None:
+        return None, None
+    try:
+        from shapely import make_valid
+        from shapely.geometry import shape
+    except ImportError as exc:
+        raise InputError('coverage footprint validation requires shapely') from exc
+    if not isinstance(payload, dict) or payload.get('type') not in ('Polygon', 'MultiPolygon'):
+        raise InputError('coverage.json footprint must be a Polygon or MultiPolygon when present')
+    try:
+        geometry = shape(payload)
+    except Exception as exc:
+        raise InputError(f'coverage.json footprint is invalid GeoJSON geometry: {exc}') from exc
+    if geometry.is_empty:
+        raise InputError('coverage.json footprint is empty')
+    if not geometry.is_valid:
+        geometry = make_valid(geometry)
+    if geometry.geom_type not in ('Polygon', 'MultiPolygon') or geometry.is_empty:
+        raise InputError('coverage.json footprint does not validate as polygonal coverage')
+
+    def exterior_vertex_count(geom):
+        if geom.geom_type == 'Polygon':
+            return len(geom.exterior.coords) + sum(len(ring.coords) for ring in geom.interiors)
+        return sum(exterior_vertex_count(part) for part in geom.geoms)
+
+    return geometry, {
+        'type': payload.get('type'),
+        'validatedGeometryType': geometry.geom_type,
+        'areaSquareDegrees': geometry.area,
+        'vertexCount': exterior_vertex_count(geometry),
+    }
+
+
 def inspect_pack(pack):
     """Inspect the route-generation inputs needed for dependency and bounds validation."""
     pack = Path(pack).resolve()
@@ -267,9 +306,12 @@ def inspect_pack(pack):
     ]
     if not (effective[0] <= effective[2] and effective[1] <= effective[3]):
         raise InputError('coverage, graph, and elevation pixel-center bounds do not intersect')
+    footprint, footprint_report = coverage_footprint(coverage)
 
     return {
         'effectiveBounds': effective,
+        '_footprintGeometry': footprint,
+        'footprint': footprint_report,
         'region': {
             'id': coverage_region or graph_region,
             'coverageRevision': coverage.get('revision'),
@@ -482,7 +524,7 @@ def verify_draft_pack_consistency(draft, pack_context):
     preflight_sources = pack_context['preflight']['sources']
     draft_sources = draft['pack'].get('sources')
     require(isinstance(draft_sources, dict), 'draft pack provenance is missing source fingerprints')
-    for filename in ('graph.sqlite', 'elevation.sqlite'):
+    for filename in ('coverage.json', 'graph.sqlite', 'places.sqlite', 'elevation.sqlite'):
         draft_source = draft_sources.get(filename) or {}
         current_source = preflight_sources.get(filename) or {}
         require(draft_source.get('sha256') == current_source.get('sha256'),
@@ -494,6 +536,8 @@ def verify_draft_pack_consistency(draft, pack_context):
                 f'draft/pack {key} mismatch: {draft_region.get(key)!r} vs {current_region.get(key)!r}')
     require(draft['pack'].get('effectiveBounds') == pack_context['preflight']['effectiveBounds'],
             'draft/pack effective bounds differ; rebuild or re-review the draft candidates')
+    require(draft['pack'].get('footprint') == pack_context['preflight'].get('footprint'),
+            'draft/pack usable footprint metadata differs; rebuild or re-review the draft candidates')
 
 
 def parse_json_column(raw, route_id, label):
@@ -613,6 +657,11 @@ def transform_candidate(raw, approval, approval_metadata, approval_input, draft,
         require(effective_bounds[0] <= lon <= effective_bounds[2] and
                 effective_bounds[1] <= lat <= effective_bounds[3],
                 f'{route_id}: geometry coordinate {coordinate!r} is outside the effective pack bounds')
+    usable_footprint = pack_context['preflight'].get('_footprintGeometry')
+    if usable_footprint is not None:
+        from shapely.geometry import LineString
+        require(usable_footprint.covers(LineString(geometry)),
+                f'{route_id}: geometry-outside-usable-footprint; approved geometry crosses outside the pack usable footprint')
 
     profile = compact_profile(parse_json_column(raw['profileJson'], route_id, 'profile_json'),
                               route_id, pack_context['preflight']['region']['elevationVerticalDatum'])
