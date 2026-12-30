@@ -120,6 +120,8 @@ class PublishRouteCatalogTest(unittest.TestCase):
             golden_artifact = next(item for item in golden_manifest['artifacts'] if item.get('id') == 'includedRoutes')
             self.assertEqual(set(artifact), set(golden_artifact))
             self.assertEqual(set(artifact['dependencies']), set(golden_artifact['dependencies']))
+            for key, golden_value in golden_artifact.items():
+                self.assertIs(type(artifact[key]), type(golden_value), key)
 
             validator = subprocess.run(
                 [sys.executable, str(VALIDATOR), '--manifest', str(output / 'validation-manifest.json'),
@@ -137,6 +139,9 @@ class PublishRouteCatalogTest(unittest.TestCase):
                     'routes_difficulty', 'routes_area', 'routes_bounds',
                 })
                 meta = dict(db.execute('SELECT key,value FROM meta'))
+                with sqlite3.connect(f'file:{ROOT / "TrailMap/TahoeDevelopment/routes.sqlite"}?mode=ro', uri=True) as golden_db:
+                    golden_meta_keys = {row[0] for row in golden_db.execute('SELECT key FROM meta')}
+                self.assertEqual(set(meta), golden_meta_keys)
                 self.assertEqual(meta['schemaVersion'], '2')
                 self.assertEqual(meta['regionID'], 'synthetic-tahoe')
                 self.assertEqual(meta['catalogRevision'], 'synthetic-routes-1')
@@ -330,6 +335,14 @@ class PublishRouteCatalogTest(unittest.TestCase):
             result = self.run_publisher(pack, drafts, invalid, folder / 'invalid-warning')
             self.assertEqual(result.returncode, 2)
             self.assertIn('object requires a stable code', result.stderr)
+
+            mixed = self.write_approvals(folder, {'approvedRouteIds': [{
+                'id': 'reference-caveat',
+                'warnings': [reference_warning, 'permit-required'],
+            }]})
+            result = self.run_publisher(pack, drafts, mixed, folder / 'mixed-warning')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('must not mix code strings and warning objects', result.stderr)
 
             seasonal = {
                 'code': 'seasonal-closure',
