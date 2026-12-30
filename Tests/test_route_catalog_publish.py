@@ -26,6 +26,13 @@ finally:
     sys.path.remove(str(ROOT / 'data-pipeline'))
 
 
+def approved_entry(route_id, warnings=()):
+    return {
+        'id': route_id,
+        'warnings': list(warnings),
+    }
+
+
 def pack_digests(pack):
     return {name: hashlib.sha256((pack / name).read_bytes()).hexdigest()
             for name in ('coverage.json', 'graph.sqlite', 'places.sqlite', 'elevation.sqlite')}
@@ -74,7 +81,7 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 'approver': 'test-operator',
                 'approvalProcess': 'synthetic publisher smoke approval',
                 'approvedAt': '2026-12-29T00:00:00Z',
-                'approvedRouteIds': ['east-traverse'],
+                'approvedRouteIds': [approved_entry('east-traverse')],
             })
             output = Path(directory) / 'published'
             result = self.run_publisher(pack, drafts, approvals, output)
@@ -166,8 +173,15 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 self.assertEqual(provenance['recipe']['id'], 'east-traverse')
                 self.assertEqual(provenance['approval']['approver'], 'test-operator')
                 self.assertIn('candidateFingerprint', provenance['approval'])
+                approval = provenance['approval']
+                self.assertEqual([item['code'] for item in approval['generationWarnings']],
+                                 ['alignment-access-review'])
+                self.assertEqual(approval['acceptedCaveats'], approval['generationWarnings'])
+                self.assertEqual(approval['productionWarnings'], [])
+                self.assertEqual([item['code'] for item in approval['clearedWarnings']],
+                                 ['alignment-access-review'])
                 warnings = json.loads(detail[5])
-                self.assertEqual([item['code'] for item in warnings], ['alignment-access-review'])
+                self.assertEqual(warnings, [])
 
             assembled = assembler.inspect_routes_catalog(
                 output / 'routes.sqlite', 'synthetic-tahoe', 'coverage-revision',
@@ -200,7 +214,7 @@ class PublishRouteCatalogTest(unittest.TestCase):
             pack, drafts = self.make_draft(folder, [
                 fixtures.recipe('east-roundtrip', 'out-and-back', [nodes[0], nodes[2]]),
             ])
-            approvals = self.write_approvals(folder, {'approvedRouteIds': ['east-roundtrip']})
+            approvals = self.write_approvals(folder, {'approvedRouteIds': [approved_entry('east-roundtrip')]})
             output = folder / 'published-roundtrip'
             result = self.run_publisher(pack, drafts, approvals, output)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -210,6 +224,73 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 self.assertEqual(row[0], 'out-and-back')
                 self.assertEqual(row[1], row[2])
                 self.assertEqual((row[3], row[4]), (row[5], row[6]))
+
+    def test_approval_warnings_control_production_caveats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            nodes = [[-120.009, 39.0], [-120.008, 39.0005], [-120.007, 39.001]]
+            route = fixtures.recipe('reference-caveat', 'point-to-point', [nodes[0], nodes[2]], include_distance=True)
+            pack, drafts = self.make_draft(folder, [route])
+            with sqlite3.connect(f'file:{drafts / "routes.sqlite"}?mode=ro', uri=True) as db:
+                draft_warnings = json.loads(db.execute('SELECT warnings_json FROM routes').fetchone()[0])
+            self.assertEqual({item['code'] for item in draft_warnings},
+                             {'alignment-access-review', 'reference-distance'})
+            reference_warning = next(item for item in draft_warnings if item['code'] == 'reference-distance')
+
+            bare = self.write_approvals(folder, {'approvedRouteIds': ['reference-caveat']})
+            bare_output = folder / 'published-bare'
+            result = self.run_publisher(pack, drafts, bare, bare_output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with sqlite3.connect(f'file:{bare_output / "routes.sqlite"}?mode=ro', uri=True) as db:
+                detail = db.execute('SELECT warnings_json,provenance_json FROM route_details').fetchone()
+            self.assertEqual(json.loads(detail[0]), [])
+            approval = json.loads(detail[1])['approval']
+            self.assertEqual([item['code'] for item in approval['generationWarnings']],
+                             ['alignment-access-review', 'reference-distance'])
+            self.assertEqual(approval['acceptedCaveats'], approval['generationWarnings'])
+            self.assertEqual(approval['productionWarnings'], [])
+            self.assertEqual([item['code'] for item in approval['clearedWarnings']], ['alignment-access-review'])
+            self.assertEqual([item['code'] for item in approval['notCarriedForwardWarnings']], ['reference-distance'])
+
+            internal = self.write_approvals(folder, {'approvedRouteIds': [{
+                'id': 'reference-caveat',
+                'warnings': [{'code': 'alignment-access-review', 'message': 'internal only'}],
+            }]})
+            result = self.run_publisher(pack, drafts, internal, folder / 'internal-warning')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('internal editorial review warnings cannot ship', result.stderr)
+            self.assertFalse((folder / 'internal-warning').exists())
+
+            invalid = self.write_approvals(folder, {'approvedRouteIds': [{
+                'id': 'reference-caveat',
+                'warnings': [{'message': 'missing stable code'}],
+            }]})
+            result = self.run_publisher(pack, drafts, invalid, folder / 'invalid-warning')
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('object requires a stable code', result.stderr)
+
+            seasonal = {
+                'code': 'seasonal-closure',
+                'message': 'Access road is typically closed during winter snow conditions.',
+                'evidence': 'synthetic reviewer evidence',
+            }
+            permit = {'code': 'permit-required', 'message': 'A synthetic wilderness permit is required.'}
+            carried = self.write_approvals(folder, {'approvedRouteIds': [
+                approved_entry('reference-caveat', warnings=[reference_warning, seasonal, permit]),
+            ]})
+            output = folder / 'published-caveats'
+            result = self.run_publisher(pack, drafts, carried, output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with sqlite3.connect(f'file:{output / "routes.sqlite"}?mode=ro', uri=True) as db:
+                detail = db.execute('SELECT warnings_json,provenance_json FROM route_details').fetchone()
+            production_warnings = json.loads(detail[0])
+            self.assertEqual([item['code'] for item in production_warnings],
+                             ['reference-distance', 'seasonal-closure', 'permit-required'])
+            approval = json.loads(detail[1])['approval']
+            self.assertEqual(approval['productionWarnings'], production_warnings)
+            self.assertEqual([item['code'] for item in approval['carriedForwardWarnings']], ['reference-distance'])
+            self.assertEqual(approval['notCarriedForwardWarnings'], [])
+            self.assertEqual([item['code'] for item in approval['clearedWarnings']], ['alignment-access-review'])
 
     def test_unknown_id_and_fingerprint_mismatch_are_fatal_and_leave_no_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -223,7 +304,7 @@ class PublishRouteCatalogTest(unittest.TestCase):
 
             mismatched = self.write_approvals(directory, {
                 'schemaVersion': 1,
-                'routes': [{'id': 'east-traverse', 'candidateFingerprint': '0' * 64}],
+                'routes': [{**approved_entry('east-traverse'), 'candidateFingerprint': '0' * 64}],
             })
             output = Path(directory) / 'published-mismatch'
             result = self.run_publisher(pack, drafts, mismatched, output)
@@ -234,7 +315,7 @@ class PublishRouteCatalogTest(unittest.TestCase):
     def test_existing_output_and_output_inside_pack_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             pack, drafts = self.make_draft(directory)
-            approvals = self.write_approvals(directory, {'approvedRouteIds': ['east-traverse']})
+            approvals = self.write_approvals(directory, {'approvedRouteIds': [approved_entry('east-traverse')]})
             output = Path(directory) / 'published'
             output.mkdir()
             result = self.run_publisher(pack, drafts, approvals, output)

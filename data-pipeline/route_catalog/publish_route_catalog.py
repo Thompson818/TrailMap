@@ -8,7 +8,15 @@ containing the production routes.sqlite, a validation manifest, and a publish re
 
 Approval input may be a JSON array of route IDs, or an object with an
 approvedRouteIds/approved/routes list. Object entries may be strings or objects
-with id, optional routeRevision, and optional candidateFingerprint fields.
+with id, optional routeRevision, optional candidateFingerprint, and an optional
+warnings array. The approval warnings array is the complete production warning
+set for that route (default []); warnings may be stable code strings or objects
+and are never copied implicitly from draft warnings_json. To carry forward a
+draft caveat such as reference-distance, the reviewer deliberately includes it
+in warnings. New evidence-backed closure, permit, seasonal, or access caveats
+are attached the same way. Internal editorial review warnings (currently
+alignment-access-review) are forbidden in production even if listed. Draft
+warnings are preserved in approval provenance as generation/accepted caveats.
 Top-level approver, approvalProcess, approvedAt, sourceQueue, and notes strings
 are preserved in per-route provenance when present.
 """
@@ -40,6 +48,7 @@ PROFILE_SPACING_METERS = 25
 PROFILE_VERSION = 1
 COORDINATE_DIGITS = 6
 ALLOWED_CANDIDATE_STATUSES = {'candidate-review-required', 'approved'}
+INTERNAL_REVIEW_WARNING_CODES = {'alignment-access-review'}
 REQUIRED_META_KEYS = (
     'schemaVersion', 'regionID', 'catalogRevision', 'compatibleMapRevision',
     'generatedAt', 'producer', 'license', 'attribution', 'profileAlgorithm',
@@ -324,6 +333,8 @@ def load_approvals(path):
         keys = [key for key in ('approvedRouteIds', 'approved', 'routes') if key in payload]
         require(len(keys) == 1, 'approval input must contain exactly one of approvedRouteIds, approved, or routes')
         entries = payload[keys[0]]
+        require('warnings' not in payload,
+                'top-level warnings are not supported; attach production warnings to each approval entry')
         for key in ('approver', 'approvalProcess', 'approvedAt', 'sourceQueue', 'notes'):
             if key in payload:
                 require(isinstance(payload[key], str) and payload[key].strip(),
@@ -356,10 +367,19 @@ def load_approvals(path):
                     f'{route_id}: candidateFingerprint must be nonblank text')
         provenance = item.get('provenance', {})
         require(isinstance(provenance, dict), f'{route_id}: provenance override must be an object')
+        legacy_warning_keys = sorted(set(item) & {
+            'clearedWarningCodes', 'acceptedWarningCodes', 'clearedWarnings', 'acceptedWarnings',
+        })
+        require(not legacy_warning_keys,
+                f'{route_id}: use the explicit production warnings array instead of '
+                f'{", ".join(legacy_warning_keys)}')
+        production_warnings = item.get('warnings', [])
+        validate_production_warnings(production_warnings, route_id)
         approvals[route_id] = {
             'routeRevision': route_revision,
             'candidateFingerprint': candidate_fingerprint,
             'provenance': provenance,
+            'warnings': production_warnings,
         }
         order.append(route_id)
     return metadata, approvals, order
@@ -483,16 +503,32 @@ def parse_json_column(raw, route_id, label):
         raise InputError(f'{route_id}: draft {label} is invalid JSON: {exc}') from exc
 
 
-def validate_warnings(value, route_id):
-    require(isinstance(value, list), f'{route_id}: warnings_json must be an array')
+def warning_code(item):
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return item.get('code') or item.get('type')
+    return None
+
+
+def validate_warnings(value, route_id, label='warnings_json'):
+    require(isinstance(value, list), f'{route_id}: {label} must be an array')
     for item in value:
         if isinstance(item, str):
-            require(item.strip(), f'{route_id}: warning codes must be nonblank')
+            require(item.strip(), f'{route_id}: {label} codes must be nonblank')
         elif isinstance(item, dict):
-            code = item.get('code') or item.get('type')
-            require(isinstance(code, str) and code.strip(), f'{route_id}: warning object requires a stable code')
+            code = warning_code(item)
+            require(isinstance(code, str) and code.strip(), f'{route_id}: {label} object requires a stable code')
         else:
-            raise InputError(f'{route_id}: warnings must be stable code strings or objects')
+            raise InputError(f'{route_id}: {label} must contain stable code strings or objects')
+
+
+def validate_production_warnings(value, route_id):
+    validate_warnings(value, route_id, 'approval warnings')
+    internal = sorted({warning_code(item) for item in value if warning_code(item) in INTERNAL_REVIEW_WARNING_CODES})
+    require(not internal,
+            f'{route_id}: internal editorial review warnings cannot ship in production warnings: '
+            f'{", ".join(internal)}')
 
 
 def compact_profile(profile, route_id, vertical_datum):
@@ -627,6 +663,15 @@ def transform_candidate(raw, approval, approval_metadata, approval_input, draft,
     if expected_fingerprint:
         require(expected_fingerprint.lower() == fingerprint,
                 f'{route_id}: approval fingerprint {expected_fingerprint} does not match candidate {fingerprint}')
+    production_warnings = approval['warnings']
+    generation_codes = {warning_code(item) for item in warnings}
+    production_codes = {warning_code(item) for item in production_warnings}
+    carried_forward = [item for item in production_warnings if warning_code(item) in generation_codes]
+    cleared_internal = [item for item in warnings if warning_code(item) in INTERNAL_REVIEW_WARNING_CODES]
+    not_carried_forward = [
+        item for item in warnings
+        if warning_code(item) not in INTERNAL_REVIEW_WARNING_CODES and warning_code(item) not in production_codes
+    ]
 
     west = min(coordinate[0] for coordinate in geometry)
     south = min(coordinate[1] for coordinate in geometry)
@@ -635,21 +680,26 @@ def transform_candidate(raw, approval, approval_metadata, approval_input, draft,
     normalized = normalize_place(raw['name'])
     require(normalized, f'{route_id}: normalized route name is empty')
 
-    approval_provenance = {
+    approval_provenance = dict(approval_metadata)
+    approval_provenance.update(approval.get('provenance') or {})
+    approval_provenance.update({
         'input': display_path(approval_input['path']),
         'inputSha256': approval_input['sha256'],
         'candidateFingerprint': fingerprint,
         'candidateStatus': raw['status'],
         'candidateOrigin': display_path(draft['database']),
+        'generationWarnings': warnings,
         'acceptedCaveats': warnings,
+        'productionWarnings': production_warnings,
+        'carriedForwardWarnings': carried_forward,
+        'clearedWarnings': cleared_internal,
+        'notCarriedForwardWarnings': not_carried_forward,
         'dependencyEvidence': {
             'graph.sqlite': pack_context['preflight']['sources']['graph.sqlite']['sha256'],
             'elevation.sqlite': pack_context['preflight']['sources']['elevation.sqlite']['sha256'],
         },
         'packDependencies': approval_input['packDependencies'],
-    }
-    approval_provenance.update(approval_metadata)
-    approval_provenance.update(approval.get('provenance') or {})
+    })
 
     provenance = {
         'catalogStatus': 'approved',
@@ -682,7 +732,7 @@ def transform_candidate(raw, approval, approval_metadata, approval_input, draft,
         'routeRevision': approval['routeRevision'],
         'geometry': geometry,
         'profile': profile,
-        'warnings': warnings,
+        'warnings': production_warnings,
         'provenance': provenance,
     }
 
