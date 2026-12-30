@@ -119,7 +119,8 @@ Distance and elevation gain are supported filter metadata. Difficulty and area s
 Start route research and candidate generation with the existing builder:
 
 ```sh
-python3 data-pipeline/route_catalog/build_tahoe_routes.py build \
+python3 data-pipeline/route_catalog/build_tahoe_routes.py \
+  --pack <assembled-pack-directory> build \
   --recipes <validated-recipes.json> \
   --output <new-empty-output-directory>
 ```
