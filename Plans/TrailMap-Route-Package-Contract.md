@@ -143,6 +143,8 @@ python3 data-pipeline/route_catalog/publish_route_catalog.py \
   --output <new-empty-output-directory>
 ```
 
+The publisher refuses to ship fewer than 50 approved routes by default. A documented exception requires `--route-count-exception <explicit user-approved reason>`; do not use that escape hatch for normal region packs. `--minimum-routes` exists for contract/tests, not as a way to weaken the production rule.
+
 For packs whose geometry is generated from the pack OSM routing graph, use license `ODbL-1.0` and attribution `Map data © OpenStreetMap contributors; route itinerary evidence from managing agencies cited per route`. Do not copy commercial narrative text into the catalog; per-route evidence URLs and factual access caveats belong in provenance/warnings.
 
 The approval file may be a JSON array of route IDs or an object with `approvedRouteIds`, `approved`, or `routes`. Object entries support `id`, optional `routeRevision`, optional `candidateFingerprint`, optional provenance metadata, and optional `warnings`:

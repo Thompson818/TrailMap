@@ -954,6 +954,12 @@ def publish(args):
         for route_id in sorted(approval_order)
     ]
     require(routes, 'approval input did not select any publishable candidates')
+    require(type(args.minimum_routes) is int and args.minimum_routes > 0,
+            '--minimum-routes must be a positive integer')
+    if len(routes) < args.minimum_routes:
+        require(isinstance(args.route_count_exception, str) and args.route_count_exception.strip(),
+                f'only {len(routes)} routes were approved; production catalogs require at least '
+                f'{args.minimum_routes} unless --route-count-exception documents explicit approval')
 
     temporary = Path(tempfile.mkdtemp(prefix=output.name + '.tmp-', dir=output.parent))
     try:
@@ -1002,6 +1008,8 @@ def publish(args):
             'catalogSchemaVersion': 2,
             'rows': len(routes),
             'approvedCount': len(approval_order),
+            'minimumRoutes': args.minimum_routes,
+            'routeCountException': args.route_count_exception if len(routes) < args.minimum_routes else None,
             'rejectedCount': len(unshipped) + len(exceptions),
             'unshippedCandidateCount': len(unshipped),
             'unshippedRouteIds': unshipped,
@@ -1053,6 +1061,10 @@ def parser():
     result.add_argument('--attribution', required=True, help='route catalog attribution string')
     result.add_argument('--output', type=Path, required=True,
                         help='new output directory; must not already exist')
+    result.add_argument('--minimum-routes', type=int, default=50,
+                        help='minimum approved production route count; default 50')
+    result.add_argument('--route-count-exception',
+                        help='documented explicit approval required when fewer than --minimum-routes publish')
     return result
 
 

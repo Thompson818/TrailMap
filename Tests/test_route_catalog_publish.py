@@ -66,14 +66,17 @@ class PublishRouteCatalogTest(unittest.TestCase):
         path.write_text(json.dumps(payload))
         return path
 
-    def run_publisher(self, pack, drafts, approvals, output):
-        return subprocess.run(
-            [sys.executable, str(PUBLISHER),
-             '--draft-output', str(drafts), '--pack', str(pack),
-             '--region-id', 'synthetic-tahoe', '--catalog-revision', 'synthetic-routes-1',
-             '--approvals', str(approvals), '--license', 'ODbL-1.0',
-             '--attribution', 'Synthetic fixture data', '--output', str(output)],
-            text=True, capture_output=True, check=False)
+    def run_publisher(self, pack, drafts, approvals, output, include_count_exception=True):
+        command = [
+            sys.executable, str(PUBLISHER),
+            '--draft-output', str(drafts), '--pack', str(pack),
+            '--region-id', 'synthetic-tahoe', '--catalog-revision', 'synthetic-routes-1',
+            '--approvals', str(approvals), '--license', 'ODbL-1.0',
+            '--attribution', 'Synthetic fixture data', '--output', str(output),
+        ]
+        if include_count_exception:
+            command.extend(['--route-count-exception', 'synthetic publisher fixture'])
+        return subprocess.run(command, text=True, capture_output=True, check=False)
 
     def test_publish_writes_only_approved_schema_v2_and_validates(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -214,6 +217,22 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 assembler.inspect_routes_catalog(
                     output / 'routes.sqlite', 'synthetic-tahoe', 'coverage-revision',
                     pack / 'elevation.sqlite', pack / 'elevation.sqlite')
+
+    def test_fewer_than_50_routes_requires_documented_exception(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pack, drafts = self.make_draft(directory)
+            approvals = self.write_approvals(directory, {
+                'schemaVersion': 1,
+                'approver': 'test-operator',
+                'approvalProcess': 'synthetic publisher smoke approval',
+                'approvedAt': '2026-12-29T00:00:00Z',
+                'approvedRouteIds': [approved_entry('east-traverse')],
+            })
+            output = Path(directory) / 'published'
+            result = self.run_publisher(pack, drafts, approvals, output, include_count_exception=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('production catalogs require at least 50', result.stderr)
+            self.assertFalse(output.exists())
 
     def test_prepare_route_approvals_fingerprints_reviewed_candidates(self):
         with tempfile.TemporaryDirectory() as directory:
