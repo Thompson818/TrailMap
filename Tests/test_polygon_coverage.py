@@ -531,7 +531,7 @@ class EndToEndPolygonPackTests(unittest.TestCase):
             y = validator.y_of(0.005, z)
             _, tile_module = load_pmtiles_modules()
             write_pmtiles(pack / "synthetic-base.pmtiles", [(z, x, y, tiny_mvt("transportation"))],
-                          bounds, tile_module.TileType.MVT)
+                          (0.002, 0.002, 0.01, 0.01), tile_module.TileType.MVT)
             write_pmtiles(pack / "synthetic-contours.pmtiles", [(z, x, y, tiny_mvt("contour"))],
                           bounds, tile_module.TileType.MVT)
             write_pmtiles(pack / "synthetic-terrain.pmtiles", [(z, x, y, b"png-ish")],
@@ -600,6 +600,7 @@ class EndToEndPolygonPackTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "scripts/validate_coverage_parity.py"), "--pack-dir", str(pack)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("smaller extents are valid exact-clipped data indexes", result.stdout)
         self.assertIn("usable footprint: 2 polygon member(s)", result.stdout)
         self.assertIn("base interior transects", result.stdout)
         self.assertIn("terrain z13: all 1 tiles intersecting usable footprint present", result.stdout)

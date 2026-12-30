@@ -666,6 +666,7 @@ def check_vector_visible_feature_leakage(reader, footprint, envelope, label, fai
     scanned_tiles = 0
     scanned_features = 0
     leaking_tiles = []
+    leaking_tile_count = 0
     leaking_feature_count = 0
     exact_span_measurements = 0
     max_outside_span = 0.0
@@ -691,7 +692,17 @@ def check_vector_visible_feature_leakage(reader, footprint, envelope, label, fai
                 continue
             boundary.append((x, y))
         scan = outside + _spread_selection(boundary, max_boundary_tiles_per_zoom)
+        edge_margin = tile_width * 0.04
+        inner_w, inner_s = envelope[0] + edge_margin, envelope[1] + edge_margin
+        inner_e, inner_n = envelope[2] - edge_margin, envelope[3] - edge_margin
         for x, y in scan:
+            tw, ts, te, tn = tile_lonlat_bounds(z, x, y)
+            near_envelope_edge = not (tw >= inner_w and te <= inner_e and
+                                      ts >= inner_s and tn <= inner_n)
+            if stopped_early and not near_envelope_edge:
+                # Margin diagnostics are capped, but keep scanning envelope-edge
+                # tiles because material envelope crossings remain hard failures.
+                continue
             data = reader.get(z, x, y)
             if not data:
                 continue
@@ -738,21 +749,20 @@ def check_vector_visible_feature_leakage(reader, footprint, envelope, label, fai
                         envelope_leaking_features += 1
                         tile_envelope_leak = True
             if tile_leak:
-                leaking_tiles.append(tile_leak)
-                if len(leaking_tiles) >= leak_tile_limit:
+                leaking_tile_count += 1
+                if len(leaking_tiles) < leak_tile_limit:
+                    leaking_tiles.append(tile_leak)
+                else:
                     stopped_early = True
-                    break
             if tile_envelope_leak:
                 tile_name = f'{z}/{x}/{y}'
                 if tile_name not in envelope_leaking_tiles:
                     envelope_leaking_tiles.append(tile_name)
-        if stopped_early:
-            break
 
     if leaking_tiles:
         span_m = max_outside_span * 111320.0
         report.append(f'  {label} acquisition-margin vector geometry: {leaking_feature_count} feature(s) '
-                      f'outside the usable footprint in {len(leaking_tiles)}{"+" if stopped_early else ""} '
+                      f'outside the usable footprint in {leaking_tile_count}{"+" if stopped_early else ""} '
                       f'boundary/outside tiles; largest outside extent about {span_m:.0f} m '
                       f'({scanned_features} features in {scanned_tiles} tiles scanned; masked by clients; '
                       f'e.g. {", ".join(leaking_tiles[:4])})')
