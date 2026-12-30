@@ -51,7 +51,7 @@ PROFILE_SPACING_METERS = 25
 PROFILE_VERSION = 1
 COORDINATE_DIGITS = 6
 ALLOWED_CANDIDATE_STATUSES = {'candidate-review-required', 'approved'}
-INTERNAL_REVIEW_WARNING_CODES = {'alignment-access-review'}
+INTERNAL_REVIEW_WARNING_CODES = {'alignment-access-review', 'loop-reuses-edges'}
 REQUIRED_META_KEYS = (
     'schemaVersion', 'regionID', 'catalogRevision', 'compatibleMapRevision',
     'generatedAt', 'producer', 'license', 'attribution', 'profileAlgorithm',
