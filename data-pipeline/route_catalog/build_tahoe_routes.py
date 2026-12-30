@@ -187,6 +187,52 @@ class SQLiteElevationSampler:
         return result
 
 
+def coverage_footprint(coverage):
+    """Return (prepared usable footprint geometry, report) from coverage.json."""
+    payload = coverage.get('footprint')
+    if payload is None:
+        return None, None
+    try:
+        from shapely import make_valid
+        from shapely.geometry import shape
+    except ImportError as exc:
+        raise InputError('coverage footprint validation requires shapely') from exc
+    if not isinstance(payload, dict) or payload.get('type') not in ('Polygon', 'MultiPolygon'):
+        raise InputError('coverage.json footprint must be a Polygon or MultiPolygon when present')
+    try:
+        geometry = shape(payload)
+    except Exception as exc:
+        raise InputError(f'coverage.json footprint is invalid GeoJSON geometry: {exc}') from exc
+    if geometry.is_empty:
+        raise InputError('coverage.json footprint is empty')
+    if not geometry.is_valid:
+        geometry = make_valid(geometry)
+    if geometry.geom_type not in ('Polygon', 'MultiPolygon') or geometry.is_empty:
+        raise InputError('coverage.json footprint does not validate as polygonal coverage')
+
+    def exterior_vertex_count(geom):
+        if geom.geom_type == 'Polygon':
+            return len(geom.exterior.coords) + sum(len(ring.coords) for ring in geom.interiors)
+        return sum(exterior_vertex_count(part) for part in geom.geoms)
+
+    return geometry, {
+        'type': payload.get('type'),
+        'validatedGeometryType': geometry.geom_type,
+        'areaSquareDegrees': geometry.area,
+        'vertexCount': exterior_vertex_count(geometry),
+    }
+
+
+def public_preflight_report(preflight):
+    """Remove in-memory geometry/objects before JSON output or draft provenance."""
+    if isinstance(preflight, dict):
+        return {key: public_preflight_report(value) for key, value in preflight.items()
+                if not key.startswith('_')}
+    if isinstance(preflight, list):
+        return [public_preflight_report(value) for value in preflight]
+    return preflight
+
+
 def inspect_pack(pack):
     pack = Path(pack).resolve()
     if not pack.is_dir():
@@ -274,8 +320,12 @@ def inspect_pack(pack):
     if not (effective[0] <= effective[2] and effective[1] <= effective[3]):
         raise InputError('coverage, graph, and elevation pixel-center bounds do not intersect')
 
+    footprint, footprint_report = coverage_footprint(coverage)
+
     return {
         'effectiveBounds': effective,
+        '_footprintGeometry': footprint,
+        'footprint': footprint_report,
         'region': {
             'id': coverage.get('regionID') or graph_meta.get('regionID'),
             'coverageRevision': coverage.get('revision'),
@@ -421,11 +471,16 @@ def route_geometry(network, paths):
     return geometry, edge_ids, nodes
 
 
-def generate_candidate(route, network, sampler, effective_bounds):
+def generate_candidate(route, network, sampler, effective_bounds, usable_footprint=None):
     for anchor in route['anchors']:
         if not in_bounds(anchor['coordinates'], effective_bounds):
             raise RouteFailure('anchor-outside-effective-bounds',
                                f"anchor {anchor['label']!r} is outside the effective pack/graph/DEM bounds")
+        if usable_footprint is not None:
+            from shapely.geometry import Point
+            if not usable_footprint.covers(Point(anchor['coordinates'])):
+                raise RouteFailure('anchor-outside-usable-footprint',
+                                   f"anchor {anchor['label']!r} is outside the pack's usable footprint")
     try:
         snaps = [network.snap(a['coordinates'], max_meters=SNAP_METERS) for a in route['anchors']]
     except NoPathError as exc:
@@ -470,6 +525,11 @@ def generate_candidate(route, network, sampler, effective_bounds):
         if not in_bounds(coordinate, effective_bounds):
             raise RouteFailure('geometry-outside-effective-bounds',
                                'generated route geometry crosses outside the effective pack/graph/DEM bounds')
+    if usable_footprint is not None:
+        from shapely.geometry import LineString
+        if not usable_footprint.covers(LineString(geometry)):
+            raise RouteFailure('geometry-outside-usable-footprint',
+                               'generated route geometry crosses outside the pack usable footprint')
 
     profile = profile_line(geometry, sampler)
     if profile['missingSamples'] or profile['gainMeters'] is None or profile['lossMeters'] is None:
@@ -546,7 +606,8 @@ def write_build_outputs(output, preflight, routes, candidates, exceptions):
             warnings_json TEXT NOT NULL
         )''')
         db.execute('CREATE INDEX routes_name ON routes(name COLLATE NOCASE)')
-        db.execute('INSERT INTO meta(key,value) VALUES(?,?)', ('pack', compact_json(preflight)))
+        db.execute('INSERT INTO meta(key,value) VALUES(?,?)',
+                   ('pack', compact_json(public_preflight_report(preflight))))
         by_id = {route['id']: route for route in routes}
         for candidate in candidates:
             route = by_id[candidate['routeId']]
@@ -564,7 +625,7 @@ def write_build_outputs(output, preflight, routes, candidates, exceptions):
         'warnings': candidate['warnings'],
     } for candidate in candidates]
     review = {
-        'pack': preflight,
+        'pack': public_preflight_report(preflight),
         'routes': review_routes,
         'exceptions': exceptions,
     }
@@ -588,7 +649,7 @@ def load_recipe_file(path):
 
 
 def command_preflight(args):
-    report = inspect_pack(args.pack)
+    report = public_preflight_report(inspect_pack(args.pack))
     print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False))
     return 0
 
@@ -628,7 +689,9 @@ def command_build(args):
         sampler = SQLiteElevationSampler(elevation_db)
         for route in sorted(routes, key=lambda item: item['id']):
             try:
-                candidates.append(generate_candidate(route, network, sampler, preflight['effectiveBounds']))
+                candidates.append(generate_candidate(
+                    route, network, sampler, preflight['effectiveBounds'],
+                    usable_footprint=preflight.get('_footprintGeometry')))
             except RouteFailure as exc:
                 exceptions.append({'routeId': route['id'], 'code': exc.code, 'message': exc.message})
 

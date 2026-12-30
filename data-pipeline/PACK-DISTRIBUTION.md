@@ -85,7 +85,24 @@ and preserves an already recorded source pin.
 
 Publish immutable `.trailmappack` archives as Release assets, not normal Git
 blobs. Publish the catalog last, after downloading each asset anonymously and
-verifying its byte count and digest. Before publication:
+verifying its byte count and digest. Use the release helper for one pack at a
+time:
+
+```sh
+GH_TOKEN=<release-capable-token> python3 data-pipeline/publish_region_pack_release.py \
+  --pack-file data-pipeline/build/<region>/<region>.trailmappack \
+  --region-id <region> \
+  --release-tag <immutable-release-tag> \
+  --catalog-repo /path/to/trailmap-region-packs \
+  --replaces <prior-revision>
+```
+
+The helper validates the archive and manifest, creates the release when needed,
+refuses to overwrite a different asset under the same immutable name, uploads
+the archive, anonymously re-downloads it to verify exact bytes and SHA-256, and
+updates only the local catalog file. Review, commit, and push the catalog as a
+separate final step after every asset in the batch has passed verification.
+Pass `--dry-run` first when checking a new pack or tag. Before publication:
 
 - Apply the [OSM credit and license](https://www.openstreetmap.org/copyright)
   and follow ODbL source/derivative data obligations; retain reproducible
