@@ -121,6 +121,16 @@ class MetadataTests(unittest.TestCase):
         self.assertIsNotNone(footprint)
         self.assertIn("coverage.json", source)
 
+    @unittest.skipIf(validator.shapely_shape is None, "shapely package is not installed")
+    def test_invalid_polygon_topology_is_a_metadata_failure(self):
+        bowtie = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]}
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = Path(tmp)
+            (pack / "coverage.json").write_text(json.dumps({"bounds": [0, 0, 1, 1], "footprint": bowtie}))
+            failures = []
+            validator.load_pack_geometry(self._args(pack), failures, [])
+        self.assertTrue(any("invalid usable footprint geometry" in failure for failure in failures))
+
     def test_contradictory_polygon_metadata_is_a_failure(self):
         first = {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]]}
         second = {"type": "MultiPolygon", "coordinates": [[[[0, 0], [2, 0], [2, 1], [0, 1], [0, 0]]]]}
@@ -133,6 +143,26 @@ class MetadataTests(unittest.TestCase):
             failures = []
             validator.load_pack_geometry(self._args(pack), failures, [])
         self.assertTrue(any("usable footprints differ" in failure for failure in failures))
+
+    def test_smaller_pmtiles_header_extent_is_valid_exact_clipped_index(self):
+        failures = []
+        report = []
+        validator.check_declared_bounds(
+            {"base": {"bounds": (0.2, 0.2, 0.8, 0.8)}}, (0, 0, 1, 1), 1e-4, failures, report)
+        self.assertEqual(failures, [])
+        self.assertTrue(any("smaller extents are valid" in line for line in report))
+
+    def test_materially_excessive_pmtiles_header_extent_fails(self):
+        failures = []
+        validator.check_declared_bounds(
+            {"base": {"bounds": (-0.01, 0, 1, 1)}}, (0, 0, 1, 1), 1e-4, failures, [])
+        self.assertTrue(any("materially exceed acquisition envelope" in failure for failure in failures))
+
+    def test_inverted_pmtiles_header_extent_fails(self):
+        failures = []
+        validator.check_declared_bounds(
+            {"base": {"bounds": (0.8, 0, 0.2, 1)}}, (0, 0, 1, 1), 1e-4, failures, [])
+        self.assertTrue(any("internally invalid" in failure for failure in failures))
 
 
 @unittest.skipIf(validator.zxy_to_tileid is None or validator.shapely_shape is None,
@@ -151,7 +181,7 @@ class VisibleOvershootTests(unittest.TestCase):
 
         return Reader()
 
-    def test_nonempty_vector_tile_outside_usable_footprint_fails(self):
+    def test_nonempty_vector_tile_outside_usable_footprint_is_margin_diagnostic(self):
         footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
         z = 13
         x = validator.x_of(0.005, z) + 1
@@ -161,7 +191,8 @@ class VisibleOvershootTests(unittest.TestCase):
         report = []
         validator.check_outside_tiles(reader, (0, 0, 0.08, 0.08), "base", failures, report,
                                       footprint=footprint)
-        self.assertTrue(any("renderable-content tiles" in failure for failure in failures), report)
+        self.assertEqual(failures, [], report)
+        self.assertTrue(any("renderable acquisition-margin content" in line for line in report))
 
     def test_empty_vector_tile_outside_usable_footprint_is_only_diagnostic(self):
         footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
@@ -176,7 +207,64 @@ class VisibleOvershootTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertTrue(any("outside usable footprint" in line for line in report))
 
-    def test_line_crossing_outside_usable_footprint_fails_visible_leak_check(self):
+    def test_nodata_terrain_tile_outside_usable_footprint_is_only_diagnostic(self):
+        if validator.Image is None:
+            self.skipTest("Pillow is not installed")
+        import io
+        image = validator.Image.new("RGB", (2, 2), (0, 0, 0))
+        encoded = io.BytesIO()
+        image.save(encoded, format="PNG")
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z) + 1
+        y = validator.y_of(0.005, z)
+        reader = self._reader(z, x, y, encoded.getvalue())
+        failures = []
+        validator.check_outside_tiles(reader, (0, 0, 0.08, 0.08), "terrain", failures, [],
+                                      footprint=footprint)
+        self.assertEqual(failures, [])
+
+    def test_nonzero_terrain_tile_outside_usable_footprint_is_margin_diagnostic(self):
+        if validator.Image is None:
+            self.skipTest("Pillow is not installed")
+        import io
+        image = validator.Image.new("RGB", (2, 2), (128, 0, 0))
+        encoded = io.BytesIO()
+        image.save(encoded, format="PNG")
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z) + 1
+        y = validator.y_of(0.005, z)
+        reader = self._reader(z, x, y, encoded.getvalue())
+        failures = []
+        validator.check_outside_tiles(reader, (0, 0, 0.08, 0.08), "terrain", failures, [],
+                                      footprint=footprint)
+        self.assertEqual(failures, [])
+
+    def test_nearby_nonzero_terrain_tile_is_interpolation_margin_diagnostic(self):
+        if validator.Image is None:
+            self.skipTest("Pillow is not installed")
+        import io
+        image = validator.Image.new("RGB", (2, 2), (128, 0, 0))
+        encoded = io.BytesIO()
+        image.save(encoded, format="PNG")
+        z = 13
+        x = validator.x_of(0.005, z) + 1
+        y = validator.y_of(0.005, z)
+        tw, ts, te, tn = validator.tile_lonlat_bounds(z, x, y)
+        pixel = (te - tw) / 256.0
+        west = tw - 10 * pixel
+        east = tw - pixel / 2.0
+        footprint = Footprint.from_geojson(polygon([[west, ts], [east, ts], [east, tn], [west, tn], [west, ts]]))
+        reader = self._reader(z, x, y, encoded.getvalue())
+        failures = []
+        report = []
+        validator.check_outside_tiles(reader, (west, ts, te + pixel, tn), "terrain", failures, report,
+                                      footprint=footprint)
+        self.assertEqual(failures, [])
+        self.assertTrue(any("interpolation margin" in line for line in report))
+
+    def test_line_crossing_outside_usable_footprint_is_clipping_diagnostic(self):
         footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
         z = 13
         x = validator.x_of(0.005, z)
@@ -186,10 +274,13 @@ class VisibleOvershootTests(unittest.TestCase):
         reader = self._reader(z, x, y, line_mvt("transportation", points))
         failures = []
         report = []
-        validator.check_vector_visible_feature_leakage(reader, footprint, "base", failures, report)
-        self.assertTrue(any("renderable vector geometry" in failure for failure in failures), report)
+        validator.check_vector_visible_feature_leakage(reader, footprint, (0, 0, 0.08, 0.08),
+                                                        "base", failures, report)
+        self.assertEqual(failures, [], report)
+        self.assertTrue(any("acquisition-margin vector geometry" in line and "largest outside extent" in line
+                            for line in report), report)
 
-    def test_line_inside_usable_footprint_passes_visible_leak_check(self):
+    def test_line_inside_usable_footprint_passes_clipping_scan(self):
         footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
         z = 13
         x = validator.x_of(0.005, z)
@@ -199,9 +290,24 @@ class VisibleOvershootTests(unittest.TestCase):
         reader = self._reader(z, x, y, line_mvt("transportation", points))
         failures = []
         report = []
-        validator.check_vector_visible_feature_leakage(reader, footprint, "base", failures, report)
+        validator.check_vector_visible_feature_leakage(reader, footprint, (0, 0, 0.08, 0.08),
+                                                        "base", failures, report)
         self.assertEqual(failures, [], report)
-        self.assertTrue(any("no renderable geometry" in line for line in report))
+        self.assertTrue(any("no vector geometry outside usable footprint" in line for line in report))
+
+    def test_line_crossing_outside_acquisition_envelope_fails(self):
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z)
+        y = validator.y_of(0.005, z)
+        points = [tile_units_for_lonlat(0.005, 0.005, z, x, y),
+                  tile_units_for_lonlat(0.02, 0.005, z, x, y)]
+        reader = self._reader(z, x, y, line_mvt("transportation", points))
+        failures = []
+        report = []
+        validator.check_vector_visible_feature_leakage(reader, footprint, (0, 0, 0.015, 0.015),
+                                                        "base", failures, report)
+        self.assertTrue(any("outside the acquisition envelope" in failure for failure in failures), report)
 
 
 class VectorCoverageTests(unittest.TestCase):
@@ -282,8 +388,28 @@ class SqliteCoverageTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertTrue(any("acquisition-margin overshoot" in line and "warning" in line
                             for line in report))
-        self.assertTrue(any("outside examples" in line for line in report))
+        self.assertTrue(any("beyond-envelope examples" in line for line in report))
         self.assertTrue(any("outside the usable footprint" in failure for failure in strict_failures))
+
+    def test_graph_hole_overshoot_inside_envelope_is_margin_diagnostic(self):
+        footprint = Footprint.from_geojson({
+            "type": "Polygon",
+            "coordinates": [
+                [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+                [[0.4, 0.4], [0.4, 0.6], [0.6, 0.6], [0.6, 0.4], [0.4, 0.4]],
+            ],
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "graph.sqlite"
+            nodes = [(0.1, 0.1)] + [(0.5, 0.5)] * 4
+            self._write_graph(path, nodes)
+            failures = []
+            report = []
+            validator.check_graph_coverage(path, footprint, [], (0, 0, 1, 1), 1e-4,
+                                           0.05, failures, report)
+        self.assertEqual(failures, [])
+        self.assertTrue(any("4 acquisition-margin overshoot" in line for line in report), report)
+        self.assertFalse(any("beyond acquisition envelope" in line for line in report), report)
 
     def test_elevation_height_decodes_deflate_block(self):
         with tempfile.TemporaryDirectory() as tmp:

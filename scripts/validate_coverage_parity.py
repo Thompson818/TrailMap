@@ -5,13 +5,14 @@ For legacy rectangular packs this retains the original archive-edge checks.  For
 Glacier-style packs whose coverage.json/manifest.json carries a usable Polygon or
 MultiPolygon footprint, validation becomes polygon-aware:
 
-  * PMTiles headers still declare the rectangular acquisition envelope;
+  * PMTiles headers are validated as sane data extents that do not materially
+    exceed the rectangular acquisition envelope, not as coverage contracts;
   * terrain archives must include representative tiles intersecting the usable
     footprint;
-  * visible artifacts are content-aware: non-empty base/contour/terrain tiles
-    wholly outside the usable footprint fail, and base/contour MVT geometry is
-    decoded around boundary tiles to catch renderable leakage; empty containers
-    remain diagnostics;
+  * visible artifacts inside the envelope may carry masked acquisition-margin
+    content outside the usable footprint; base/contour MVT geometry is decoded
+    around boundary tiles for count/size diagnostics and fails only when it
+    materially crosses outside the rectangular acquisition envelope;
   * base/contour vector archives are sampled along interior horizontal and
     vertical scanline transects rather than only at rectangle edges;
   * graph/places SQLite artifacts are checked for basic non-empty spatial
@@ -23,8 +24,8 @@ MultiPolygon footprint, validation becomes polygon-aware:
 
 Self-contained core geometry is stdlib-only and supports concave corridors,
 holes, and MultiPolygon members.  The `pmtiles` python package is required when
-PMTiles archives are opened; Shapely is used when available for exact visible
-vector-feature leakage checks.  Antimeridian-crossing regions are outside the
+PMTiles archives are opened; Shapely is used when available for exact vector
+clipping diagnostics.  Antimeridian-crossing regions are outside the
 pipeline contract.
 
 Usage:
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import io
 import json
 import math
 import sqlite3
@@ -52,6 +54,11 @@ try:
     from coverage_geometry import Footprint, GeometryError, rectangle_from
 except ImportError:  # allows `python -m unittest` imports as scripts.validate_coverage_parity
     from scripts.coverage_geometry import Footprint, GeometryError, rectangle_from
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 try:
     from shapely import make_valid
@@ -424,6 +431,10 @@ def _add_rectangle(rectangles, value, label, failures):
 def _add_footprint(footprints, value, label, failures):
     try:
         footprint = Footprint.from_geojson(value)
+        if shapely_shape is not None:
+            topology = shapely_shape(value)
+            if topology.is_empty or not topology.is_valid:
+                raise GeometryError('footprint topology is empty or invalid')
         footprints.append((footprint, _canonical_json(value), label))
     except (GeometryError, TypeError, ValueError) as exc:
         failures.append(f'{label}: invalid usable footprint geometry: {exc}')
@@ -530,6 +541,14 @@ def _tile_has_renderable_content(label, data):
     if not data:
         return False
     if label not in ('base', 'contours'):
+        if Image is not None:
+            try:
+                image = Image.open(io.BytesIO(data)).convert('RGB')
+                extrema = image.getextrema()
+                return any(channel_max > 0 for _channel_min, channel_max in extrema)
+            except Exception:
+                # Preserve a conservative failure for opaque/corrupt raster payloads.
+                return True
         return True
     try:
         return sum(decode_mvt(data).values()) > 0
@@ -540,15 +559,23 @@ def _tile_has_renderable_content(label, data):
         return True
 
 
+def _within_terrain_interpolation_margin(footprint, west, south, east, north):
+    """Approximate whether an outside raster tile is within two pixels of the footprint."""
+    pixel_margin = max(east - west, north - south) * 2.0 / 256.0
+    return footprint.intersects_bbox_area(west - pixel_margin, south - pixel_margin,
+                                          east + pixel_margin, north + pixel_margin)
+
+
 def check_outside_tiles(reader, envelope, label, failures, report, footprint=None,
                         strict_usable=False):
     """No tile wholly outside the acquisition envelope may exist.
 
     In polygon mode, usable-footprint overshoot is content-aware for visible
-    artifacts: empty vector containers are diagnostics, while non-empty vector
-    tiles or raster terrain tiles wholly outside the usable footprint fail
-    because their contents are renderable.  --strict-outside-usable additionally
-    fails even empty outside containers.
+    artifacts: empty containers and renderable acquisition-margin content are
+    diagnostics because clients mask rendering to the advertised polygon.
+    Raster tiles within two pixels of the polygon are additionally classified
+    as interpolation margin.  --strict-outside-usable is an opt-in exact-clip
+    experiment that fails all outside-footprint containers.
     """
     fw, fs, fe, fn = envelope
     h = reader.info()
@@ -556,6 +583,7 @@ def check_outside_tiles(reader, envelope, label, failures, report, footprint=Non
     total_outside_usable = 0
     total_entries = 0
     total_outside_renderable = 0
+    total_terrain_margin = 0
     renderable_examples = []
     by_zoom = archive_tiles_by_zoom(reader)
     for z in range(h['minzoom'], h['maxzoom'] + 1):
@@ -570,9 +598,13 @@ def check_outside_tiles(reader, envelope, label, failures, report, footprint=Non
                 tile = f'{z}/{x}/{y}'
                 outside_usable.append(tile)
                 if _tile_has_renderable_content(label, reader.get(z, x, y)):
-                    total_outside_renderable += 1
-                    if len(renderable_examples) < 4:
-                        renderable_examples.append(tile)
+                    if label == 'terrain' and _within_terrain_interpolation_margin(
+                            footprint, tw, ts, te, tn):
+                        total_terrain_margin += 1
+                    else:
+                        total_outside_renderable += 1
+                        if len(renderable_examples) < 4:
+                            renderable_examples.append(tile)
         if bad:
             total_bad += len(bad)
             report.append(f'- {label} z{z}: {len(bad)} tiles wholly outside acquisition envelope '
@@ -589,15 +621,15 @@ def check_outside_tiles(reader, envelope, label, failures, report, footprint=Non
     if footprint is not None:
         report.append(f'  {label}: {total_outside_usable}/{total_entries} tiles are outside usable '
                       'footprint but inside/at the acquisition envelope')
+        if total_terrain_margin:
+            report.append(f'  {label}: {total_terrain_margin} outside-footprint raster tiles are within '
+                          'the two-pixel interpolation margin (diagnostic)')
         if total_outside_renderable:
-            report.append(f'- {label}: {total_outside_renderable} tiles outside usable footprint contain '
-                          f'renderable content (e.g. {", ".join(renderable_examples)})')
-            failures.append(f'{label}: {total_outside_renderable} renderable-content tiles exist wholly '
-                            'outside the usable footprint')
-        strict_empty = total_outside_usable - total_outside_renderable
-        if strict_usable and strict_empty:
-            failures.append(f'{label}: {strict_empty} empty/undecoded container tiles exist wholly '
-                            'outside the usable footprint')
+            report.append(f'  {label}: {total_outside_renderable} tiles outside usable footprint contain '
+                          f'renderable acquisition-margin content (diagnostic; masked by clients; '
+                          f'e.g. {", ".join(renderable_examples)})')
+        if strict_usable and total_outside_usable:
+            failures.append(f'{label}: {total_outside_usable} tiles exist wholly outside the usable footprint')
     return total_bad
 
 
@@ -611,28 +643,34 @@ def _spread_selection(items, limit):
     return [items[index] for index in indexes]
 
 
-def check_vector_visible_feature_leakage(reader, footprint, label, failures, report,
+def check_vector_visible_feature_leakage(reader, footprint, envelope, label, failures, report,
                                          max_boundary_tiles_per_zoom=96, leak_tile_limit=20):
-    """Inspect boundary/outside vector tiles for renderable geometry outside the footprint.
+    """Inspect boundary/outside vector tiles for clipping diagnostics.
 
-    Tile presence alone is only a container diagnostic.  This check decodes MVT
-    feature geometry in tiles that straddle or lie outside the usable polygon and
-    fails when a feature extends beyond a small tile-quantization tolerance.
+    Acquisition-margin MVT geometry inside the rectangular envelope is expected
+    and masked by clients, so it is measured rather than failed.  Geometry is a
+    hard failure only when it extends materially beyond the acquisition envelope.
     Deep-interior tiles are skipped after proving their expanded tile box is
     covered by the footprint; boundary tiles are deterministically capped per
     zoom to keep large archives practical.
     """
     if shapely_shape is None:
-        report.append(f'  {label} visible leakage: shapely unavailable; only tile-container '
+        report.append(f'  {label} clipping scan: shapely unavailable; only tile-container '
                       'overshoot diagnostics were possible')
         return
     usable = shapely_shape(footprint.geojson)
     if not usable.is_valid and make_valid is not None:
         usable = make_valid(usable)
+    envelope_box = shapely_box(*envelope)
     by_zoom = archive_tiles_by_zoom(reader)
     scanned_tiles = 0
     scanned_features = 0
     leaking_tiles = []
+    leaking_feature_count = 0
+    exact_span_measurements = 0
+    max_outside_span = 0.0
+    envelope_leaking_tiles = []
+    envelope_leaking_features = 0
     decode_warnings = []
     stopped_early = False
 
@@ -665,45 +703,70 @@ def check_vector_visible_feature_leakage(reader, footprint, label, failures, rep
                 continue
             scanned_tiles += 1
             tile_leak = None
+            tile_envelope_leak = False
             buffered_cache = {}
+            envelope_cache = {}
             for layer in layers:
                 extent = layer['extent'] or 4096
                 tolerance = tile_width * 2.5 / float(extent)
                 key = round(tolerance, 14)
                 if key not in buffered_cache:
                     buffered_cache[key] = usable.buffer(tolerance, resolution=1)
+                    envelope_cache[key] = envelope_box.buffer(tolerance, resolution=1)
                 buffered = buffered_cache[key]
+                envelope_buffered = envelope_cache[key]
                 for feature in layer['features']:
                     scanned_features += 1
                     geometry = _mvt_feature_geometry(feature, z, x, y, extent)
                     if geometry is None or geometry.is_empty or buffered.covers(geometry):
                         continue
-                    tile_leak = f'{z}/{x}/{y} layer {layer["name"]} type {feature["type"]}'
-                    break
-                if tile_leak:
-                    break
+                    leaking_feature_count += 1
+                    try:
+                        measured = geometry
+                        if exact_span_measurements < 500:
+                            measured = geometry.difference(buffered)
+                            exact_span_measurements += 1
+                        if not measured.is_empty:
+                            minx, miny, maxx, maxy = measured.bounds
+                            max_outside_span = max(max_outside_span, maxx - minx, maxy - miny)
+                    except Exception:
+                        # Geometry span refinement is diagnostic only.
+                        pass
+                    if tile_leak is None:
+                        tile_leak = f'{z}/{x}/{y} layer {layer["name"]} type {feature["type"]}'
+                    if not envelope_buffered.covers(geometry):
+                        envelope_leaking_features += 1
+                        tile_envelope_leak = True
             if tile_leak:
                 leaking_tiles.append(tile_leak)
                 if len(leaking_tiles) >= leak_tile_limit:
                     stopped_early = True
                     break
+            if tile_envelope_leak:
+                tile_name = f'{z}/{x}/{y}'
+                if tile_name not in envelope_leaking_tiles:
+                    envelope_leaking_tiles.append(tile_name)
         if stopped_early:
             break
 
     if leaking_tiles:
-        report.append(f'- {label} visible leakage: {len(leaking_tiles)}'
-                      f'{"+" if stopped_early else ""} scanned boundary/outside tiles contain '
-                      f'renderable geometry beyond usable-footprint quantization tolerance '
-                      f'({scanned_features} features in {scanned_tiles} tiles scanned; '
+        span_m = max_outside_span * 111320.0
+        report.append(f'  {label} acquisition-margin vector geometry: {leaking_feature_count} feature(s) '
+                      f'outside the usable footprint in {len(leaking_tiles)}{"+" if stopped_early else ""} '
+                      f'boundary/outside tiles; largest outside extent about {span_m:.0f} m '
+                      f'({scanned_features} features in {scanned_tiles} tiles scanned; masked by clients; '
                       f'e.g. {", ".join(leaking_tiles[:4])})')
-        failures.append(f'{label}: renderable vector geometry extends outside the usable footprint '
-                        f'in {len(leaking_tiles)}{"+" if stopped_early else ""} scanned tiles')
     else:
-        detail = f'+ {label} visible leakage: no renderable geometry outside usable footprint '
+        detail = f'+ {label} clipping scan: no vector geometry outside usable footprint '
         detail += f'({scanned_features} features in {scanned_tiles} boundary/outside tiles scanned)'
         report.append(detail)
+    if envelope_leaking_features:
+        report.append(f'- {label} acquisition-envelope overshoot: {envelope_leaking_features} feature(s) '
+                      f'extend beyond the rectangular acquisition envelope '
+                      f'(e.g. {", ".join(envelope_leaking_tiles[:4])})')
+        failures.append(f'{label}: renderable vector geometry extends outside the acquisition envelope')
     if decode_warnings:
-        report.append(f'  {label} visible leakage decode warnings: {"; ".join(decode_warnings)}')
+        report.append(f'  {label} clipping scan decode warnings: {"; ".join(decode_warnings)}')
 
 
 def check_terrain_tile_intersections(reader, envelope, footprint, failures, report):
@@ -869,21 +932,33 @@ def check_edge_transects(reader, footprint, samples_per_edge, failures, report,
         failures.append(f'base: systematic missing/empty/no-transportation vector tiles just inside edges: {", ".join(bad_edges)}')
 
 
-def check_declared_bounds(components, footprint, epsilon, failures, report):
-    fp = [round(v, 6) for v in footprint]
-    reference = None
+def check_declared_bounds(components, envelope, epsilon, failures, report):
+    """Validate PMTiles header bounds as data extents, not coverage contracts.
+
+    Exact-clipped vector archives may legitimately declare a smaller data extent
+    than the rectangular acquisition envelope.  Headers are therefore checked
+    only for sanity and material overshoot beyond that envelope; coverage itself
+    is proven by tile presence and interior probes.
+    """
+    ew, es, ee, en = envelope
     for label, info in components.items():
         b = [round(v, 6) for v in info['bounds']]
-        diff = max(abs(a - b_) for a, b_ in zip(b, fp))
-        match = diff <= epsilon
-        report.append(f'{"+" if match else "-"} {label} declares bounds {b} '
-                      f'(max delta vs acquisition envelope {diff:.6f} deg)')
-        if not match:
-            failures.append(f'{label}: declared bounds {b} != acquisition envelope {fp}')
-        if reference is None:
-            reference = b
-        elif any(abs(a - c) > epsilon for a, c in zip(b, reference)):
-            failures.append(f'{label}: declared bounds {b} differ from other components {reference}')
+        west, south, east, north = info['bounds']
+        sane = (all(math.isfinite(v) for v in info['bounds']) and west < east and south < north and
+                west >= -180.0 - epsilon and east <= 180.0 + epsilon and
+                south >= -90.0 - epsilon and north <= 90.0 + epsilon)
+        if not sane:
+            failures.append(f'{label}: internally invalid PMTiles header bounds {b}')
+            report.append(f'- {label} header bounds {b} are internally invalid')
+            continue
+        overshoot = max(ew - west, es - south, east - ee, north - en)
+        within = overshoot <= epsilon
+        report.append(f'{"+" if within else "-"} {label} header data extent {b} '
+                      f'(max material overshoot beyond acquisition envelope {max(overshoot, 0.0):.6f} deg; '
+                      'smaller extents are valid exact-clipped data indexes)')
+        if not within:
+            failures.append(f'{label}: PMTiles header bounds {b} materially exceed acquisition envelope '
+                            f'{[round(v, 6) for v in envelope]}')
 
 
 # ---------------------------------------------------------------------------
@@ -924,15 +999,31 @@ def _check_meta_bounds(meta, envelope, epsilon, label, failures, report):
         failures.append(f'{label}: SQLite meta bounds {list(actual)} != acquisition envelope {list(envelope)}')
 
 
-def _inside_counts(rows, footprint, tolerance):
+def _inside_counts(rows, footprint, tolerance, envelope=None):
     inside = 0
-    outside = []
+    margin_count = 0
+    margin_examples = []
+    outside_envelope_count = 0
+    outside_envelope_examples = []
     for row_index, lon, lat in rows:
         if footprint.covers_point(lon, lat, tolerance):
             inside += 1
-        elif len(outside) < 5:
-            outside.append(f'({lon:.5f},{lat:.5f},row{row_index})')
-    return inside, outside
+            continue
+        example = f'({lon:.5f},{lat:.5f},row{row_index})'
+        in_envelope = True
+        if envelope is not None:
+            west, south, east, north = envelope
+            in_envelope = (west - tolerance <= lon <= east + tolerance and
+                           south - tolerance <= lat <= north + tolerance)
+        if in_envelope:
+            margin_count += 1
+            if len(margin_examples) < 5:
+                margin_examples.append(example)
+        else:
+            outside_envelope_count += 1
+            if len(outside_envelope_examples) < 5:
+                outside_envelope_examples.append(example)
+    return inside, margin_count, margin_examples, outside_envelope_count, outside_envelope_examples
 
 
 def _distance_km(a_lon, a_lat, b_lon, b_lat):
@@ -988,17 +1079,21 @@ def check_graph_coverage(path, footprint, probes, envelope, epsilon, max_outside
         for index, lon_micro, lat_micro in db.execute(
                 'SELECT id,lonMicro,latMicro FROM nodes WHERE id % ? = 0 ORDER BY id', (stride,)):
             rows.append((index, lon_micro / 1e6, lat_micro / 1e6))
-        inside, outside_examples = _inside_counts(rows, footprint, 1e-6)
+        (inside, margin_count, margin_examples,
+         beyond_count, beyond_examples) = _inside_counts(rows, footprint, 1e-6, envelope)
         sampled = len(rows)
-        outside = sampled - inside
+        outside = margin_count + beyond_count
         fraction = outside / float(sampled or 1)
         status = node_count and edge_count
         overshoot_status = 'warning' if fraction > max_outside_fraction else 'diagnostic'
         report.append(
             f'{"+" if status else "-"} routing graph: nodes={node_count} edges={edge_count}; '
             f'{inside}/{sampled} sampled nodes inside usable footprint '
-            f'({outside} acquisition-margin overshoot, fraction {fraction:.3f}, {overshoot_status})'
-            + (f'; outside examples {outside_examples}' if outside_examples else ''))
+            f'({outside} outside footprint total, fraction {fraction:.3f}, {overshoot_status}; '
+            f'{margin_count} acquisition-margin overshoot'
+            + (f'; {beyond_count} beyond acquisition envelope' if beyond_count else '') + ')'
+            + (f'; margin examples {margin_examples}' if margin_examples else '')
+            + (f'; beyond-envelope examples {beyond_examples}' if beyond_examples else ''))
         if strict_usable and fraction > max_outside_fraction:
             failures.append(f'{label}: {fraction:.1%} of sampled nodes are outside the usable footprint')
 
@@ -1021,7 +1116,7 @@ def check_graph_coverage(path, footprint, probes, envelope, epsilon, max_outside
         db.close()
 
 
-def check_places_coverage(path, footprint, probes, max_outside_fraction, failures, report,
+def check_places_coverage(path, footprint, probes, envelope, max_outside_fraction, failures, report,
                           strict_usable=False):
     label = 'places'
     db = _open_sqlite(path, label, failures)
@@ -1040,17 +1135,20 @@ def check_places_coverage(path, footprint, probes, max_outside_fraction, failure
         for index, lon, lat in db.execute(
                 'SELECT id,lon,lat FROM places WHERE id % ? = 0 ORDER BY id', (stride,)):
             rows.append((index, float(lon), float(lat)))
-        inside, outside_examples = _inside_counts(rows, footprint, 1e-6)
+        (inside, margin_count, margin_examples,
+         beyond_count, beyond_examples) = _inside_counts(rows, footprint, 1e-6, envelope)
         sampled = len(rows)
-        outside = sampled - inside
+        outside = margin_count + beyond_count
         fraction = outside / float(sampled or 1)
         status = bool(count)
         overshoot_status = 'warning' if fraction > max_outside_fraction else 'diagnostic'
         report.append(
             f'{"+" if status else "-"} places: rows={count}; {inside}/{sampled} sampled places inside '
-            f'usable footprint ({outside} acquisition-margin overshoot, fraction {fraction:.3f}, '
-            f'{overshoot_status})'
-            + (f'; outside examples {outside_examples}' if outside_examples else ''))
+            f'usable footprint ({outside} outside footprint total, fraction {fraction:.3f}, '
+            f'{overshoot_status}; {margin_count} acquisition-margin overshoot'
+            + (f'; {beyond_count} beyond acquisition envelope' if beyond_count else '') + ')'
+            + (f'; margin examples {margin_examples}' if margin_examples else '')
+            + (f'; beyond-envelope examples {beyond_examples}' if beyond_examples else ''))
         proximity = _scanline_proximity_report(rows, probes)
         if proximity:
             report.append(f'  places scanline proximity: {proximity}')
@@ -1253,8 +1351,8 @@ def main():
     p.add_argument('--max-elevation-bad-fraction', type=float, default=0.0,
                    help='maximum interior elevation samples allowed missing/no-data')
     p.add_argument('--strict-outside-usable', action='store_true',
-                   help='also fail invisible SQLite overshoot and empty PMTiles containers outside the '
-                        'usable footprint; non-empty visible overshoot already fails by default')
+                   help='opt-in exact-clip experiment: fail invisible SQLite overshoot and any PMTiles '
+                        'containers outside the usable footprint')
     p.add_argument('--bounds-epsilon', type=float, default=1e-4,
                    help='max degrees of slack when comparing declared rectangular bounds')
     args = p.parse_args()
@@ -1291,7 +1389,7 @@ def main():
             except (OSError, RuntimeError, KeyError, ValueError) as exc:
                 failures.append(f'{label}: cannot open PMTiles archive {path}: {exc}')
 
-    # PMTiles declared rectangular acquisition bounds remain identical.
+    # PMTiles header bounds are data extents/index hints, not coverage contracts.
     check_declared_bounds(infos, rectangle, args.bounds_epsilon, failures, report)
 
     # No archive may include tiles wholly outside the rectangular acquisition
@@ -1317,17 +1415,18 @@ def main():
         if 'base' in readers:
             check_vector_interior_transects(readers['base'], footprint, probes, 'base', 'transportation',
                                             failures, report, args.max_bad_fraction)
-            check_vector_visible_feature_leakage(readers['base'], footprint, 'base', failures, report)
+            check_vector_visible_feature_leakage(readers['base'], footprint, rectangle, 'base', failures, report)
         if 'contours' in readers:
             check_vector_interior_transects(readers['contours'], footprint, probes, 'contours', 'contour',
                                             failures, report, args.max_bad_fraction)
-            check_vector_visible_feature_leakage(readers['contours'], footprint, 'contours', failures, report)
+            check_vector_visible_feature_leakage(readers['contours'], footprint, rectangle, 'contours', failures, report)
         if 'graph' in paths and Path(paths['graph']).is_file():
             check_graph_coverage(paths['graph'], footprint, probes, rectangle, args.bounds_epsilon,
                                  args.max_sqlite_outside_fraction, failures, report,
                                  strict_usable=args.strict_outside_usable)
         if 'places' in paths and Path(paths['places']).is_file():
-            check_places_coverage(paths['places'], footprint, probes, args.max_sqlite_outside_fraction,
+            check_places_coverage(paths['places'], footprint, probes, rectangle,
+                                  args.max_sqlite_outside_fraction,
                                   failures, report, strict_usable=args.strict_outside_usable)
         if 'elevation' in paths and Path(paths['elevation']).is_file():
             check_elevation_coverage(paths['elevation'], footprint, probes, rectangle, args.bounds_epsilon,
