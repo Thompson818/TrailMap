@@ -209,6 +209,30 @@ class TahoeRouteCatalogTest(unittest.TestCase):
             review = json.loads((output / 'review.json').read_text())
             self.assertEqual(review['exceptions'][0]['code'], 'reused-edge')
 
+    def test_anchor_outside_usable_polygon_is_rejected_even_inside_rectangle(self):
+        nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.007, 39.0]]
+        edges = [(0, 0, 1, 3), (1, 1, 2, 3)]
+        with tempfile.TemporaryDirectory() as folder:
+            pack, _grid = make_pack(folder, nodes, edges)
+            coverage_path = pack / 'coverage.json'
+            coverage = json.loads(coverage_path.read_text())
+            lon, lat = nodes[0]
+            inset = 0.0002
+            coverage['footprint'] = {
+                'type': 'Polygon',
+                'coordinates': [[
+                    [lon - inset, lat - inset], [lon + inset, lat - inset],
+                    [lon + inset, lat + inset], [lon - inset, lat + inset],
+                    [lon - inset, lat - inset],
+                ]],
+            }
+            coverage_path.write_text(json.dumps(coverage, separators=(',', ':')))
+            result, output = self.build(pack, folder, [recipe('polygon-outlier', 'point-to-point', [nodes[0], nodes[2]])])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            review = json.loads((output / 'review.json').read_text())
+            self.assertEqual(review['exceptions'][0]['code'], 'anchor-outside-usable-footprint')
+            self.assertEqual(json.loads(result.stdout)['candidates'], 0)
+
     def test_disconnected_out_of_coverage_and_missing_dem_are_structured_exceptions(self):
         nodes = [[-120.009, 39.0], [-120.008, 39.0], [-120.007, 39.0], [-120.006, 39.0]]
         edges = [(0, 0, 1, 3), (1, 2, 3, 3)]
