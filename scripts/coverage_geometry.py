@@ -205,10 +205,13 @@ class Footprint(object):
         geometry_type = geometry.get("type")
         coordinates = geometry.get("coordinates")
         if geometry_type == "Polygon":
-            return cls([coordinates])
-        if geometry_type == "MultiPolygon":
-            return cls(coordinates)
-        raise GeometryError("footprint must be a Polygon or MultiPolygon, got %r" % geometry_type)
+            footprint = cls([coordinates])
+        elif geometry_type == "MultiPolygon":
+            footprint = cls(coordinates)
+        else:
+            raise GeometryError("footprint must be a Polygon or MultiPolygon, got %r" % geometry_type)
+        footprint.geojson = geometry
+        return footprint
 
     def _candidate_edges(self, west, south, east, north):
         pad = self._cell * 1e-9
@@ -350,16 +353,20 @@ class Footprint(object):
         tile_area = max(width * height, 1e-24)
         return self.bbox_intersection_area(west, south, east, north) > tile_area * 1e-12
 
-    def scanline_intervals(self, orientation, fixed):
+    def scanline_intervals(self, orientation, fixed, polygon_index=None):
         """Return interior coordinate intervals along a horizontal/vertical line.
 
         orientation='horizontal': fixed is latitude and intervals are lon ranges.
         orientation='vertical': fixed is longitude and intervals are lat ranges.
+        When polygon_index is supplied, only that MultiPolygon member contributes
+        crossings, so disconnected members do not contaminate each other's labels.
         """
         if orientation not in ("horizontal", "vertical"):
             raise ValueError("orientation must be horizontal or vertical")
         hits = []
         for a, b, _minx, _miny, _maxx, _maxy, _pi in self.edges:
+            if polygon_index is not None and _pi != polygon_index:
+                continue
             ax, ay = a
             bx, by = b
             if orientation == "horizontal":
@@ -416,7 +423,7 @@ class Footprint(object):
                         fixed = south + fraction * (north - south)
                     else:
                         fixed = west + fraction * (east - west)
-                    intervals = self.scanline_intervals(orientation, fixed)
+                    intervals = self.scanline_intervals(orientation, fixed, polygon_index)
                     for interval_index, (start, end) in enumerate(intervals):
                         for point_fraction in point_fractions:
                             varying = start + point_fraction * (end - start)
@@ -431,6 +438,7 @@ class Footprint(object):
                             candidates.append({
                                 "lon": lon,
                                 "lat": lat,
+                                "polygon": polygon_index,
                                 "transect": "p%d-%s%d-i%d" % (
                                     polygon_index, orientation[0], line_index, interval_index),
                                 "position": point_fraction,
@@ -439,17 +447,39 @@ class Footprint(object):
             raise GeometryError("could not place any interior scanline samples inside footprint")
         if len(candidates) <= target_count:
             return candidates
-        if target_count == 1:
-            return [candidates[len(candidates) // 2]]
-        indexes = sorted(set(int(round(i * (len(candidates) - 1) / float(target_count - 1)))
-                             for i in range(target_count)))
-        # Rounding can collapse indices; fill deterministic gaps if needed.
+
+        # Thin the deterministic scanline candidates, but retain at least one
+        # probe per polygon member whenever target_count permits it.  Plain
+        # endpoint-to-endpoint thinning can skip a small disconnected member
+        # sandwiched between two larger members.
+        by_member = {}
+        for index, candidate in enumerate(candidates):
+            by_member.setdefault(candidate["polygon"], []).append(index)
+        members = sorted(by_member)
+        if target_count < len(members):
+            if target_count == 1:
+                members = [members[len(members) // 2]]
+            else:
+                members = sorted({members[int(round(i * (len(members) - 1) / float(target_count - 1)))]
+                                  for i in range(target_count)})
+        indexes = set()
+        for member in members:
+            choices = by_member[member]
+            indexes.add(choices[len(choices) // 2])
+
+        even_indexes = {len(candidates) // 2} if target_count == 1 else {
+            int(round(i * (len(candidates) - 1) / float(target_count - 1)))
+            for i in range(target_count)
+        }
+        for index in sorted(even_indexes):
+            if len(indexes) >= target_count:
+                break
+            indexes.add(index)
         cursor = 0
         while len(indexes) < target_count and cursor < len(candidates):
-            if cursor not in indexes:
-                indexes.append(cursor)
+            indexes.add(cursor)
             cursor += 1
-        return [candidates[index] for index in sorted(indexes[:target_count])]
+        return [candidates[index] for index in sorted(indexes)[:target_count]]
 
 
 def rectangle_from(value):
