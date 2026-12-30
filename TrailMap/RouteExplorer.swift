@@ -381,8 +381,8 @@ enum RouteExplorerEngine {
         return Double(hash % 1_000) / 1_000
     }
 
-    static func glint(for line: [[Double]], routeID: String, phase: Double) -> [[Double]] {
-        let total = lineLengthMeters(line)
+    static func glint(for line: [[Double]], routeID: String, phase: Double, totalMeters: Double? = nil) -> [[Double]] {
+        let total = totalMeters ?? lineLengthMeters(line)
         guard total > 0 else { return [] }
         let glintLength = min(240, max(70, total * 0.07))
         let localPhase = (phase + stableOffset(for: routeID)).truncatingRemainder(dividingBy: 1)

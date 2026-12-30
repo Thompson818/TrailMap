@@ -468,7 +468,8 @@ test('route explorer renderer contracts use separate static sources and local sh
     'style["layers"] = cartographyAndMask + explorerMarkers + markers',
     'syncExplorerShimmerTimer()',
     'updateExplorerShimmer(advance: false)',
-    'RouteExplorerEngine.glint(for: line, routeID: routeID, phase: shimmerPhase)',
+    'Self.explorerGlintsGeoJSON(explorerGlintLines, shimmerPhase: explorerShimmerPhase)',
+    'phase: shimmerPhase, totalMeters: item.length',
     'onExplorerTap?(explorer)'
   ]) assert.ok(swift.includes(snippet), `native explorer contract includes ${snippet}`);
 

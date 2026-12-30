@@ -43,12 +43,14 @@ private final class RouteOverlayView: UIView {
     var pins: [CanvasMapPin] = [] { didSet { setNeedsDisplay() } }
     var explorerModel: RouteExplorerRenderModel = .empty {
         didSet {
+            rebuildExplorerGlintLines()
             syncExplorerShimmerTimer()
             setNeedsDisplay()
         }
     }
     private var explorerShimmerTimer: Timer?
     private var explorerShimmerPhase = 0.0
+    private var explorerGlintLines: [(routeID: String, line: [[Double]], length: Double)] = []
     private var lastExplorerCameraActivity = Date.distantPast
     var mapScale: CGFloat = 1 { didSet { setNeedsDisplay() } }
     var selectedPointCoordinate: [Double]? { didSet { setNeedsDisplay() } }
@@ -58,6 +60,20 @@ private final class RouteOverlayView: UIView {
     deinit { explorerShimmerTimer?.invalidate() }
 
     func noteExplorerCameraActivity() { lastExplorerCameraActivity = Date() }
+
+    private func rebuildExplorerGlintLines() {
+        var longest: [String: (line: [[Double]], length: Double)] = [:]
+        for line in explorerModel.lines where explorerModel.shimmerRouteIDs.contains(line.routeID) {
+            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
+            if length > (longest[line.routeID]?.length ?? 0) {
+                longest[line.routeID] = (line.coordinates, length)
+            }
+        }
+        explorerGlintLines = explorerModel.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap {
+            guard let match = longest[$0] else { return nil }
+            return ($0, match.line, match.length)
+        }
+    }
 
     private func syncExplorerShimmerTimer() {
         let active = !explorerModel.shimmerRouteIDs.isEmpty
@@ -101,16 +117,9 @@ private final class RouteOverlayView: UIView {
             context.setLineWidth((line.emphasized ? 3.2 : 2.1) * inverseScale)
             context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
         }
-        var longestExplorerLines: [String: (line: [[Double]], length: Double)] = [:]
-        for line in explorerModel.lines where explorerModel.shimmerRouteIDs.contains(line.routeID) {
-            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
-            if length > (longestExplorerLines[line.routeID]?.length ?? 0) {
-                longestExplorerLines[line.routeID] = (line.coordinates, length)
-            }
-        }
-        for routeID in explorerModel.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes) {
-            guard let line = longestExplorerLines[routeID]?.line else { continue }
-            let coordinates = RouteExplorerEngine.glint(for: line, routeID: routeID, phase: explorerShimmerPhase)
+        for item in explorerGlintLines {
+            let coordinates = RouteExplorerEngine.glint(for: item.line, routeID: item.routeID,
+                                                        phase: explorerShimmerPhase, totalMeters: item.length)
             let points = coordinates.compactMap(projected)
             guard points.count > 1 else { continue }
             context.setStrokeColor(UIColor(red: 247/255, green: 242/255, blue: 229/255, alpha: 0.72).cgColor)

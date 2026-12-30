@@ -1401,6 +1401,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var lastExplorerBadgeData: Data?
     private var explorerShimmerTimer: Timer?
     private var explorerShimmerPhase = 0.0
+    private var explorerGlintLines: [(routeID: String, line: [[Double]], length: Double)] = []
     private var lastExplorerCameraActivity = Date.distantPast
     private var onMapTap: (([Double]) -> Void)?
     var onMarkerTap: (([Double]) -> Void)?
@@ -1617,8 +1618,23 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     func setExplorerOverlay(_ overlay: RouteExplorerRenderModel, onTap: ((RouteExplorerTap) -> Void)?) {
         explorerOverlay = overlay
         onExplorerTap = onTap
+        rebuildExplorerGlintLines()
         applyExplorerOverlay()
         syncExplorerShimmerTimer()
+    }
+
+    private func rebuildExplorerGlintLines() {
+        var longest: [String: (line: [[Double]], length: Double)] = [:]
+        for line in explorerOverlay.lines where explorerOverlay.shimmerRouteIDs.contains(line.routeID) {
+            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
+            if length > (longest[line.routeID]?.length ?? 0) {
+                longest[line.routeID] = (line.coordinates, length)
+            }
+        }
+        explorerGlintLines = explorerOverlay.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap {
+            guard let match = longest[$0] else { return nil }
+            return ($0, match.line, match.length)
+        }
     }
 
     func setSelection(point: [Double]?, pin: [Double]?) {
@@ -2010,8 +2026,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
     }
 
-    private static func explorerGeoJSON(_ overlay: RouteExplorerRenderModel,
-                                        shimmerPhase: Double) -> (routes: Data?, glints: Data?, badges: Data?) {
+    private static func explorerGeoJSON(_ overlay: RouteExplorerRenderModel) -> (routes: Data?, badges: Data?) {
         func collection(_ features: [[String: Any]]) -> Data? {
             try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features], options: [.sortedKeys])
         }
@@ -2021,32 +2036,30 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                             "opacity": line.opacity, "emphasized": line.emphasized],
              "geometry": ["type": "LineString", "coordinates": line.coordinates]] as [String: Any]
         }
-        var longestByRoute: [String: (line: [[Double]], length: Double)] = [:]
-        for line in overlay.lines where overlay.shimmerRouteIDs.contains(line.routeID) {
-            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
-            if length > (longestByRoute[line.routeID]?.length ?? 0) {
-                longestByRoute[line.routeID] = (line.coordinates, length)
-            }
-        }
-        let glints = overlay.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap { routeID -> [String: Any]? in
-            guard let line = longestByRoute[routeID]?.line else { return nil }
-            let coordinates = RouteExplorerEngine.glint(for: line, routeID: routeID, phase: shimmerPhase)
-            guard coordinates.count > 1 else { return nil }
-            return ["type": "Feature",
-                    "properties": ["routeID": routeID],
-                    "geometry": ["type": "LineString", "coordinates": coordinates]] as [String: Any]
-        }
         let badges = overlay.badges.map { badge in
             ["type": "Feature",
              "properties": ["count": badge.count, "emphasized": badge.emphasized],
              "geometry": ["type": "Point", "coordinates": badge.coordinate]] as [String: Any]
         }
-        return (collection(routes), collection(glints), collection(badges))
+        return (collection(routes), collection(badges))
+    }
+
+    private static func explorerGlintsGeoJSON(_ lines: [(routeID: String, line: [[Double]], length: Double)],
+                                              shimmerPhase: Double) -> Data? {
+        let glints = lines.compactMap { item -> [String: Any]? in
+            let coordinates = RouteExplorerEngine.glint(for: item.line, routeID: item.routeID,
+                                                        phase: shimmerPhase, totalMeters: item.length)
+            guard coordinates.count > 1 else { return nil }
+            return ["type": "Feature",
+                    "properties": ["routeID": item.routeID],
+                    "geometry": ["type": "LineString", "coordinates": coordinates]] as [String: Any]
+        }
+        return try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": glints], options: [.sortedKeys])
     }
 
     private func applyExplorerOverlay() {
         guard let style else { return }
-        let data = Self.explorerGeoJSON(explorerOverlay, shimmerPhase: explorerShimmerPhase)
+        let data = Self.explorerGeoJSON(explorerOverlay)
         if let routes = data.routes, routes != lastExplorerRouteData,
            let shape = try? MLNShape(data: routes, encoding: String.Encoding.utf8.rawValue) {
             (style.source(withIdentifier: "explorer-routes") as? MLNShapeSource)?.shape = shape
@@ -2077,8 +2090,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         if advance, window != nil, Date().timeIntervalSince(lastExplorerCameraActivity) > 0.35 {
             explorerShimmerPhase = (explorerShimmerPhase + 0.0125).truncatingRemainder(dividingBy: 1)
         }
-        let data = Self.explorerGeoJSON(explorerOverlay, shimmerPhase: explorerShimmerPhase)
-        if let glints = data.glints, glints != lastExplorerGlintData,
+        let glints = Self.explorerGlintsGeoJSON(explorerGlintLines, shimmerPhase: explorerShimmerPhase)
+        if let glints, glints != lastExplorerGlintData,
            let shape = try? MLNShape(data: glints, encoding: String.Encoding.utf8.rawValue) {
             (style.source(withIdentifier: "explorer-glints") as? MLNShapeSource)?.shape = shape
             lastExplorerGlintData = glints

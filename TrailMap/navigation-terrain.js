@@ -712,6 +712,7 @@
 
   let explorerShimmerTimer = null;
   let explorerShimmerPhase = 0;
+  const explorerLineLengthCache = new WeakMap();
   function explorerLineLength(coordinates) {
     let total = 0;
     for (let index = 1; index < coordinates.length; index += 1) {
@@ -775,7 +776,11 @@
     const longestByRoute = new Map();
     for (const line of explorer.lines || []) {
       if (!routeIDs.includes(line.routeID) || !Array.isArray(line.coordinates) || line.coordinates.length < 2) continue;
-      const length = explorerLineLength(line.coordinates);
+      let length = explorerLineLengthCache.get(line);
+      if (length === undefined) {
+        length = explorerLineLength(line.coordinates);
+        explorerLineLengthCache.set(line, length);
+      }
       if ((longestByRoute.get(line.routeID)?.length ?? 0) < length) {
         longestByRoute.set(line.routeID, {coordinates: line.coordinates, length});
       }

@@ -2318,6 +2318,9 @@ struct ActiveMap: View {
         case .choosingOverlap(let ids, let preview): stateKey = "overlap:" + ids.joined(separator: ",") + ":" + preview
         }
         func number(_ value: Double?) -> String { value.map { String(format: "%.5f", $0) } ?? "nil" }
+        func coordinateKey(_ coordinate: [Double]?) -> String {
+            coordinate.map { $0.map { String(format: "%.6f", $0) }.joined(separator: ",") } ?? "nil"
+        }
         var parts = [
             stateKey,
             explorerViewportCenter.map { String(format: "%.5f", $0) }.joined(separator: ","),
@@ -2337,8 +2340,8 @@ struct ActiveMap: View {
             guard let route = details[id] else { continue }
             let sequences = RouteExplorerEngine.coordinateSequences(for: route)
             let coordinateCount = sequences.reduce(0) { $0 + $1.count }
-            let first = sequences.first?.first.map { String(format: "%.6f", $0) }.joined(separator: ",") ?? "nil"
-            let last = sequences.last?.last.map { String(format: "%.6f", $0) }.joined(separator: ",") ?? "nil"
+            let first = coordinateKey(sequences.first?.first)
+            let last = coordinateKey(sequences.last?.last)
             parts.append("detail|\(id)|\(route.revision ?? 0)|\(sequences.count)|\(coordinateCount)|\(first)|\(last)")
         }
         return parts.joined(separator: ";")
