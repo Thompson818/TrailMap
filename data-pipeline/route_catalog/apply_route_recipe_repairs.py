@@ -161,19 +161,28 @@ def main() -> int:
     parser.add_argument('--repair-results', type=Path, required=True,
                         help='route-repair-supplement workflow JSON output')
     parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument('--workflow-results', type=Path,
+                        help='optional original research workflow results used to emit an augmented review input')
+    parser.add_argument('--augmented-workflow-results-output', type=Path,
+                        help='optional output path for workflow-shaped augmented recipes')
     args = parser.parse_args()
+
+    if args.augmented_workflow_results_output and not args.workflow_results:
+        parser.error('--augmented-workflow-results-output requires --workflow-results')
 
     repair_results = load_json(args.repair_results)
     repairs = repair_results.get('repairs') or {}
     supplements = repair_results.get('supplements') or {}
     args.output_root.mkdir(parents=True, exist_ok=True)
     summary = []
+    final_by_region = {}
     for recipe_path in sorted(args.recipes_root.glob('*/*-recipes.json')):
         region = recipe_path.parent.name
         payload = load_json(recipe_path)
         original = payload.get('routes') or []
         recipes, report = apply_region(original, repairs.get(region), supplements.get(region) or [])
         report['region'] = region
+        final_by_region[region] = recipes
         output_dir = args.output_root / region
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / f'{region}-recipes.json').write_text(json.dumps({
@@ -183,6 +192,29 @@ def main() -> int:
         (output_dir / 'repair-report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + '\n')
         summary.append(report)
     (args.output_root / 'repair-summary.json').write_text(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False) + '\n')
+
+    if args.augmented_workflow_results_output:
+        original_results = load_json(args.workflow_results)
+        augmented = {}
+        for region, recipes in sorted(final_by_region.items()):
+            original_payload = original_results.get(region) or {}
+            batches = []
+            for index in range(0, len(recipes), 10):
+                batches.append({
+                    'region': region,
+                    'batch': index // 10 + 1,
+                    'routeRecipes': recipes[index:index + 10],
+                    'rejectedRoutes': [],
+                    'notes': 'Mechanically merged repaired and supplemental recipes; see repair-report.json for provenance.',
+                })
+            augmented[region] = {
+                'region': original_payload.get('region') or {'id': region},
+                'inventory': original_payload.get('inventory') or {'routes': [], 'summary': '', 'warnings': []},
+                'recipeBatches': batches,
+            }
+        output_path = args.augmented_workflow_results_output
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(augmented, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + '\n')
     print(json.dumps([{
         'region': item['region'],
         'input': item['inputRecipeCount'],
