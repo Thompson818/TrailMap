@@ -313,20 +313,76 @@ def swift_height(db_path, lon, lat):
 
 
 def validate(db_path):
-    print('\nvalidation (Swift-reader round-trip):', flush=True)
-    refs = [
-        ('Logan Pass', -113.7117, 48.6967, 2026.0),
-        ('Mount Cleveland', -113.8481, 48.9249, 3194.0),
-        ('Lake McDonald surface', -113.9360, 48.5690, 960.0),
-    ]
+    """Generic elevation validation for any region built with this script.
+
+    The original version hardcoded Glacier landmarks, which made every other
+    region report NO DATA. Validation now checks stored-block data quality and
+    round-trips deterministic pixel centers through the Swift-reader model.
+    """
+    print('\nvalidation (stored data + Swift-reader round-trip):', flush=True)
+    db = sqlite3.connect(db_path)
+    west, north, dx, dy, columns, rows = db.execute(
+        'SELECT west,north,stepLon,stepLat,columns,rows FROM grid WHERE id=1').fetchone()
+    block_rows = list(db.execute(
+        'SELECT blockX,blockY,data,encoding FROM blocks WHERE gridID=1 ORDER BY blockY,blockX'))
+    db.close()
+    if not block_rows:
+        raise RuntimeError('elevation validation failed: no blocks present')
+
+    total_values = 0
+    valid_values = 0
+    minimum = None
+    maximum = None
+    center_candidates = []
+    for block_x, block_y, blob, encoding in block_rows:
+        if encoding not in ('deflate', 'zlib'):
+            raise RuntimeError(f'elevation validation failed: unsupported block encoding {encoding!r}')
+        raw = zlib.decompress(blob, -15)
+        if len(raw) != BLOCK_BYTES:
+            raise RuntimeError(f'elevation validation failed: block ({block_x},{block_y}) inflates to {len(raw)} bytes')
+        values = np.frombuffer(raw, dtype='<i2').astype(np.int32)
+        valid = values[values != NODATA]
+        total_values += len(values)
+        valid_values += len(valid)
+        if len(valid):
+            minimum = int(valid.min()) if minimum is None else min(minimum, int(valid.min()))
+            maximum = int(valid.max()) if maximum is None else max(maximum, int(valid.max()))
+            local_x = min(BLOCK // 2, max(0, columns - block_x * BLOCK - 1))
+            local_y = min(BLOCK // 2, max(0, rows - block_y * BLOCK - 1))
+            center_value = int(values[local_y * BLOCK + local_x])
+            if center_value != NODATA:
+                center_candidates.append((block_x, block_y, local_x, local_y, center_value))
+
+    if not valid_values or minimum is None:
+        raise RuntimeError('elevation validation failed: all stored values are nodata')
+    valid_fraction = valid_values / total_values if total_values else 0.0
+    print(f'  blocks {len(block_rows)}; valid stored samples {100 * valid_fraction:.1f}%; '
+          f'elevation range {minimum}..{maximum} m', flush=True)
+
+    if not center_candidates:
+        raise RuntimeError('elevation validation failed: no valid deterministic block-center sample')
+    sample_indexes = sorted({round(index * (len(center_candidates) - 1) / 4)
+                             for index in range(min(5, len(center_candidates)))})
     results = []
-    for name, lon, lat, expected in refs:
+    failures = []
+    for index in sample_indexes:
+        block_x, block_y, local_x, local_y, expected = center_candidates[index]
+        pixel_x = block_x * BLOCK + local_x
+        pixel_y = block_y * BLOCK + local_y
+        lon = west + (pixel_x + 0.5) * dx
+        lat = north - (pixel_y + 0.5) * dy
         got = swift_height(db_path, lon, lat)
         diff = None if got is None else got - expected
-        print(f'  {name}: sampled {got} m (reference ~{expected} m, diff '
-              f'{diff:+.1f} m)' if diff is not None else f'  {name}: NO DATA', flush=True)
-        results.append((name, got, expected, diff))
-    return results
+        label = f'block({block_x},{block_y}) pixel({pixel_x},{pixel_y})'
+        if diff is None or abs(diff) > 0.5:
+            failures.append((label, expected, got))
+        print(f'  {label}: sampled {got} m (stored {expected} m, diff {diff:+.2f} m)'
+              if diff is not None else f'  {label}: NO DATA (stored {expected} m)', flush=True)
+        results.append((label, got, expected, diff))
+    if failures:
+        raise RuntimeError(f'elevation Swift-reader round-trip failed for {len(failures)} samples')
+    return {'blocks': len(block_rows), 'validFraction': valid_fraction,
+            'minimum': minimum, 'maximum': maximum, 'samples': results}
 
 
 def main():
