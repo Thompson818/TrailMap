@@ -112,7 +112,9 @@ def prepare_region(region_id, payload, draft_dir, output_root):
     batch_files = []
     totals = {'candidates': 0, 'generated': 0, 'exceptions': 0, 'notDrafted': 0}
 
-    for batch_index, inventory_batch in enumerate(inventory_batches, start=1):
+    batch_count = max([len(inventory_batches)] + list(recipe_batches))
+    for batch_index in range(1, batch_count + 1):
+        inventory_batch = inventory_batches[batch_index - 1] if batch_index <= len(inventory_batches) else []
         agent_batch = recipe_batches.get(batch_index, {'batch': batch_index, 'routeRecipes': [], 'rejectedRoutes': [], 'notes': ''})
         entries = []
         for recipe in agent_batch.get('routeRecipes') or []:
