@@ -139,6 +139,8 @@ python3 data-pipeline/route_catalog/publish_route_catalog.py \
   --output <new-empty-output-directory>
 ```
 
+For packs whose geometry is generated from the pack OSM routing graph, use license `ODbL-1.0` and attribution `Map data © OpenStreetMap contributors; route itinerary evidence from managing agencies cited per route`. Do not copy commercial narrative text into the catalog; per-route evidence URLs and factual access caveats belong in provenance/warnings.
+
 The approval file may be a JSON array of route IDs or an object with `approvedRouteIds`, `approved`, or `routes`. Object entries support `id`, optional `routeRevision`, optional `candidateFingerprint`, optional provenance metadata, and optional `warnings`:
 
 ```json
@@ -164,6 +166,8 @@ The approval file may be a JSON array of route IDs or an object with `approvedRo
 ```
 
 Approval `warnings` are the complete production warning set for that route and default to `[]`. Entries use the production warning validation shape: either stable non-empty code strings or warning objects with stable `code`/`type` values, not a mixture of both in one route; object `message` values must be text. Draft `warnings_json` is generation/review evidence, not production copy: internal editorial codes such as `alignment-access-review` never ship, a generation caveat such as `reference-distance` ships only when the reviewer deliberately carries it forward in approval `warnings`, and evidence-backed closure/permit/seasonal/access caveats are attached deliberately through the same field. The publisher preserves draft warnings in approval provenance as generation/accepted caveats and records which warnings were carried forward.
+
+After editorial review, `data-pipeline/route_catalog/prepare_route_approvals.py` can mechanically revalidate selected candidates and write fingerprinted approval JSON. It requires an explicit approver and review-process description; it does not itself perform or replace editorial approval. Persistent warning assignments may be supplied as a JSON object keyed by route ID.
 
 The draft and source pack fingerprints for `coverage.json`, `graph.sqlite`, `places.sqlite`, and `elevation.sqlite` must match exactly; footprint or search-content changes invalidate the draft and require regeneration or re-review. When `coverage.json` declares a usable Polygon/MultiPolygon footprint, both draft generation and publication must verify that approved geometry remains inside it.
 

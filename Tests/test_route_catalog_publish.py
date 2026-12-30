@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER = ROOT / 'data-pipeline/route_catalog/publish_route_catalog.py'
+PREPARE_APPROVALS = ROOT / 'data-pipeline/route_catalog/prepare_route_approvals.py'
 VALIDATOR = ROOT / 'scripts/validate-route-catalog.py'
 
 spec = importlib.util.spec_from_file_location('tahoe_catalog_fixtures', ROOT / 'Tests/test_tahoe_route_catalog.py')
@@ -213,6 +214,39 @@ class PublishRouteCatalogTest(unittest.TestCase):
                 assembler.inspect_routes_catalog(
                     output / 'routes.sqlite', 'synthetic-tahoe', 'coverage-revision',
                     pack / 'elevation.sqlite', pack / 'elevation.sqlite')
+
+    def test_prepare_route_approvals_fingerprints_reviewed_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            pack, drafts = self.make_draft(folder)
+            warnings_path = folder / 'warnings.json'
+            permit_warning = {'code': 'permit-required', 'message': 'A synthetic permit is required.'}
+            warnings_path.write_text(json.dumps({'east-traverse': [permit_warning]}))
+            approvals = folder / 'prepared-approvals.json'
+            prepared = subprocess.run(
+                [sys.executable, str(PREPARE_APPROVALS),
+                 '--draft-output', str(drafts), '--pack', str(pack),
+                 '--region-id', 'synthetic-tahoe', '--warnings', str(warnings_path),
+                 '--approver', 'test-reviewer', '--approval-process', 'synthetic editorial approval',
+                 '--output', str(approvals), 'east-traverse'],
+                text=True, capture_output=True, check=False)
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            payload = json.loads(approvals.read_text())
+            entry = payload['approvedRouteIds'][0]
+            self.assertEqual(entry['id'], 'east-traverse')
+            self.assertRegex(entry['candidateFingerprint'], r'^[0-9a-f]{64}$')
+            self.assertEqual(entry['warnings'], [permit_warning])
+            self.assertEqual(payload['approver'], 'test-reviewer')
+
+            output = folder / 'published-prepared'
+            result = self.run_publisher(pack, drafts, approvals, output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with sqlite3.connect(f'file:{output / "routes.sqlite"}?mode=ro', uri=True) as db:
+                detail = db.execute('SELECT warnings_json,provenance_json FROM route_details').fetchone()
+            self.assertEqual(json.loads(detail[0]), [permit_warning])
+            approval = json.loads(detail[1])['approval']
+            self.assertEqual(approval['candidateFingerprint'], entry['candidateFingerprint'])
+            self.assertEqual(approval['productionWarnings'], [permit_warning])
 
     def test_out_and_back_publication_preserves_roundtrip_endpoint_semantics(self):
         with tempfile.TemporaryDirectory() as directory:
