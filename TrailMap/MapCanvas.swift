@@ -41,14 +41,92 @@ private final class RouteOverlayView: UIView {
     var reference: GeoReference
     var segments: [CanvasRouteSegment] = [] { didSet { setNeedsDisplay() } }
     var pins: [CanvasMapPin] = [] { didSet { setNeedsDisplay() } }
+    var explorerModel: RouteExplorerRenderModel = .empty {
+        didSet {
+            rebuildExplorerGlintLines()
+            syncExplorerShimmerTimer()
+            setNeedsDisplay()
+        }
+    }
+    private var explorerShimmerTimer: Timer?
+    private var explorerShimmerPhase = 0.0
+    private var explorerGlintLines: [(routeID: String, line: [[Double]], length: Double)] = []
+    private var lastExplorerCameraActivity = Date.distantPast
     var mapScale: CGFloat = 1 { didSet { setNeedsDisplay() } }
     var selectedPointCoordinate: [Double]? { didSet { setNeedsDisplay() } }
     var selectedPinCoordinate: [Double]? { didSet { setNeedsDisplay() } }
     init(reference: GeoReference) { self.reference = reference; super.init(frame: .zero); backgroundColor = .clear; isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { explorerShimmerTimer?.invalidate() }
+
+    func noteExplorerCameraActivity() { lastExplorerCameraActivity = Date() }
+
+    private func rebuildExplorerGlintLines() {
+        var longest: [String: (line: [[Double]], length: Double)] = [:]
+        for line in explorerModel.lines where explorerModel.shimmerRouteIDs.contains(line.routeID) {
+            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
+            if length > (longest[line.routeID]?.length ?? 0) {
+                longest[line.routeID] = (line.coordinates, length)
+            }
+        }
+        explorerGlintLines = explorerModel.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap {
+            guard let match = longest[$0] else { return nil }
+            return ($0, match.line, match.length)
+        }
+    }
+
+    private func syncExplorerShimmerTimer() {
+        let active = !explorerModel.shimmerRouteIDs.isEmpty
+        if active, explorerShimmerTimer == nil {
+            explorerShimmerTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                self?.updateExplorerShimmer()
+            }
+        } else if !active {
+            explorerShimmerTimer?.invalidate()
+            explorerShimmerTimer = nil
+        }
+    }
+
+    private func updateExplorerShimmer() {
+        guard window != nil else { return }
+        if Date().timeIntervalSince(lastExplorerCameraActivity) > 0.35 {
+            explorerShimmerPhase = (explorerShimmerPhase + 0.0125).truncatingRemainder(dividingBy: 1)
+            setNeedsDisplay()
+        }
+    }
+
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         let inverseScale = 1 / max(mapScale, 0.1)
+        func projected(_ coordinate: [Double]) -> CGPoint? {
+            guard coordinate.count == 2, let point = reference.point(latitude: coordinate[1], longitude: coordinate[0]) else { return nil }
+            return CGPoint(x: point.x-reference.box.minX, y: reference.box.maxY-point.y)
+        }
+
+        // Explorer ink stays quieter than the active-route ink: dark casing,
+        // a thin colored core, then a sparse warm glint moving start-to-end.
+        for line in explorerModel.lines {
+            let points = line.coordinates.compactMap(projected)
+            guard points.count > 1, let color = Self.color(line.color) else { continue }
+            context.setLineCap(.round); context.setLineJoin(.round)
+            context.setStrokeColor(UIColor(red: 27/255, green: 32/255, blue: 37/255,
+                                           alpha: line.emphasized ? 0.92 : 0.72).cgColor)
+            context.setLineWidth((line.emphasized ? 6.4 : 5.2) * inverseScale)
+            context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
+            context.setStrokeColor(color.withAlphaComponent(line.opacity).cgColor)
+            context.setLineWidth((line.emphasized ? 3.2 : 2.1) * inverseScale)
+            context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
+        }
+        for item in explorerGlintLines {
+            let coordinates = RouteExplorerEngine.glint(for: item.line, routeID: item.routeID,
+                                                        phase: explorerShimmerPhase, totalMeters: item.length)
+            let points = coordinates.compactMap(projected)
+            guard points.count > 1 else { continue }
+            context.setStrokeColor(UIColor(red: 247/255, green: 242/255, blue: 229/255, alpha: 0.72).cgColor)
+            context.setLineWidth(3.1 * inverseScale)
+            context.setLineCap(.round); context.setLineJoin(.round)
+            context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
+        }
 
         // 1. Route ink. Keep every route stroke below every direction chevron;
         // control points and pins are drawn after arrows regardless of segment order.
@@ -86,6 +164,41 @@ private final class RouteOverlayView: UIView {
                     let text = segment.pointLabels[index] as NSString
                     text.draw(in: CGRect(x: center.x-12/mapScale, y: center.y-23/mapScale, width: 24/mapScale, height: 14/mapScale), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 10/max(mapScale, 0.1)), .foregroundColor: UIColor.white, .paragraphStyle: Self.centered])
                 }
+            }
+        }
+
+        // Explorer start badges use the app's charcoal/off-white pin language.
+        // A single start gets a small route glyph; overlapping starts get a count.
+        for badge in explorerModel.badges {
+            guard let center = projected(badge.coordinate) else { continue }
+            let radius = (badge.count > 1 ? 15 : 12) * inverseScale
+            let circle = CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2)
+            context.setFillColor(UIColor(red: 49/255, green: 52/255, blue: 56/255, alpha: 1).cgColor)
+            context.setStrokeColor(UIColor(red: 242/255, green: 242/255, blue: 239/255, alpha: 0.95).cgColor)
+            context.setLineWidth((badge.emphasized ? 2.2 : 1.5) * inverseScale)
+            context.fillEllipse(in: circle); context.strokeEllipse(in: circle)
+            if badge.count > 1 {
+                let text = String(badge.count) as NSString
+                text.draw(in: circle, withAttributes: [
+                    .font: UIFont.boldSystemFont(ofSize: 11 * inverseScale),
+                    .foregroundColor: UIColor(red: 242/255, green: 242/255, blue: 239/255, alpha: 1),
+                    .paragraphStyle: Self.centered
+                ])
+            } else {
+                let unit = radius / 12
+                context.saveGState()
+                context.translateBy(x: center.x, y: center.y)
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: -5.4 * unit, y: 4.2 * unit))
+                path.addLine(to: CGPoint(x: -1.8 * unit, y: -0.8 * unit))
+                path.addLine(to: CGPoint(x: 1.7 * unit, y: 1.4 * unit))
+                path.addLine(to: CGPoint(x: 5.2 * unit, y: -4.3 * unit))
+                context.addPath(path)
+                context.setStrokeColor(UIColor(red: 242/255, green: 242/255, blue: 239/255, alpha: 0.96).cgColor)
+                context.setLineWidth(1.9 * inverseScale)
+                context.setLineCap(.round); context.setLineJoin(.round)
+                context.strokePath()
+                context.restoreGState()
             }
         }
 
@@ -348,6 +461,7 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
     var onMarkerTap: (([Double]) -> Void)?
     var onMarkerMove: (([Double], [Double]) -> Void)?
     var onCenterChanged: (([Double]) -> Void)?
+    var onExplorerTap: ((RouteExplorerTap) -> Void)?
     private var draggedMarker: [Double]?
     private let initialState: ViewportState?
     private var lastLocation: CLLocation?
@@ -427,6 +541,7 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         publish()
     }
     func setRouteSegments(_ segments: [CanvasRouteSegment], pins: [CanvasMapPin]) { routeOverlay?.segments = segments; routeOverlay?.pins = pins }
+    func setExplorerOverlay(_ model: RouteExplorerRenderModel) { routeOverlay?.explorerModel = model }
     func setSelection(point: [Double]?, pin: [Double]?) {
         routeOverlay?.selectedPointCoordinate = point
         routeOverlay?.selectedPinCoordinate = pin
@@ -439,6 +554,52 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         guard lat.isFinite, lon.isFinite, (-90...90).contains(lat), (-180...180).contains(lon) else { return nil }
         return [lon, lat]
     }
+    private func screenPoint(for coordinate: [Double]) -> CGPoint? {
+        guard coordinate.count == 2, let projected = ref.point(latitude: coordinate[1], longitude: coordinate[0]) else { return nil }
+        return sheet.convert(CGPoint(x: projected.x-ref.box.minX, y: ref.box.maxY-projected.y), to: self)
+    }
+
+    private func screenDistance(from point: CGPoint, to coordinates: [[Double]]) -> CGFloat? {
+        let projected = coordinates.compactMap(screenPoint(for:))
+        guard projected.count > 1 else { return nil }
+        var best = CGFloat.infinity
+        for (first, second) in zip(projected, projected.dropFirst()) {
+            let dx = second.x - first.x, dy = second.y - first.y
+            let lengthSquared = dx * dx + dy * dy
+            let fraction = lengthSquared == 0 ? 0 : max(0, min(1, ((point.x - first.x) * dx + (point.y - first.y) * dy) / lengthSquared))
+            let x = first.x + dx * fraction, y = first.y + dy * fraction
+            best = min(best, hypot(point.x - x, point.y - y))
+        }
+        return best.isFinite ? best : nil
+    }
+
+    private func explorerHit(at point: CGPoint) -> RouteExplorerTap? {
+        guard onExplorerTap != nil, let overlay = routeOverlay else { return nil }
+        let model = overlay.explorerModel
+        let badgeHits = model.badges.compactMap { badge -> (RouteExplorerStartBadge, CGFloat)? in
+            guard let center = screenPoint(for: badge.coordinate) else { return nil }
+            let distance = hypot(center.x-point.x, center.y-point.y)
+            return distance <= (badge.count > 1 ? 30 : 26) ? (badge, distance) : nil
+        }.sorted { $0.1 < $1.1 }
+        if let badge = badgeHits.first?.0 {
+            return RouteExplorerTap(routeIDs: [], badgeRouteIDs: badge.routeIDs)
+        }
+        var distances: [String: CGFloat] = [:]
+        for line in model.lines {
+            guard let distance = screenDistance(from: point, to: line.coordinates), distance <= 20 else { continue }
+            for routeID in line.routeIDs {
+                distances[routeID] = min(distances[routeID] ?? .infinity, distance)
+            }
+        }
+        let routeIDs = distances.sorted { first, second in
+            first.value == second.value ? first.key < second.key : first.value < second.value
+        }.map(\.key)
+        if routeIDs.isEmpty {
+            return model == .empty ? nil : RouteExplorerTap()
+        }
+        return RouteExplorerTap(routeIDs: routeIDs, badgeRouteIDs: [])
+    }
+
     private func nearestMarker(_ point: CGPoint) -> [Double]? {
         let all = (routeOverlay?.segments.flatMap(\.pointCoordinates) ?? []) + (routeOverlay?.pins.map(\.coordinates) ?? [])
         let candidates: [([Double], CGFloat)] = all.compactMap { c in
@@ -452,7 +613,8 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
     @objc private func markerTapped(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
         let location = gesture.location(in: self)
-        if let marker = nearestMarker(location) { onMarkerTap?(marker) }
+        if let explorer = explorerHit(at: location) { onExplorerTap?(explorer) }
+        else if let marker = nearestMarker(location) { onMarkerTap?(marker) }
         else if let onMapTap, let point = coordinate(at: location) { onMapTap(point) }
     }
     @objc private func mapTapped(_ gesture: UITapGestureRecognizer) {
@@ -486,6 +648,7 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         }
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
+        routeOverlay?.noteExplorerCameraActivity()
         if g.state == .began, onMarkerMove != nil { draggedMarker = nearestMarker(g.location(in: self)) }
         if let start = draggedMarker {
             if g.state == .ended, let end = coordinate(at: g.location(in: self)) { onMarkerMove?(start, end); draggedMarker = nil }
@@ -498,6 +661,7 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         publish()
     }
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
+        routeOverlay?.noteExplorerCameraActivity()
         let p = g.location(in: self)
         let next = min(12, max(0.1, scaleValue*g.scale))
         let ratio = next/scaleValue
@@ -505,6 +669,7 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         scaleValue = next; g.scale = 1; apply()
     }
     private func setAngle(_ value: CGFloat, around anchor: CGPoint) {
+        routeOverlay?.noteExplorerCameraActivity()
         let local = sheet.convert(anchor, from: self)
         angle = value
         apply()
@@ -617,6 +782,8 @@ struct MapCanvas: UIViewRepresentable {
     var onMarkerTap: (([Double]) -> Void)? = nil
     var onMarkerMove: (([Double], [Double]) -> Void)? = nil
     var onCenterChanged: (([Double]) -> Void)? = nil
+    var explorerOverlay: RouteExplorerRenderModel = .empty
+    var onExplorerTap: ((RouteExplorerTap) -> Void)? = nil
     func makeUIView(context: Context) -> UIView {
         guard let view = MapViewport(url: url, reference: reference, state: state) else { return UILabel.unavailableMap() }
         commands.view = view
@@ -625,7 +792,9 @@ struct MapCanvas: UIViewRepresentable {
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove
         view.onCenterChanged = onCenterChanged
+        view.onExplorerTap = onExplorerTap
         view.setRouteSegments(routeSegments, pins: routePins)
+        view.setExplorerOverlay(explorerOverlay)
         return view
     }
     func updateUIView(_ uiView: UIView, context: Context) {
@@ -635,7 +804,9 @@ struct MapCanvas: UIViewRepresentable {
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove
         view.onCenterChanged = onCenterChanged
+        view.onExplorerTap = onExplorerTap
         view.setRouteSegments(routeSegments, pins: routePins)
+        view.setExplorerOverlay(explorerOverlay)
         view.setSelection(point: selectedPointCoordinate, pin: selectedPinCoordinate)
         view.updateMarker(location, heading: heading)
     }
