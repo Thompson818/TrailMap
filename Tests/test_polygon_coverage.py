@@ -62,13 +62,26 @@ class FootprintGeometryTests(unittest.TestCase):
             "type": "MultiPolygon",
             "coordinates": [
                 [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
-                [[[10, 10], [11, 10], [11, 11], [10, 11], [10, 10]]],
+                [[[10, 0], [11, 0], [11, 1], [10, 1], [10, 0]]],
             ],
         })
         samples = footprint.interior_samples(24)
         self.assertTrue(any(p["lon"] < 2 for p in samples))
         self.assertTrue(any(p["lon"] > 9 for p in samples))
         self.assertTrue(all(footprint.contains_point(p["lon"], p["lat"]) for p in samples))
+        self.assertTrue(all((p["lon"] > 9) == (p["polygon"] == 1) for p in samples))
+
+    def test_thinned_samples_retain_small_middle_multipolygon_member(self):
+        footprint = Footprint.from_geojson({
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[0, 0], [10, 0], [10, 1], [0, 1], [0, 0]]],
+                [[[20, 0], [20.2, 0], [20.2, 0.2], [20, 0.2], [20, 0]]],
+                [[[30, 0], [40, 0], [40, 1], [30, 1], [30, 0]]],
+            ],
+        })
+        samples = footprint.interior_samples(12)
+        self.assertEqual({p["polygon"] for p in samples}, {0, 1, 2})
 
     def test_real_santa_cruz_corridor_sampling_is_fast_and_interior(self):
         plan = json.loads((ROOT / "data-pipeline/footprints/santa-cruz-mountains-plan.json").read_text())
@@ -122,6 +135,106 @@ class MetadataTests(unittest.TestCase):
         self.assertTrue(any("usable footprints differ" in failure for failure in failures))
 
 
+@unittest.skipIf(validator.zxy_to_tileid is None or validator.shapely_shape is None,
+                 "pmtiles/shapely packages are not installed")
+class VisibleOvershootTests(unittest.TestCase):
+    def _reader(self, z, x, y, data):
+        class Reader:
+            def __init__(self):
+                self.entries = {validator.zxy_to_tileid(z, x, y): (0, len(data))}
+
+            def info(self):
+                return {"minzoom": z, "maxzoom": z}
+
+            def get(self, tile_z, tile_x, tile_y):
+                return data if (tile_z, tile_x, tile_y) == (z, x, y) else None
+
+        return Reader()
+
+    def test_nonempty_vector_tile_outside_usable_footprint_fails(self):
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z) + 1
+        y = validator.y_of(0.005, z)
+        reader = self._reader(z, x, y, tiny_mvt("transportation"))
+        failures = []
+        report = []
+        validator.check_outside_tiles(reader, (0, 0, 0.08, 0.08), "base", failures, report,
+                                      footprint=footprint)
+        self.assertTrue(any("renderable-content tiles" in failure for failure in failures), report)
+
+    def test_empty_vector_tile_outside_usable_footprint_is_only_diagnostic(self):
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z) + 1
+        y = validator.y_of(0.005, z)
+        reader = self._reader(z, x, y, b"")
+        failures = []
+        report = []
+        validator.check_outside_tiles(reader, (0, 0, 0.08, 0.08), "base", failures, report,
+                                      footprint=footprint)
+        self.assertEqual(failures, [])
+        self.assertTrue(any("outside usable footprint" in line for line in report))
+
+    def test_line_crossing_outside_usable_footprint_fails_visible_leak_check(self):
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z)
+        y = validator.y_of(0.005, z)
+        points = [tile_units_for_lonlat(0.005, 0.005, z, x, y),
+                  tile_units_for_lonlat(0.02, 0.005, z, x, y)]
+        reader = self._reader(z, x, y, line_mvt("transportation", points))
+        failures = []
+        report = []
+        validator.check_vector_visible_feature_leakage(reader, footprint, "base", failures, report)
+        self.assertTrue(any("renderable vector geometry" in failure for failure in failures), report)
+
+    def test_line_inside_usable_footprint_passes_visible_leak_check(self):
+        footprint = Footprint.from_geojson(polygon([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]))
+        z = 13
+        x = validator.x_of(0.005, z)
+        y = validator.y_of(0.005, z)
+        points = [tile_units_for_lonlat(0.002, 0.005, z, x, y),
+                  tile_units_for_lonlat(0.008, 0.005, z, x, y)]
+        reader = self._reader(z, x, y, line_mvt("transportation", points))
+        failures = []
+        report = []
+        validator.check_vector_visible_feature_leakage(reader, footprint, "base", failures, report)
+        self.assertEqual(failures, [], report)
+        self.assertTrue(any("no renderable geometry" in line for line in report))
+
+
+class VectorCoverageTests(unittest.TestCase):
+    def test_disconnected_member_without_nonempty_tile_is_a_failure(self):
+        footprint = Footprint.from_geojson({
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01], [0, 0]]],
+                [[[10, 10], [10.01, 10], [10.01, 10.01], [10, 10.01], [10, 10]]],
+            ],
+        })
+        z = 13
+        present_x = validator.x_of(0.005, z)
+        present_y = validator.y_of(0.005, z)
+
+        class Reader:
+            def info(self):
+                return {"minzoom": z, "maxzoom": z}
+
+            def get(self, tile_z, x, y):
+                if (tile_z, x, y) == (z, present_x, present_y):
+                    return tiny_mvt("transportation")
+                return None
+
+        probes = footprint.interior_samples(24)
+        self.assertTrue(any(probe["polygon"] == 1 for probe in probes))
+        failures = []
+        report = []
+        validator.check_vector_interior_transects(
+            Reader(), footprint, probes, "base", "transportation", failures, report)
+        self.assertTrue(any("polygon member(s) 1" in failure for failure in failures), report)
+
+
 class SqliteCoverageTests(unittest.TestCase):
     def _footprint(self):
         return Footprint.from_geojson({
@@ -154,7 +267,7 @@ class SqliteCoverageTests(unittest.TestCase):
         db.commit()
         db.close()
 
-    def test_graph_outside_leak_fails_with_coordinate_examples(self):
+    def test_graph_outside_overshoot_warns_without_failing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "graph.sqlite"
             nodes = [(0.5, 0.5)] + [(1.2, 0.5)] * 8
@@ -163,8 +276,14 @@ class SqliteCoverageTests(unittest.TestCase):
             report = []
             validator.check_graph_coverage(path, self._footprint(), [], (0, 0, 1, 1), 1e-4,
                                            0.05, failures, report)
-        self.assertTrue(any("outside the usable footprint" in failure for failure in failures))
+            strict_failures = []
+            validator.check_graph_coverage(path, self._footprint(), [], (0, 0, 1, 1), 1e-4,
+                                           0.05, strict_failures, [], strict_usable=True)
+        self.assertEqual(failures, [])
+        self.assertTrue(any("acquisition-margin overshoot" in line and "warning" in line
+                            for line in report))
         self.assertTrue(any("outside examples" in line for line in report))
+        self.assertTrue(any("outside the usable footprint" in failure for failure in strict_failures))
 
     def test_elevation_height_decodes_deflate_block(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,6 +327,36 @@ def _length_delim(field, payload):
 def tiny_mvt(layer_name):
     layer = _length_delim(1, layer_name.encode()) + _length_delim(2, b"")
     return _length_delim(3, layer)
+
+
+def _zigzag_encode(value):
+    return (value << 1) ^ (value >> 31)
+
+
+def line_mvt(layer_name, points, extent=4096):
+    commands = [_varint((1 << 3) | 1)]
+    first = points[0]
+    commands.append(_varint(_zigzag_encode(first[0])) + _varint(_zigzag_encode(first[1])))
+    previous = first
+    if len(points) > 1:
+        commands.append(_varint(((len(points) - 1) << 3) | 2))
+        for point in points[1:]:
+            commands.append(_varint(_zigzag_encode(point[0] - previous[0])) +
+                            _varint(_zigzag_encode(point[1] - previous[1])))
+            previous = point
+    geometry_payload = b"".join(commands)
+    feature = bytes([(3 << 3), 2]) + _length_delim(4, geometry_payload)
+    layer = (_length_delim(1, layer_name.encode()) + _length_delim(2, feature) +
+             bytes([(5 << 3)]) + _varint(extent))
+    return _length_delim(3, layer)
+
+
+def tile_units_for_lonlat(lon, lat, z, x, y, extent=4096):
+    n = 1 << z
+    px = ((lon + 180.0) / 360.0 * n - x) * extent
+    merc = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0
+    py = (merc * n - y) * extent
+    return int(round(px)), int(round(py))
 
 
 def write_pmtiles(path, tiles, bounds, tile_type):

@@ -220,7 +220,7 @@ python3 data-pipeline/assemble_region_pack.py \
 It recreates `data-pipeline/build/<region-id>/pack/` from current staging outputs, copies base/terrain/contours/graph/places/elevation/cartography/icon artifacts, writes metadata, hashes final bytes, validates the zip, and emits `data-pipeline/build/<region-id>/<region-id>.trailmappack`. Never leave stale artifacts in the final pack directory. Preserve superseded candidates outside the pack directory. The generated files are:
 
 - `catalog.json` — build report/catalog consumed by web `/api/v1/catalog`; include components, artifacts, checksums, zooms, bounds, sources and capabilities.
-- `coverage.json` — rectangular acquisition envelope plus the usable MultiPolygon footprint for diagnostics.
+- `coverage.json` — rectangular acquisition envelope plus the authoritative usable Polygon/MultiPolygon footprint consumed by route generation, masking, diagnostics, and coverage validation.
 - `manifest.json` — installer contract, schemaVersion 1.
 
 ### 5.10 Production included-route requirement
@@ -325,7 +325,7 @@ This covers the three bundled manifests, a synthetic unknown-ID pack with rename
 
 ### 7.2 Archive and coverage parity
 
-For final Glacier-style pack files, point the gate at the pack directory. It reads the rectangular acquisition envelope and usable MultiPolygon footprint from `coverage.json`/`manifest.json` automatically:
+For final Glacier-style pack files, point the gate at the pack directory. It reads the rectangular acquisition envelope and usable Polygon/MultiPolygon footprint from `coverage.json`/`manifest.json` automatically. `coverage.json footprint` is authoritative and is the same usable polygon contract enforced by footprint-aware route generation:
 
 ```sh
 python3 scripts/validate_coverage_parity.py --pack-dir <pack-dir>

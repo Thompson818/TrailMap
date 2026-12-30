@@ -7,17 +7,24 @@ MultiPolygon footprint, validation becomes polygon-aware:
 
   * PMTiles headers still declare the rectangular acquisition envelope;
   * terrain archives must include representative tiles intersecting the usable
-    footprint, but are not required to omit acquisition-margin tiles outside it;
+    footprint;
+  * visible artifacts are content-aware: non-empty base/contour/terrain tiles
+    wholly outside the usable footprint fail, and base/contour MVT geometry is
+    decoded around boundary tiles to catch renderable leakage; empty containers
+    remain diagnostics;
   * base/contour vector archives are sampled along interior horizontal and
     vertical scanline transects rather than only at rectangle edges;
-  * graph/places SQLite artifacts are checked for bulk leakage outside the
-    usable footprint and for basic non-empty spatial content;
+  * graph/places SQLite artifacts are checked for basic non-empty spatial
+    content; outside-footprint nodes/rows are invisible acquisition-margin
+    overshoot diagnostics/warnings, not automatic failures;
   * elevation.sqlite is sampled at interior footprint points using the same
-    block addressing/deflate/int16 decoding as the client reader.
+    block addressing/deflate/int16 decoding as the client reader, while
+    outside-footprint blocks are likewise invisible overshoot diagnostics.
 
-Self-contained: stdlib + the `pmtiles` python package when PMTiles archives are
-opened.  Geometry handling is dependency-free and supports concave corridors,
-holes, and MultiPolygon members.  Antimeridian-crossing regions are outside the
+Self-contained core geometry is stdlib-only and supports concave corridors,
+holes, and MultiPolygon members.  The `pmtiles` python package is required when
+PMTiles archives are opened; Shapely is used when available for exact visible
+vector-feature leakage checks.  Antimeridian-crossing regions are outside the
 pipeline contract.
 
 Usage:
@@ -45,6 +52,21 @@ try:
     from coverage_geometry import Footprint, GeometryError, rectangle_from
 except ImportError:  # allows `python -m unittest` imports as scripts.validate_coverage_parity
     from scripts.coverage_geometry import Footprint, GeometryError, rectangle_from
+
+try:
+    from shapely import make_valid
+    from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon as ShapelyMultiPolygon
+    from shapely.geometry import Point, Polygon as ShapelyPolygon, box as shapely_box, shape as shapely_shape
+except ImportError:  # exact visible-feature validation is optional; tile-level checks still run
+    make_valid = None
+    LineString = None
+    MultiLineString = None
+    MultiPoint = None
+    ShapelyMultiPolygon = None
+    Point = None
+    ShapelyPolygon = None
+    shapely_box = None
+    shapely_shape = None
 
 try:
     from pmtiles.reader import MmapSource
@@ -165,6 +187,96 @@ def decode_mvt(data):
     return layers
 
 
+
+def _zigzag(value):
+    return (value >> 1) ^ -(value & 1)
+
+
+def _packed_varints(data):
+    values = []
+    pos = 0
+    while pos < len(data):
+        value, pos = _varint(data, pos)
+        values.append(value)
+    return values
+
+
+def _decode_mvt_geometry(data):
+    """Decode MVT command integers into line parts in tile-local coordinates."""
+    values = _packed_varints(data)
+    parts = []
+    current = []
+    pos = 0
+    x = 0
+    y = 0
+    while pos < len(values):
+        command = values[pos] & 7
+        count = values[pos] >> 3
+        pos += 1
+        if command in (1, 2):  # MoveTo / LineTo
+            for _index in range(count):
+                if pos + 1 >= len(values):
+                    raise ValueError('truncated MVT geometry coordinates')
+                x += _zigzag(values[pos])
+                y += _zigzag(values[pos + 1])
+                pos += 2
+                if command == 1:
+                    if current:
+                        parts.append(current)
+                    current = [(x, y)]
+                else:
+                    current.append((x, y))
+        elif command == 7:  # ClosePath
+            if current and current[0] != current[-1]:
+                current.append(current[0])
+        else:
+            raise ValueError(f'unsupported MVT geometry command {command}')
+    if current:
+        parts.append(current)
+    return parts
+
+
+def decode_mvt_detailed(data):
+    """Decode an MVT tile into layer feature geometries.
+
+    Returns [{name, extent, features:[{type, parts}]}].  Geometry parts remain
+    in tile-local coordinates; callers need the tile z/x/y to georeference them.
+    Only the geometry fields needed by coverage validation are interpreted.
+    """
+    if data[:2] == b'\x1f\x8b':
+        data = gzip.decompress(data)
+    layers = []
+    for field, wire, value in _fields(data):
+        if field != 3 or wire != 2:
+            continue
+        layer = {'name': None, 'extent': 4096, 'features': []}
+        feature_messages = []
+        for lf, lw, lv in _fields(value):
+            if lf == 1 and lw == 2:
+                layer['name'] = lv.decode('utf-8', 'replace')
+            elif lf == 2 and lw == 2:
+                feature_messages.append(lv)
+            elif lf == 5 and lw == 0:
+                layer['extent'] = int(lv)
+        if layer['name'] is None:
+            continue
+        for feature in feature_messages:
+            geometry_type = None
+            geometry_data = None
+            for ff, fw, fv in _fields(feature):
+                if ff == 3 and fw == 0:
+                    geometry_type = int(fv)
+                elif ff == 4 and fw == 2:
+                    geometry_data = fv
+            if geometry_data is not None:
+                layer['features'].append({
+                    'type': geometry_type,
+                    'parts': _decode_mvt_geometry(geometry_data),
+                })
+        layers.append(layer)
+    return layers
+
+
 # ---------------------------------------------------------------------------
 # Tile math helpers
 # ---------------------------------------------------------------------------
@@ -187,6 +299,80 @@ def tile_lonlat_bounds(z, x, y):
         return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * ty / n))))
 
     return west, lat_of(y + 1), east, lat_of(y)
+
+
+def mvt_point_to_lonlat(z, x, y, px, py, extent):
+    """Georeference one MVT tile-local point using Web-Mercator tile math."""
+    n = 1 << z
+    lon = (x + px / float(extent)) / n * 360.0 - 180.0
+    mercator_y = (y + py / float(extent)) / n
+    lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * mercator_y))))
+    return lon, lat
+
+
+def _signed_area(ring):
+    return sum(a[0] * b[1] - b[0] * a[1]
+               for a, b in zip(ring, ring[1:] + ring[:1])) / 2.0
+
+
+def _mvt_feature_geometry(feature, z, x, y, extent):
+    """Convert one decoded MVT feature to a Shapely lon/lat geometry."""
+    if shapely_shape is None:
+        return None
+    converted = []
+    for part in feature['parts']:
+        converted.append([mvt_point_to_lonlat(z, x, y, px, py, extent) for px, py in part])
+    geometry_type = feature['type']
+    try:
+        if geometry_type == 1:  # point / multipoint
+            points = [point for part in converted for point in part]
+            if not points:
+                return None
+            return Point(points[0]) if len(points) == 1 else MultiPoint(points)
+        if geometry_type == 2:  # line / multiline
+            lines = [part for part in converted if len(part) >= 2]
+            if not lines:
+                return None
+            return LineString(lines[0]) if len(lines) == 1 else MultiLineString(lines)
+        if geometry_type == 3:  # polygon / multipolygon
+            rings = []
+            for part in converted:
+                if len(part) < 3:
+                    continue
+                if part[0] != part[-1]:
+                    part = part + [part[0]]
+                rings.append(part)
+            if not rings:
+                return None
+            polygons = []
+            current = None
+            for ring in rings:
+                # MVT exterior rings are clockwise in y-down screen space;
+                # after conversion to y-up lon/lat they have negative signed area.
+                exterior = _signed_area(ring) < 0
+                if current is None or exterior:
+                    current = {'shell': ring, 'holes': []}
+                    polygons.append(current)
+                else:
+                    current['holes'].append(ring)
+            built = []
+            for polygon in polygons:
+                try:
+                    geom = ShapelyPolygon(polygon['shell'], polygon['holes'])
+                    if not geom.is_empty:
+                        built.append(geom)
+                except (TypeError, ValueError):
+                    continue
+            if not built:
+                return None
+            geom = built[0] if len(built) == 1 else ShapelyMultiPolygon(built)
+        else:
+            return None
+        if not geom.is_valid and make_valid is not None:
+            geom = make_valid(geom)
+        return geom
+    except (TypeError, ValueError):
+        return None
 
 
 def tile_range_for_bounds(bounds, z):
@@ -335,19 +521,42 @@ def load_pack_geometry(args, failures, report):
 # PMTiles checks
 # ---------------------------------------------------------------------------
 
+def _tile_has_renderable_content(label, data):
+    """Best-effort tile payload check used for usable-footprint overshoot.
+
+    Raster terrain tiles are renderable payloads by contract.  Vector tiles are
+    decoded so an empty container in acquisition margin remains only a warning.
+    """
+    if not data:
+        return False
+    if label not in ('base', 'contours'):
+        return True
+    try:
+        return sum(decode_mvt(data).values()) > 0
+    except (ValueError, IndexError, gzip.BadGzipFile):
+        # An undecodable tile is already a correctness problem if it is needed;
+        # outside the usable footprint treat it as potentially renderable rather
+        # than hiding it behind an empty-container exception.
+        return True
+
+
 def check_outside_tiles(reader, envelope, label, failures, report, footprint=None,
                         strict_usable=False):
     """No tile wholly outside the acquisition envelope may exist.
 
-    In polygon mode, tiles wholly outside the usable footprint are counted as a
-    diagnostic.  They are legal acquisition/interpolation margin unless
-    --strict-outside-usable is requested.
+    In polygon mode, usable-footprint overshoot is content-aware for visible
+    artifacts: empty vector containers are diagnostics, while non-empty vector
+    tiles or raster terrain tiles wholly outside the usable footprint fail
+    because their contents are renderable.  --strict-outside-usable additionally
+    fails even empty outside containers.
     """
     fw, fs, fe, fn = envelope
     h = reader.info()
     total_bad = 0
     total_outside_usable = 0
     total_entries = 0
+    total_outside_renderable = 0
+    renderable_examples = []
     by_zoom = archive_tiles_by_zoom(reader)
     for z in range(h['minzoom'], h['maxzoom'] + 1):
         bad = []
@@ -357,8 +566,13 @@ def check_outside_tiles(reader, envelope, label, failures, report, footprint=Non
             tw, ts, te, tn = tile_lonlat_bounds(z, x, y)
             if te <= fw or tw >= fe or tn <= fs or ts >= fn:
                 bad.append(f'{z}/{x}/{y}')
-            elif footprint is not None and not footprint.intersects_bbox(tw, ts, te, tn):
-                outside_usable.append(f'{z}/{x}/{y}')
+            elif footprint is not None and not footprint.intersects_bbox_area(tw, ts, te, tn):
+                tile = f'{z}/{x}/{y}'
+                outside_usable.append(tile)
+                if _tile_has_renderable_content(label, reader.get(z, x, y)):
+                    total_outside_renderable += 1
+                    if len(renderable_examples) < 4:
+                        renderable_examples.append(tile)
         if bad:
             total_bad += len(bad)
             report.append(f'- {label} z{z}: {len(bad)} tiles wholly outside acquisition envelope '
@@ -375,9 +589,121 @@ def check_outside_tiles(reader, envelope, label, failures, report, footprint=Non
     if footprint is not None:
         report.append(f'  {label}: {total_outside_usable}/{total_entries} tiles are outside usable '
                       'footprint but inside/at the acquisition envelope')
-        if strict_usable and total_outside_usable:
-            failures.append(f'{label}: {total_outside_usable} tiles exist wholly outside the usable footprint')
+        if total_outside_renderable:
+            report.append(f'- {label}: {total_outside_renderable} tiles outside usable footprint contain '
+                          f'renderable content (e.g. {", ".join(renderable_examples)})')
+            failures.append(f'{label}: {total_outside_renderable} renderable-content tiles exist wholly '
+                            'outside the usable footprint')
+        strict_empty = total_outside_usable - total_outside_renderable
+        if strict_usable and strict_empty:
+            failures.append(f'{label}: {strict_empty} empty/undecoded container tiles exist wholly '
+                            'outside the usable footprint')
     return total_bad
+
+
+def _spread_selection(items, limit):
+    if len(items) <= limit:
+        return list(items)
+    if limit == 1:
+        return [items[len(items) // 2]]
+    indexes = sorted(set(int(round(i * (len(items) - 1) / float(limit - 1)))
+                         for i in range(limit)))
+    return [items[index] for index in indexes]
+
+
+def check_vector_visible_feature_leakage(reader, footprint, label, failures, report,
+                                         max_boundary_tiles_per_zoom=96, leak_tile_limit=20):
+    """Inspect boundary/outside vector tiles for renderable geometry outside the footprint.
+
+    Tile presence alone is only a container diagnostic.  This check decodes MVT
+    feature geometry in tiles that straddle or lie outside the usable polygon and
+    fails when a feature extends beyond a small tile-quantization tolerance.
+    Deep-interior tiles are skipped after proving their expanded tile box is
+    covered by the footprint; boundary tiles are deterministically capped per
+    zoom to keep large archives practical.
+    """
+    if shapely_shape is None:
+        report.append(f'  {label} visible leakage: shapely unavailable; only tile-container '
+                      'overshoot diagnostics were possible')
+        return
+    usable = shapely_shape(footprint.geojson)
+    if not usable.is_valid and make_valid is not None:
+        usable = make_valid(usable)
+    by_zoom = archive_tiles_by_zoom(reader)
+    scanned_tiles = 0
+    scanned_features = 0
+    leaking_tiles = []
+    decode_warnings = []
+    stopped_early = False
+
+    for z in sorted(by_zoom):
+        outside = []
+        boundary = []
+        tile_width = 360.0 / (1 << z)
+        for x, y in sorted(by_zoom[z]):
+            tw, ts, te, tn = tile_lonlat_bounds(z, x, y)
+            if not footprint.intersects_bbox_area(tw, ts, te, tn):
+                outside.append((x, y))
+                continue
+            # MVT geometry carries a small tile buffer.  Deep tiles whose
+            # slightly expanded box remains inside the footprint cannot leak a
+            # meaningful rendered feature outside it.
+            margin = tile_width * 0.04
+            if usable.covers(shapely_box(tw - margin, ts - margin, te + margin, tn + margin)):
+                continue
+            boundary.append((x, y))
+        scan = outside + _spread_selection(boundary, max_boundary_tiles_per_zoom)
+        for x, y in scan:
+            data = reader.get(z, x, y)
+            if not data:
+                continue
+            try:
+                layers = decode_mvt_detailed(data)
+            except (ValueError, IndexError, gzip.BadGzipFile) as exc:
+                if len(decode_warnings) < 3:
+                    decode_warnings.append(f'{z}/{x}/{y}:{exc}')
+                continue
+            scanned_tiles += 1
+            tile_leak = None
+            buffered_cache = {}
+            for layer in layers:
+                extent = layer['extent'] or 4096
+                tolerance = tile_width * 2.5 / float(extent)
+                key = round(tolerance, 14)
+                if key not in buffered_cache:
+                    buffered_cache[key] = usable.buffer(tolerance, resolution=1)
+                buffered = buffered_cache[key]
+                for feature in layer['features']:
+                    scanned_features += 1
+                    geometry = _mvt_feature_geometry(feature, z, x, y, extent)
+                    if geometry is None or geometry.is_empty or buffered.covers(geometry):
+                        continue
+                    tile_leak = f'{z}/{x}/{y} layer {layer["name"]} type {feature["type"]}'
+                    break
+                if tile_leak:
+                    break
+            if tile_leak:
+                leaking_tiles.append(tile_leak)
+                if len(leaking_tiles) >= leak_tile_limit:
+                    stopped_early = True
+                    break
+        if stopped_early:
+            break
+
+    if leaking_tiles:
+        report.append(f'- {label} visible leakage: {len(leaking_tiles)}'
+                      f'{"+" if stopped_early else ""} scanned boundary/outside tiles contain '
+                      f'renderable geometry beyond usable-footprint quantization tolerance '
+                      f'({scanned_features} features in {scanned_tiles} tiles scanned; '
+                      f'e.g. {", ".join(leaking_tiles[:4])})')
+        failures.append(f'{label}: renderable vector geometry extends outside the usable footprint '
+                        f'in {len(leaking_tiles)}{"+" if stopped_early else ""} scanned tiles')
+    else:
+        detail = f'+ {label} visible leakage: no renderable geometry outside usable footprint '
+        detail += f'({scanned_features} features in {scanned_tiles} boundary/outside tiles scanned)'
+        report.append(detail)
+    if decode_warnings:
+        report.append(f'  {label} visible leakage decode warnings: {"; ".join(decode_warnings)}')
 
 
 def check_terrain_tile_intersections(reader, envelope, footprint, failures, report):
@@ -419,6 +745,13 @@ def check_vector_interior_transects(reader, footprint, probes, label, expected_l
     total_features = 0
     expected_features = 0
     layer_totals = {}
+    member_stats = {}
+
+    def member_bad(probe, bad):
+        member = probe.get('polygon', 0)
+        total, bad_count = member_stats.get(member, (0, 0))
+        member_stats[member] = (total + 1, bad_count + (1 if bad else 0))
+
     for probe in probes:
         lon, lat = probe['lon'], probe['lat']
         x, y = x_of(lon, z), y_of(lat, z)
@@ -426,11 +759,13 @@ def check_vector_interior_transects(reader, footprint, probes, label, expected_l
         data = reader.get(z, x, y)
         if data is None:
             missing.append(where)
+            member_bad(probe, True)
             continue
         try:
             layers = decode_mvt(data)
         except (ValueError, IndexError, gzip.BadGzipFile) as exc:
             empty.append(f'{where} undecodable:{exc}')
+            member_bad(probe, True)
             continue
         count = sum(layers.values())
         tiles_seen += 1
@@ -440,8 +775,12 @@ def check_vector_interior_transects(reader, footprint, probes, label, expected_l
             layer_totals[layer] = layer_totals.get(layer, 0) + layer_count
         if count == 0:
             empty.append(where)
+        member_bad(probe, count == 0)
     bad_count = len(missing) + len(empty)
-    hard = bad_count > len(probes) * max_bad_fraction or expected_features == 0
+    empty_members = sorted(str(member) for member, (total, bad) in member_stats.items()
+                           if total and bad == total)
+    hard = (bad_count > len(probes) * max_bad_fraction or expected_features == 0 or
+            bool(empty_members))
     status = 'ok' if bad_count == 0 and expected_features else ('FAIL' if hard else 'warn')
     top_layers = ', '.join(f'{name}={count}' for name, count in
                            sorted(layer_totals.items(), key=lambda item: (-item[1], item[0]))[:5])
@@ -452,11 +791,15 @@ def check_vector_interior_transects(reader, footprint, probes, label, expected_l
         + (f'; layers {top_layers}' if top_layers else '')
         + (f'; missing tiles: {missing[:3]}' if missing else '')
         + (f'; empty tiles: {empty[:3]}' if empty else '')
+        + (f'; polygon member(s) with only missing/empty samples: {", ".join(empty_members)}'
+           if empty_members else '')
         + (f'; NO {expected_layer} features across interior probes' if expected_features == 0 else ''))
     if hard:
         failures.append(
             f'{label}: systematic missing/empty vector tiles or no {expected_layer} features '
-            f'across {len(probes)} interior footprint transect samples')
+            f'across {len(probes)} interior footprint transect samples'
+            + (f'; polygon member(s) {", ".join(empty_members)} have no non-empty sampled tile'
+               if empty_members else ''))
 
 
 def check_edge_transects(reader, footprint, samples_per_edge, failures, report,
@@ -624,7 +967,7 @@ def _scanline_proximity_report(rows, probes):
 
 
 def check_graph_coverage(path, footprint, probes, envelope, epsilon, max_outside_fraction,
-                         failures, report):
+                         failures, report, strict_usable=False):
     label = 'routing graph'
     db = _open_sqlite(path, label, failures)
     if db is None:
@@ -642,21 +985,21 @@ def check_graph_coverage(path, footprint, probes, envelope, epsilon, max_outside
         sample_limit = max(200, len(probes) * 20)
         stride = max(1, int(math.ceil(node_count / float(sample_limit))) if node_count else 1)
         rows = []
-        for index, (lon_micro, lat_micro) in enumerate(
-                db.execute('SELECT lonMicro,latMicro FROM nodes ORDER BY id')):
-            if index % stride == 0:
-                rows.append((index, lon_micro / 1e6, lat_micro / 1e6))
+        for index, lon_micro, lat_micro in db.execute(
+                'SELECT id,lonMicro,latMicro FROM nodes WHERE id % ? = 0 ORDER BY id', (stride,)):
+            rows.append((index, lon_micro / 1e6, lat_micro / 1e6))
         inside, outside_examples = _inside_counts(rows, footprint, 1e-6)
         sampled = len(rows)
         outside = sampled - inside
         fraction = outside / float(sampled or 1)
-        status = fraction <= max_outside_fraction and node_count and edge_count
+        status = node_count and edge_count
+        overshoot_status = 'warning' if fraction > max_outside_fraction else 'diagnostic'
         report.append(
             f'{"+" if status else "-"} routing graph: nodes={node_count} edges={edge_count}; '
             f'{inside}/{sampled} sampled nodes inside usable footprint '
-            f'({outside} outside, fraction {fraction:.3f})'
+            f'({outside} acquisition-margin overshoot, fraction {fraction:.3f}, {overshoot_status})'
             + (f'; outside examples {outside_examples}' if outside_examples else ''))
-        if fraction > max_outside_fraction:
+        if strict_usable and fraction > max_outside_fraction:
             failures.append(f'{label}: {fraction:.1%} of sampled nodes are outside the usable footprint')
 
         cell_degrees = float(meta.get('cellDegrees', '0.001'))
@@ -678,7 +1021,8 @@ def check_graph_coverage(path, footprint, probes, envelope, epsilon, max_outside
         db.close()
 
 
-def check_places_coverage(path, footprint, probes, max_outside_fraction, failures, report):
+def check_places_coverage(path, footprint, probes, max_outside_fraction, failures, report,
+                          strict_usable=False):
     label = 'places'
     db = _open_sqlite(path, label, failures)
     if db is None:
@@ -693,22 +1037,24 @@ def check_places_coverage(path, footprint, probes, max_outside_fraction, failure
         sample_limit = 2000
         stride = max(1, int(math.ceil(count / float(sample_limit))) if count else 1)
         rows = []
-        for index, (lon, lat) in enumerate(db.execute('SELECT lon,lat FROM places ORDER BY id')):
-            if index % stride == 0:
-                rows.append((index, float(lon), float(lat)))
+        for index, lon, lat in db.execute(
+                'SELECT id,lon,lat FROM places WHERE id % ? = 0 ORDER BY id', (stride,)):
+            rows.append((index, float(lon), float(lat)))
         inside, outside_examples = _inside_counts(rows, footprint, 1e-6)
         sampled = len(rows)
         outside = sampled - inside
         fraction = outside / float(sampled or 1)
-        status = fraction <= max_outside_fraction and count
+        status = bool(count)
+        overshoot_status = 'warning' if fraction > max_outside_fraction else 'diagnostic'
         report.append(
             f'{"+" if status else "-"} places: rows={count}; {inside}/{sampled} sampled places inside '
-            f'usable footprint ({outside} outside, fraction {fraction:.3f})'
+            f'usable footprint ({outside} acquisition-margin overshoot, fraction {fraction:.3f}, '
+            f'{overshoot_status})'
             + (f'; outside examples {outside_examples}' if outside_examples else ''))
         proximity = _scanline_proximity_report(rows, probes)
         if proximity:
             report.append(f'  places scanline proximity: {proximity}')
-        if fraction > max_outside_fraction:
+        if strict_usable and fraction > max_outside_fraction:
             failures.append(f'{label}: {fraction:.1%} of sampled places are outside the usable footprint')
     except (sqlite3.Error, ValueError) as exc:
         failures.append(f'{label}: validation failed for {path}: {exc}')
@@ -771,7 +1117,7 @@ def elevation_height(db, grid, lon, lat, cache):
 
 
 def check_elevation_coverage(path, footprint, probes, envelope, epsilon,
-                             max_bad_fraction, failures, report):
+                             max_bad_fraction, failures, report, strict_usable=False):
     label = 'elevation profile grid'
     db = _open_sqlite(path, label, failures)
     if db is None:
@@ -791,6 +1137,25 @@ def check_elevation_coverage(path, footprint, probes, envelope, epsilon,
                       f'(max delta vs acquisition envelope {delta:.6f} deg)')
         if delta > epsilon:
             failures.append(f'{label}: grid envelope {list(actual_envelope)} != acquisition envelope {list(envelope)}')
+        outside_blocks = []
+        total_blocks = 0
+        for block_x, block_y in db.execute('SELECT blockX,blockY FROM blocks WHERE gridID=?', (grid_id,)):
+            total_blocks += 1
+            x0 = block_x * 256
+            x1 = min(columns, x0 + 256)
+            y0 = block_y * 256
+            y1 = min(rows, y0 + 256)
+            block_bounds = (west + x0 * step_lon, north - y1 * step_lat,
+                            west + x1 * step_lon, north - y0 * step_lat)
+            if not footprint.intersects_bbox_area(*block_bounds):
+                outside_blocks.append(f'{block_x},{block_y}')
+        if total_blocks:
+            report.append(f'  elevation blocks: {len(outside_blocks)}/{total_blocks} are acquisition-margin '
+                          'overshoot outside the usable footprint (invisible internal index; diagnostic)'
+                          + (f'; examples {outside_blocks[:5]}' if outside_blocks else ''))
+            if strict_usable and outside_blocks:
+                failures.append(f'{label}: {len(outside_blocks)} blocks exist wholly outside the usable footprint')
+
         grid = (grid_id, west, north, step_lon, step_lat, columns, rows, no_data)
         cache = {}
         missing = []
@@ -883,12 +1248,13 @@ def main():
                    help='fraction of vector samples allowed missing/empty before failing '
                         '(default 0.5: systematic gaps fail, isolated wilderness holes warn)')
     p.add_argument('--max-sqlite-outside-fraction', type=float, default=0.05,
-                   help='maximum sampled graph/places coordinate fraction outside usable footprint')
+                   help='sampled graph/places overshoot fraction that escalates the diagnostic to a '
+                        'warning (only --strict-outside-usable makes it a failure)')
     p.add_argument('--max-elevation-bad-fraction', type=float, default=0.0,
                    help='maximum interior elevation samples allowed missing/no-data')
     p.add_argument('--strict-outside-usable', action='store_true',
-                   help='fail PMTiles entries wholly outside the usable footprint instead of treating '
-                        'them as legal acquisition margin')
+                   help='also fail invisible SQLite overshoot and empty PMTiles containers outside the '
+                        'usable footprint; non-empty visible overshoot already fails by default')
     p.add_argument('--bounds-epsilon', type=float, default=1e-4,
                    help='max degrees of slack when comparing declared rectangular bounds')
     args = p.parse_args()
@@ -951,18 +1317,22 @@ def main():
         if 'base' in readers:
             check_vector_interior_transects(readers['base'], footprint, probes, 'base', 'transportation',
                                             failures, report, args.max_bad_fraction)
+            check_vector_visible_feature_leakage(readers['base'], footprint, 'base', failures, report)
         if 'contours' in readers:
             check_vector_interior_transects(readers['contours'], footprint, probes, 'contours', 'contour',
                                             failures, report, args.max_bad_fraction)
+            check_vector_visible_feature_leakage(readers['contours'], footprint, 'contours', failures, report)
         if 'graph' in paths and Path(paths['graph']).is_file():
             check_graph_coverage(paths['graph'], footprint, probes, rectangle, args.bounds_epsilon,
-                                 args.max_sqlite_outside_fraction, failures, report)
+                                 args.max_sqlite_outside_fraction, failures, report,
+                                 strict_usable=args.strict_outside_usable)
         if 'places' in paths and Path(paths['places']).is_file():
             check_places_coverage(paths['places'], footprint, probes, args.max_sqlite_outside_fraction,
-                                  failures, report)
+                                  failures, report, strict_usable=args.strict_outside_usable)
         if 'elevation' in paths and Path(paths['elevation']).is_file():
             check_elevation_coverage(paths['elevation'], footprint, probes, rectangle, args.bounds_epsilon,
-                                     args.max_elevation_bad_fraction, failures, report)
+                                     args.max_elevation_bad_fraction, failures, report,
+                                     strict_usable=args.strict_outside_usable)
     elif 'base' in readers:
         check_edge_transects(readers['base'], rectangle, args.samples_per_edge, failures, report,
                              args.max_bad_fraction)
