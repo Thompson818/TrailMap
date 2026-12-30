@@ -233,6 +233,21 @@ Temporary or seasonal closure does not by itself disqualify an otherwise popular
 
 Document any exception before publication. A small or highly constrained region may ship fewer than 50 only when the coordinator records why the region cannot support 50 distinct authoritative popular hikes and the user explicitly approves that exception. Never ship an empty, synthetic, duplicated, or unreviewed catalog merely to satisfy the artifact contract.
 
+#### Production route pipeline
+
+Use a reviewed multi-stage pipeline; do not hand-edit production geometry or approvals:
+
+1. **Research inventory and recipes** with authoritative popularity evidence. Inventory agents rank candidates; recipe agents convert them to schema-v1 recipes with evidence-backed WGS84 anchors. Reject outside-footprint, permanently non-routable, redundant, or ambiguous routes rather than guessing.
+2. **Merge mechanically** with `route_catalog/merge_workflow_recipes.py`. The merger validates schema and detects duplicates but does not editorially approve anything.
+3. **Build schema-v1 drafts** with `route_catalog/build_region_route_drafts.py` against the exact pack directory that will be assembled. Inspect `draft-build-report.json`, each `review.json`, snap failures, footprint exceptions, false loops, and distance mismatches.
+4. **Repair and supplement** before editorial review. Repair stale lollipop/access-stem recipes, correct evidence-backed snap failures, and replace out-of-scope or defective routes with the next most popular in-footprint candidates. Apply judgment-based agent output only through `route_catalog/apply_route_recipe_repairs.py`, then regenerate drafts because recipe or graph bytes invalidate prior candidates.
+5. **Prepare independent review inputs** with `route_catalog/prepare_route_review_inputs.py`. Editorial agents must independently verify managing-agency evidence, popularity, distance consistency, anchor order, closure/permit facts, and production warnings. Generation exceptions and undrafted routes cannot be approved.
+6. **Extract reconciliation output** with `route_catalog/extract_editorial_approvals.py`, then fingerprint selected candidates with `route_catalog/prepare_route_approvals.py`. These tools are mechanical; they are not a substitute for editorial review.
+7. **Publish schema v2** with `route_catalog/publish_route_catalog.py`. It refuses fewer than 50 approved routes unless `--route-count-exception` documents explicit user approval. Production warnings must be objects with stable lowercase-hyphen codes and must not ship internal review codes such as `alignment-access-review` or `loop-reuses-edges`.
+8. **Assemble after publication** with `assemble_region_pack.py --routes <published>/routes.sqlite`. The assembler verifies schema v2, published status, compatible map revision, and graph/elevation dependency hashes. Rebuild the pack archive and validate coverage parity before any upload.
+
+If a popular gateway/trailhead route falls just outside the usable footprint, do not silently include it. Either reject/replace it, or deliberately revise the footprint plan with authoritative access corridors and rebuild every dependent layer before restarting route generation. Rectangular acquisition-envelope coverage alone never makes a route in scope.
+
 #### Version-1 manifest contract
 
 Required top-level fields: `schemaVersion: 1`, `regionID`, `revision`, `name`, object `coverage` `{west,south,east,north}`, and `artifacts[]`. New Glacier-style packs also require a valid top-level `footprint` MultiPolygon; legacy rectangular packs may omit it. Each artifact declares `id`, `filename`, `bytes`, `sha256`, `required`, plus optional `downloadBytes`, `installedBytes`, `encoding`, `schemaVersion`, `regionID`, `catalogRevision`, `compatibleMapRevision`, `dependencies`, `minZoom`, `maxZoom`. Unknown optional fields are ignored; a new `schemaVersion` major is rejected.
