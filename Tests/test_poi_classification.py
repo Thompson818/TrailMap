@@ -87,17 +87,29 @@ class POIClassificationTest(unittest.TestCase):
         self.assertEqual(feature['properties']['building'], 'chateau')
 
     def test_glacier_place_query_requests_named_services_and_areas(self):
-        original = glacier.fetch_layer
+        original_fetch = glacier.fetch_layer
+        original_append = glacier.append_layer
         try:
             captured = {}
-            glacier.fetch_layer = lambda query, path, label: captured.update(query=query, label=label) or 0
+
+            def capture(query, path, label, **kwargs):
+                captured[label] = query
+                return 0
+
+            glacier.fetch_layer = capture
+            glacier.append_layer = capture
             glacier.build_place(1, 2, 3, 4, Path('/tmp/place.geojsonl'))
         finally:
-            glacier.fetch_layer = original
-        self.assertEqual(captured['label'], 'place')
+            glacier.fetch_layer = original_fetch
+            glacier.append_layer = original_append
+        self.assertEqual(list(captured), [
+            'place-core', 'place-facilities', 'place-named-services',
+            'place-named-buildings', 'place-protected-areas',
+        ])
+        combined = '\n'.join(captured.values())
         for needle in ['visitor_centre', 'drinking_water', 'ranger_station',
                        'shop"="outdoor', 'building"~', 'chateau']:
-            self.assertIn(needle, captured['query'])
+            self.assertIn(needle, combined)
 
 if __name__ == '__main__':
     unittest.main()
