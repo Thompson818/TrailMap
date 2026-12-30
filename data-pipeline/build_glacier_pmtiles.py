@@ -35,6 +35,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from mbtiles_spatial_filter import prune_tiles_outside_bounds
+
 OVERPASS_URLS = [
     'https://overpass-api.de/api/interpreter',
     # VK Maps operates a public global Overpass mirror listed on the OSM wiki.
@@ -817,6 +819,10 @@ def main() -> int:
         f'--named-layer=place:{layer_files["place"]}',
     ]
     run(tippecanoe)
+    prune_result = prune_tiles_outside_bounds(mbtiles, args.bounds)
+    if prune_result['prunedTiles']:
+        print('Pruned tile containers wholly outside acquisition bounds: '
+              f"{prune_result['prunedTiles']} (e.g. {', '.join(prune_result['examples'])})", flush=True)
 
     archive.unlink(missing_ok=True)
     run([args.pmtiles, 'convert', str(mbtiles), str(archive)])

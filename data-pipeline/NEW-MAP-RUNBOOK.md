@@ -137,6 +137,8 @@ Balance access context against visual clutter in the vector tiles. Do not delete
 
 Check region-defining natural feature types explicitly. OSM volcanic high points use `natural=volcano`, not `natural=peak`; the extractor must classify them as peak POIs when they are part of the hiking geography. A positive tile/search fixture for the defining summit is required before publication.
 
+Tippecanoe's normal MVT buffers can emit a few tile containers just beyond a fractional rectangular clip envelope even after the geometry itself is clipped. Those containers violate the acquisition-envelope archive gate without adding usable coverage. The generic base/contour builders prune them from the intermediate MBTiles with `mbtiles_spatial_filter.py` before PMTiles conversion; if an existing archive fails this gate, prune its retained `.mbtiles`, reconvert, copy the result into the pack, and rerun coverage parity rather than weakening validation.
+
 For Glacier landcover, keep both tagged ways and assembled multipolygon relations, including inner holes. Preserve the `natural` and `landuse` tags in `work/landcover.geojsonl` and retain `work/landcover-report.json` with the staging inputs. Before publishing, check actual `landcover` vector tiles for `natural=wood` or `landuse=forest` near the Going-to-the-Sun Road valleys, not just for the presence of the layer (ice and rock alone can populate it). Inspect the Vegetation toggle around Logan Pass and the lower valleys in both iPhone map modes.
 
 Tahoe legacy path (`build_tahoe_pmtiles.py`) requires `python-osmium`, a pinned PBF, PAD-US/GNIS/NHD caches and emits the Tahoe schema (`water_label`, `boundary`, different label properties). Do not use it for a new region unless deliberately matching Tahoe’s schema.

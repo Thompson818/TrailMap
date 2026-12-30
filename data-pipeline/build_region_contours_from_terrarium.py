@@ -23,6 +23,8 @@ import contourpy
 import numpy as np
 from PIL import Image
 
+from mbtiles_spatial_filter import prune_tiles_outside_bounds
+
 ZOOM = 13
 TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
 
@@ -155,6 +157,10 @@ def build(source: Path, out: Path, bounds, interval, minimum_zoom, maximum_zoom,
              '--maximum-tile-bytes=500000','--simplification=1.5','--simplify-only-low-zooms',
              '--named-layer=contour:'+str(geojsonl)]
     subprocess.run(command,check=True)
+    prune_result = prune_tiles_outside_bounds(mbtiles, bounds)
+    if prune_result['prunedTiles']:
+        print('Pruned contour tile containers wholly outside acquisition bounds: '
+              f"{prune_result['prunedTiles']} (e.g. {', '.join(prune_result['examples'])})", flush=True)
     subprocess.run([pmtiles,'convert',str(mbtiles),str(out)],check=True)
     print(json.dumps({'source':str(source),'archive':str(out),'features':count,
                       'bounds':list(bounds),'sourceZoom':source_zoom,
