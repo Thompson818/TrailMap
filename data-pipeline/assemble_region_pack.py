@@ -140,6 +140,8 @@ def main() -> int:
     parser.add_argument("--revision", required=True)
     parser.add_argument("--icon", type=Path)
     parser.add_argument("--routes", type=Path, help="optional validated schema-v2 routes.sqlite")
+    parser.add_argument("--route-count-exception",
+                        help="documented explicit approval required when the catalog contains fewer than 50 routes")
     parser.add_argument("--archive", type=Path, help="archive output; default <pack parent>/<region>.trailmappack")
     args = parser.parse_args()
 
@@ -223,6 +225,10 @@ def main() -> int:
         routes_metadata = inspect_routes_catalog(
             pack_dir / "routes.sqlite", region_id, args.revision,
             pack_dir / "graph.sqlite", pack_dir / "elevation.sqlite")
+        if routes_metadata["routeCount"] < 50 and not (args.route_count_exception or "").strip():
+            raise RuntimeError(
+                f"included route catalog has {routes_metadata['routeCount']} routes; production packs require "
+                "at least 50 unless --route-count-exception documents explicit approval")
         routes_entry = artifact_entry(pack_dir / "routes.sqlite", "includedRoutes", False, "identity", {
             "schemaVersion": 2,
             "regionID": region_id,
