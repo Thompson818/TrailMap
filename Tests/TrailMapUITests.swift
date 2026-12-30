@@ -514,6 +514,48 @@ final class TrailMapUITests: XCTestCase {
                        "A linked route matching search must not be reclassified as unassigned")
     }
 
+    func testRouteExplorerOverlapWheelSelectionAndLayerPreference() {
+        launch(["-seed-included-routes", "-debug-camera", "-120.12", "39.02", "15"])
+        open("Tahoe / Desolation")
+        XCTAssertTrue(navigateRoutePicker().waitForExistence(timeout: 8))
+        let summary = app.descendants(matching: .any)["routeExplorer.accessibilitySummary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        let scale = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map scale")).firstMatch
+        XCTAssertTrue(scale.waitForExistence(timeout: 8), "Camera feedback should arrive before tapping the pinned start")
+        Thread.sleep(forTimeInterval: 2.0)
+        attach("Route Explorer clustered trailhead")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        attach("Route Explorer immediately after center tap")
+        XCTAssertTrue(app.staticTexts["Overlapping routes"].waitForExistence(timeout: 8),
+                      "Tapping the clustered trailhead should open overlap preview")
+        XCTAssertTrue(app.staticTexts["QA Included Echo"].waitForExistence(timeout: 3))
+
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 3), "Portrait standard text overlap resolution should use a wheel")
+        wheel.adjust(toPickerWheelValue: "QA Included Loop")
+        XCTAssertTrue(app.staticTexts["QA Included Loop"].waitForExistence(timeout: 3))
+
+        let select = app.buttons["routeExplorer.select"]
+        XCTAssertTrue(select.waitForExistence(timeout: 3))
+        select.tap()
+        waitForValue("QA Included Loop", element: navigateRoutePicker(), timeout: 8)
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 3),
+                      "Route Explorer must be hidden while the committed route is active")
+
+        XCTAssertTrue(app.buttons["navigate.routePicker.clear"].waitForExistence(timeout: 3))
+        app.buttons["navigate.routePicker.clear"].tap()
+        waitForValue("No route selected", element: navigateRoutePicker(), timeout: 5)
+        XCTAssertTrue(summary.waitForExistence(timeout: 5),
+                      "Clearing the active route should restore the remembered explorer layer")
+
+        app.buttons["Map layers"].tap()
+        XCTAssertTrue(app.buttons["Route Explorer"].waitForExistence(timeout: 3))
+        app.buttons["Route Explorer"].tap()
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5),
+                      "Turning off the persisted explorer layer should remove discovery affordances")
+    }
+
     func testNavigateIncludedRouteCompactExpansionAndClearBehavior() {
         launch(["-seed-included-routes"])
         open("Tahoe / Desolation")
@@ -1295,7 +1337,7 @@ final class TrailMapUITests: XCTestCase {
             waitForValue("Unsaved changes", element: saveStatus(), timeout: 5)
         }
 
-        XCTContext.runActivity(named: "Recover the mixed draft and open the saved route in Navigate") { _ in
+        XCTContext.runActivity(named: "Recover the mixed draft and open the saved route in Map") { _ in
             app.terminate()
             launch(flags, reset: false)
             openCreateMap("Tahoe / Desolation")
@@ -1307,7 +1349,7 @@ final class TrailMapUITests: XCTestCase {
             revealTahoeCustomRoute(named: "Untitled Route")
             let route = app.staticTexts["Untitled Route"].firstMatch
             route.tap()
-            let navigate = app.buttons["Open in Navigate"]
+            let navigate = app.buttons["Open in Map"]
             XCTAssertTrue(navigate.waitForExistence(timeout: 6))
             navigate.tap()
             assertNavigateMap("Tahoe / Desolation")

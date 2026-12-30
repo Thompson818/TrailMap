@@ -16,6 +16,7 @@ struct IncludedRouteSummary: Identifiable, Equatable {
     var south: Double
     var east: Double
     var north: Double
+    var startCoordinate: [Double]?
     var routeRevision: Int
 
     var id: String { typedID }
@@ -57,6 +58,51 @@ enum IncludedRouteCatalogLoader {
 
     static func clearCache() { cache.removeAll(); detailCache.removeAll() }
 
+    /// Decode geometry-only route shells for exploration. Profile and warning
+    /// payloads remain part of the committed-route detail path so browsing a
+    /// catalog does not pay elevation decode cost.
+    static func geometryRoutes(for summaries: [IncludedRouteSummary]) -> [String: TrailRoute] {
+        var output: [String: TrailRoute] = [:]
+        for group in Dictionary(grouping: summaries, by: { $0.databaseURL.standardizedFileURL.path }).values {
+            guard let url = group.first?.databaseURL, let db = try? open(url) else { continue }
+            var statement: OpaquePointer?
+            let sql = "SELECT route_id,geometry_encoding,geometry_blob FROM route_details"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                sqlite3_close(db)
+                continue
+            }
+            let wanted = Dictionary(uniqueKeysWithValues: group.map { ($0.routeID, $0) })
+            var geometries: [String: [[Double]]] = [:]
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let rawID = sqlite3_column_text(statement, 0) else { continue }
+                let routeID = String(cString: rawID)
+                guard wanted[routeID] != nil else { continue }
+                func blob(_ index: Int32) -> Data {
+                    guard let raw = sqlite3_column_blob(statement, index) else { return Data() }
+                    return Data(bytes: raw, count: Int(sqlite3_column_bytes(statement, index)))
+                }
+                let encoding = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? ""
+                guard let data = try? decodedJSONData(encoding: encoding, blob: blob(2)),
+                      let geometry = try? JSONDecoder().decode([[Double]].self, from: data),
+                      geometry.count > 1 else { continue }
+                geometries[routeID] = geometry
+            }
+            sqlite3_finalize(statement)
+            sqlite3_close(db)
+            for (routeID, geometry) in geometries {
+                guard let summary = wanted[routeID] else { continue }
+                let endpoints = [geometry.first, geometry.last].compactMap { $0 }.enumerated().map { index, coordinates in
+                    TrailRoutePoint(id: "\(summary.typedID)-endpoint-\(index)", name: index == 0 ? "Start" : "End", order: index, coordinates: coordinates)
+                }
+                let segment = TrailSegment(id: summary.typedID + "-segment", name: summary.name, color: "#CE5F32",
+                                           points: endpoints, geometry: geometry, visible: true)
+                output[summary.typedID] = TrailRoute(id: summary.typedID, name: summary.name,
+                                                     segments: [segment], pins: [], revision: summary.routeRevision)
+            }
+        }
+        return output
+    }
+
     fileprivate static func open(_ url: URL) throws -> OpaquePointer? {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
@@ -88,7 +134,7 @@ enum IncludedRouteCatalogLoader {
 
         var statement: OpaquePointer?
         let sql = """
-        SELECT id,name,normalized_name,trip_type,distance_m,gain_m,loss_m,west,south,east,north,route_revision
+        SELECT id,name,normalized_name,trip_type,distance_m,gain_m,loss_m,west,south,east,north,start_lon,start_lat,route_revision
         FROM routes WHERE status='published' ORDER BY normalized_name
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw IncludedRouteCatalogError.unreadable }
@@ -115,7 +161,10 @@ enum IncludedRouteCatalogLoader {
                 south: sqlite3_column_double(statement, 8),
                 east: sqlite3_column_double(statement, 9),
                 north: sqlite3_column_double(statement, 10),
-                routeRevision: Int(sqlite3_column_int(statement, 11))))
+                startCoordinate: sqlite3_column_type(statement, 11) == SQLITE_NULL || sqlite3_column_type(statement, 12) == SQLITE_NULL
+                    ? nil
+                    : [sqlite3_column_double(statement, 11), sqlite3_column_double(statement, 12)],
+                routeRevision: Int(sqlite3_column_int(statement, 13))))
         }
         return IncludedRouteCatalog(regionID: regionID, revision: catalogRevision, routes: routes)
     }

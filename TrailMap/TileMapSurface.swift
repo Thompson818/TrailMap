@@ -158,7 +158,10 @@ private enum TileMapStyle {
                 ],
                 "route": ["type": "geojson", "data": empty],
                 "pins": ["type": "geojson", "data": empty],
-                "directions": ["type": "geojson", "data": empty]
+                "directions": ["type": "geojson", "data": empty],
+                "explorer-routes": ["type": "geojson", "data": empty],
+                "explorer-glints": ["type": "geojson", "data": empty],
+                "explorer-badges": ["type": "geojson", "data": empty]
             ]
         ]
         let background: Any = regionalCartography ? z(7, "#1d2226", 12, "#22292c", 15, "#2d363a") : "#20242a"
@@ -310,6 +313,10 @@ private enum TileMapStyle {
         // before direction arrows before markers; splitting here preserves that
         // relative band without changing label collision semantics.
         let overlay = overlayLayers()
+        let explorer = explorerLayers()
+        let explorerInkIDs: Set<String> = ["explorer-route-casing", "explorer-route-core", "explorer-route-glints"]
+        let explorerInk = explorer.filter { explorerInkIDs.contains($0["id"] as? String ?? "") }
+        let explorerMarkers = explorer.filter { !explorerInkIDs.contains($0["id"] as? String ?? "") }
         let inkIDs: Set<String> = ["route-lines", "route-direct-lines", "route-direction-arrows"]
         let routeInk = overlay.filter { inkIDs.contains($0["id"] as? String ?? "") }
         let markers = overlay.filter { !inkIDs.contains($0["id"] as? String ?? "") }
@@ -318,8 +325,8 @@ private enum TileMapStyle {
         let firstSymbolIndex = cartographyAndMask.firstIndex { ($0["type"] as? String) == "symbol" }
         let insertionIndex = min(firstSymbolIndex ?? footprintIndex ?? cartographyAndMask.count,
                                  footprintIndex ?? cartographyAndMask.count)
-        cartographyAndMask.insert(contentsOf: routeInk, at: insertionIndex)
-        style["layers"] = cartographyAndMask + markers
+        cartographyAndMask.insert(contentsOf: explorerInk + routeInk, at: insertionIndex)
+        style["layers"] = cartographyAndMask + explorerMarkers + markers
         guard let data = try? JSONSerialization.data(withJSONObject: style, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return "{\"version\":8,\"sources\":{},\"layers\":[]}" }
         return json
@@ -1242,6 +1249,38 @@ private enum TileMapStyle {
         return ["case", tierAtMost, 0.94, 0]
     }
 
+    /// Explorer discovery ink. A separate source band keeps dormant routes
+    /// visually subordinate to the committed navigation route and lets hit
+    /// testing use renderer-neutral route identifiers.
+    private static func explorerLayers() -> [[String: Any]] {
+        [
+            ["id": "explorer-route-casing", "type": "line", "source": "explorer-routes",
+             "layout": ["line-cap": "round", "line-join": "round"],
+             "paint": ["line-color": "#1b2025", "line-width": ["case", ["==", ["get", "emphasized"], true], 6.4, 5.2],
+                       "line-opacity": ["case", ["==", ["get", "emphasized"], true], 0.92, 0.72]]],
+            ["id": "explorer-route-core", "type": "line", "source": "explorer-routes",
+             "layout": ["line-cap": "round", "line-join": "round"],
+             "paint": ["line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "emphasized"], true], 3.2, 2.1],
+                       "line-opacity": ["get", "opacity"]]],
+            ["id": "explorer-route-glints", "type": "line", "source": "explorer-glints",
+             "layout": ["line-cap": "round", "line-join": "round"],
+             "paint": ["line-color": "#f7f2e5", "line-width": 3.1, "line-opacity": 0.72]],
+            ["id": "explorer-start-badge-circles", "type": "circle", "source": "explorer-badges",
+             "paint": ["circle-radius": ["case", [">", ["get", "count"], 1], 15, 12],
+                       "circle-color": "#313438", "circle-stroke-color": "#f2f2ef",
+                       "circle-stroke-width": ["case", ["==", ["get", "emphasized"], true], 2.2, 1.5]]],
+            ["id": "explorer-start-badge-icons", "type": "symbol", "source": "explorer-badges",
+             "filter": ["==", ["get", "count"], 1],
+             "layout": ["icon-image": "explorer-start-badge", "icon-size": 1.0,
+                        "icon-allow-overlap": true, "icon-ignore-placement": true]],
+            ["id": "explorer-start-badge-counts", "type": "symbol", "source": "explorer-badges",
+             "filter": [">", ["get", "count"], 1],
+             "layout": ["text-field": ["to-string", ["get", "count"]], "text-font": ["Noto Sans Regular"],
+                        "text-size": 11, "text-allow-overlap": true, "icon-ignore-placement": true],
+             "paint": ["text-color": "#f2f2ef"]]
+        ]
+    }
+
     /// Route lines/points and map pins — identical across basemap variants.
     private static func overlayLayers() -> [[String: Any]] {
         var directionOpacity: [Any] = ["interpolate", ["linear"], ["zoom"]]
@@ -1350,16 +1389,24 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var didFitRegion = false
     private var routeSegments: [CanvasRouteSegment] = []
     private var routePins: [CanvasMapPin] = []
+    private var explorerOverlay: RouteExplorerRenderModel = .empty
     var selectedPointCoordinate: [Double]? = nil
     var selectedPinCoordinate: [Double]? = nil
     private var selectionLayers: [CAShapeLayer] = []
     private var cursorCoordinate: [Double]?
     private var lastOverlayData: Data?
     private var lastDirectionData: Data?
+    private var lastExplorerRouteData: Data?
+    private var lastExplorerGlintData: Data?
+    private var lastExplorerBadgeData: Data?
+    private var explorerShimmerTimer: Timer?
+    private var explorerShimmerPhase = 0.0
+    private var lastExplorerCameraActivity = Date.distantPast
     private var onMapTap: (([Double]) -> Void)?
     var onMarkerTap: (([Double]) -> Void)?
     var onMarkerMove: (([Double], [Double]) -> Void)?
     var onCenterChanged: (([Double]) -> Void)?
+    var onExplorerTap: ((RouteExplorerTap) -> Void)?
     /// Native tile zoom floor/ceiling for the loaded archive. Clamping below
     /// the archive's minzoom prevents a blank map when the fitted camera lands
     /// outside the zoom range that actually contains tiles.
@@ -1469,6 +1516,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit { explorerShimmerTimer?.invalidate() }
+
     private func applyPitchPolicy() {
         let flat = pitchPolicy == .flat
         isPitchEnabled = !flat
@@ -1565,6 +1614,13 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         applyOverlay()
     }
 
+    func setExplorerOverlay(_ overlay: RouteExplorerRenderModel, onTap: ((RouteExplorerTap) -> Void)?) {
+        explorerOverlay = overlay
+        onExplorerTap = onTap
+        applyExplorerOverlay()
+        syncExplorerShimmerTimer()
+    }
+
     func setSelection(point: [Double]?, pin: [Double]?) {
         selectedPointCoordinate = point
         selectedPinCoordinate = pin
@@ -1643,6 +1699,27 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
     }
 
+    private static func explorerStartBadgeImage() -> UIImage? {
+        let diameter: CGFloat = 24
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: diameter, height: diameter), format: format).image { renderer in
+            let context = renderer.cgContext
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 7, y: 16.5))
+            path.addLine(to: CGPoint(x: 10.3, y: 11.8))
+            path.addLine(to: CGPoint(x: 13.7, y: 13.7))
+            path.addLine(to: CGPoint(x: 17, y: 8.3))
+            context.addPath(path)
+            context.setStrokeColor(UIColor(red: 242/255, green: 242/255, blue: 239/255, alpha: 0.98).cgColor)
+            context.setLineWidth(2.0)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.strokePath()
+        }
+    }
+
     /// Register (or re-register) the pin badge images on a loaded style.
     /// Called both when the style finishes loading and whenever the overlay
     /// is applied, so icons survive style reloads and late pin creation.
@@ -1650,6 +1727,9 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         for pin in TileMapStyle.pinIcons {
             guard let badge = pinBadgeImage(emoji: pin.emoji) else { continue }
             style.setImage(badge, forName: "pin-badge-\(pin.key)")
+        }
+        if let explorerBadge = explorerStartBadgeImage() {
+            style.setImage(explorerBadge, forName: "explorer-start-badge")
         }
     }
 
@@ -1930,6 +2010,81 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
     }
 
+    private static func explorerGeoJSON(_ overlay: RouteExplorerRenderModel,
+                                        shimmerPhase: Double) -> (routes: Data?, glints: Data?, badges: Data?) {
+        func collection(_ features: [[String: Any]]) -> Data? {
+            try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features], options: [.sortedKeys])
+        }
+        let routes = overlay.lines.map { line in
+            ["type": "Feature",
+             "properties": ["routeID": line.routeID, "routeIDs": line.routeIDs, "color": line.color,
+                            "opacity": line.opacity, "emphasized": line.emphasized],
+             "geometry": ["type": "LineString", "coordinates": line.coordinates]] as [String: Any]
+        }
+        var longestByRoute: [String: (line: [[Double]], length: Double)] = [:]
+        for line in overlay.lines where overlay.shimmerRouteIDs.contains(line.routeID) {
+            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
+            if length > (longestByRoute[line.routeID]?.length ?? 0) {
+                longestByRoute[line.routeID] = (line.coordinates, length)
+            }
+        }
+        let glints = overlay.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap { routeID -> [String: Any]? in
+            guard let line = longestByRoute[routeID]?.line else { return nil }
+            let coordinates = RouteExplorerEngine.glint(for: line, routeID: routeID, phase: shimmerPhase)
+            guard coordinates.count > 1 else { return nil }
+            return ["type": "Feature",
+                    "properties": ["routeID": routeID],
+                    "geometry": ["type": "LineString", "coordinates": coordinates]] as [String: Any]
+        }
+        let badges = overlay.badges.map { badge in
+            ["type": "Feature",
+             "properties": ["count": badge.count, "emphasized": badge.emphasized],
+             "geometry": ["type": "Point", "coordinates": badge.coordinate]] as [String: Any]
+        }
+        return (collection(routes), collection(glints), collection(badges))
+    }
+
+    private func applyExplorerOverlay() {
+        guard let style else { return }
+        let data = Self.explorerGeoJSON(explorerOverlay, shimmerPhase: explorerShimmerPhase)
+        if let routes = data.routes, routes != lastExplorerRouteData,
+           let shape = try? MLNShape(data: routes, encoding: String.Encoding.utf8.rawValue) {
+            (style.source(withIdentifier: "explorer-routes") as? MLNShapeSource)?.shape = shape
+            lastExplorerRouteData = routes
+        }
+        if let badges = data.badges, badges != lastExplorerBadgeData,
+           let shape = try? MLNShape(data: badges, encoding: String.Encoding.utf8.rawValue) {
+            (style.source(withIdentifier: "explorer-badges") as? MLNShapeSource)?.shape = shape
+            lastExplorerBadgeData = badges
+        }
+    }
+
+    private func syncExplorerShimmerTimer() {
+        let active = !explorerOverlay.shimmerRouteIDs.isEmpty
+        if active, explorerShimmerTimer == nil {
+            explorerShimmerTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                self?.updateExplorerShimmer()
+            }
+        } else if !active {
+            explorerShimmerTimer?.invalidate()
+            explorerShimmerTimer = nil
+        }
+        updateExplorerShimmer(advance: false)
+    }
+
+    private func updateExplorerShimmer(advance: Bool = true) {
+        guard let style else { return }
+        if advance, window != nil, Date().timeIntervalSince(lastExplorerCameraActivity) > 0.35 {
+            explorerShimmerPhase = (explorerShimmerPhase + 0.0125).truncatingRemainder(dividingBy: 1)
+        }
+        let data = Self.explorerGeoJSON(explorerOverlay, shimmerPhase: explorerShimmerPhase)
+        if let glints = data.glints, glints != lastExplorerGlintData,
+           let shape = try? MLNShape(data: glints, encoding: String.Encoding.utf8.rawValue) {
+            (style.source(withIdentifier: "explorer-glints") as? MLNShapeSource)?.shape = shape
+            lastExplorerGlintData = glints
+        }
+    }
+
     private func applyOverlay() {
         guard let style else { needsOverlay = true; return }
         needsOverlay = false
@@ -1951,6 +2106,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             (style.source(withIdentifier: "directions") as? MLNShapeSource)?.shape = shape
             lastDirectionData = data
         }
+        applyExplorerOverlay()
     }
 
     private static func directionGeoJSON(routeSegments: [CanvasRouteSegment], pins: [CanvasMapPin],
@@ -2020,10 +2176,57 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                                            options: [.sortedKeys])
     }
 
+    private func explorerScreenPoint(for coordinate: [Double]) -> CGPoint? {
+        guard coordinate.count == 2, coordinate[0].isFinite, coordinate[1].isFinite else { return nil }
+        return convert(CLLocationCoordinate2D(latitude: coordinate[1], longitude: coordinate[0]), toPointTo: self)
+    }
+
+    private func explorerScreenDistance(from point: CGPoint, to coordinates: [[Double]]) -> CGFloat? {
+        let projected = coordinates.compactMap(explorerScreenPoint(for:))
+        guard projected.count > 1 else { return nil }
+        var best = CGFloat.infinity
+        for (first, second) in zip(projected, projected.dropFirst()) {
+            let dx = second.x - first.x, dy = second.y - first.y
+            let lengthSquared = dx * dx + dy * dy
+            let fraction = lengthSquared == 0 ? 0 : max(0, min(1, ((point.x - first.x) * dx + (point.y - first.y) * dy) / lengthSquared))
+            let x = first.x + dx * fraction, y = first.y + dy * fraction
+            best = min(best, hypot(point.x - x, point.y - y))
+        }
+        return best.isFinite ? best : nil
+    }
+
+    private func explorerHit(at point: CGPoint) -> RouteExplorerTap? {
+        guard onExplorerTap != nil else { return nil }
+        let badgeHits = explorerOverlay.badges.compactMap { badge -> (RouteExplorerStartBadge, CGFloat)? in
+            guard let center = explorerScreenPoint(for: badge.coordinate) else { return nil }
+            let distance = hypot(center.x-point.x, center.y-point.y)
+            return distance <= (badge.count > 1 ? 30 : 26) ? (badge, distance) : nil
+        }.sorted { $0.1 < $1.1 }
+        if let badge = badgeHits.first?.0 {
+            return RouteExplorerTap(routeIDs: [], badgeRouteIDs: badge.routeIDs)
+        }
+        var distances: [String: CGFloat] = [:]
+        for line in explorerOverlay.lines {
+            guard let distance = explorerScreenDistance(from: point, to: line.coordinates), distance <= 20 else { continue }
+            for routeID in line.routeIDs {
+                distances[routeID] = min(distances[routeID] ?? .infinity, distance)
+            }
+        }
+        let routeIDs = distances.sorted { first, second in
+            first.value == second.value ? first.key < second.key : first.value < second.value
+        }.map(\.key)
+        if routeIDs.isEmpty {
+            return explorerOverlay == .empty ? nil : RouteExplorerTap()
+        }
+        return RouteExplorerTap(routeIDs: routeIDs, badgeRouteIDs: [])
+    }
+
     @objc private func handleMarkerTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
         let location = gesture.location(in: self)
-        if let coordinate = nearestMarker(location) {
+        if let explorer = explorerHit(at: location) {
+            onExplorerTap?(explorer)
+        } else if let coordinate = nearestMarker(location) {
             onMarkerTap?(coordinate)
         } else if let onMapTap {
             let coordinate = convert(location, toCoordinateFrom: nil)
@@ -2064,6 +2267,9 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         // must not suppress the first post-reload overlay install.
         lastOverlayData = nil
         lastDirectionData = nil
+        lastExplorerRouteData = nil
+        lastExplorerGlintData = nil
+        lastExplorerBadgeData = nil
         applyElevationUnit()
         applyOverlay()
         fitRegionIfNeeded()
@@ -2115,6 +2321,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     func mapView(_: MLNMapView, regionIsChangingWith _: MLNCameraChangeReason) {
+        lastExplorerCameraActivity = Date()
         updateSelectionCircle()
 #if DEBUG
         if qaProbeEnabled {
@@ -2327,6 +2534,8 @@ struct TileMapSurface: UIViewRepresentable {
     var onMarkerTap: (([Double]) -> Void)? = nil
     var onMarkerMove: (([Double], [Double]) -> Void)? = nil
     var onCenterChanged: (([Double]) -> Void)? = nil
+    var explorerOverlay: RouteExplorerRenderModel = .empty
+    var onExplorerTap: ((RouteExplorerTap) -> Void)? = nil
 
     func makeUIView(context: Context) -> UIView {
         let variant = styleVariant ?? RegionMapRegistry.styleVariant(forPMTiles: pmtilesURL)
@@ -2356,6 +2565,7 @@ struct TileMapSurface: UIViewRepresentable {
         view.onMarkerMove = onMarkerMove
         view.setMapLayers(labels: labelsVisible, contours: contoursVisible, groups: layerGroups)
         view.setOverlay(routeSegments: routeSegments, pins: routePins, cursor: cursorCoordinate, onMapTap: onMapTap, onChange: onChange)
+        view.setExplorerOverlay(explorerOverlay, onTap: onExplorerTap)
         view.setSelection(point: selectedPointCoordinate, pin: selectedPinCoordinate)
         return view
     }
@@ -2370,6 +2580,7 @@ struct TileMapSurface: UIViewRepresentable {
         if view.elevationUnit != elevationUnit { view.elevationUnit = elevationUnit }
         view.setMapLayers(labels: labelsVisible, contours: contoursVisible, groups: layerGroups)
         view.setOverlay(routeSegments: routeSegments, pins: routePins, cursor: cursorCoordinate, onMapTap: onMapTap, onChange: onChange)
+        view.setExplorerOverlay(explorerOverlay, onTap: onExplorerTap)
         view.setSelection(point: selectedPointCoordinate, pin: selectedPinCoordinate)
     }
 }

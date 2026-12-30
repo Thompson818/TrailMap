@@ -96,7 +96,7 @@ func incomingLegColor(_ segment: TrailSegment, legIndex: Int) -> String {
                     }
                     else { NavigateScreen(onChooseMap: { tab = .library }) }
                 }
-                    .tabItem { Label("Navigate", systemImage: "location.north.line") }
+                    .tabItem { Label("Map", systemImage: "map") }
                     .tag(AppTab.navigate)
                 SettingsScreen(packStore: packStore)
                     .tabItem { Label("Settings", systemImage: "gearshape") }
@@ -460,6 +460,174 @@ private struct NavigationRoutePickerSheet: View {
         }
     }
 }
+
+/// Bottom replacement surface for Route Explorer preview and overlap resolution.
+/// The wheel is a native snapping, non-looping picker; compact-height,
+/// VoiceOver, and large-text contexts use explicit rows instead.
+private struct RouteExplorerPreviewPanel: View {
+    let state: RouteExplorerState
+    let candidates: [RouteExplorerCandidate]
+    let units: DisplayUnits
+    let compactHeight: Bool
+    let onPreview: (String) -> Void
+    let onCancel: () -> Void
+    let onSelect: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var overlapIDs: [String] {
+        if case .choosingOverlap(let routeIDs, _) = state { return routeIDs }
+        return state.previewRouteID.map { [$0] } ?? []
+    }
+
+    private var orderedCandidates: [RouteExplorerCandidate] {
+        let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        return overlapIDs.compactMap { byID[$0] }
+    }
+
+    private var previewed: RouteExplorerCandidate? {
+        guard let id = state.previewRouteID else { return orderedCandidates.first }
+        return orderedCandidates.first(where: { $0.id == id })
+    }
+
+    private var usesWheel: Bool {
+        !compactHeight && dynamicTypeSize <= .large && !UIAccessibility.isVoiceOverRunning
+    }
+
+    private func metrics(_ candidate: RouteExplorerCandidate) -> String {
+        var values: [String] = []
+        if let distance = candidate.distanceMeters { values.append(units.routeDistanceSummary(meters: distance)) }
+        if let gain = candidate.gainMeters { values.append(units.routeGainSummary(meters: gain)) }
+        values.append(candidate.source.label)
+        return values.joined(separator: " · ")
+    }
+
+    private func sourceIcon(_ candidate: RouteExplorerCandidate) -> String {
+        candidate.source == .included ? "map.fill" : "point.topleft.down.to.point.bottomright.curvepath"
+    }
+
+    private func row(_ candidate: RouteExplorerCandidate) -> some View {
+        Button { onPreview(candidate.id) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: sourceIcon(candidate))
+                    .foregroundStyle(Palette.orange)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(candidate.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(1)
+                    Text(metrics(candidate))
+                        .font(.caption2)
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if candidate.id == previewed?.id {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Palette.orange)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(candidate.name)
+        .accessibilityValue("\(candidate.source.label) route, \(metrics(candidate))")
+        .accessibilityHint("Previews this route on the map")
+        .accessibilityAddTraits(candidate.id == previewed?.id ? .isSelected : [])
+        .accessibilityIdentifier("routeExplorer.overlap.\(candidate.id)")
+    }
+
+    var body: some View {
+        VStack(spacing: compactHeight ? 6 : 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "map")
+                    .foregroundStyle(Palette.orange)
+                    .accessibilityHidden(true)
+                Text(orderedCandidates.count > 1 ? "Overlapping routes" : "Route preview")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.text)
+                if orderedCandidates.count > 1 {
+                    Text("\(orderedCandidates.count)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.08), in: Capsule())
+                }
+                Spacer(minLength: 8)
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Palette.secondary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel route preview")
+                .accessibilityIdentifier("routeExplorer.cancel")
+            }
+
+            if orderedCandidates.count > 1 {
+                if usesWheel {
+                    Picker("Overlapping routes", selection: Binding(
+                        get: { previewed?.id ?? orderedCandidates[0].id },
+                        set: { onPreview($0) }
+                    )) {
+                        ForEach(orderedCandidates) { candidate in
+                            Text(candidate.name).tag(candidate.id)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 104)
+                    .clipped()
+                    .accessibilityLabel("Overlapping routes")
+                    .accessibilityValue(previewed?.name ?? "")
+                    .accessibilityHint("Scroll to preview another route")
+                    .accessibilityIdentifier("routeExplorer.overlapWheel")
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) { ForEach(orderedCandidates) { row($0) } }
+                    }
+                    .frame(maxHeight: CGFloat(min(orderedCandidates.count, 3)) * 46)
+                    .accessibilityIdentifier("routeExplorer.overlapList")
+                }
+            }
+
+            if let previewed {
+                HStack(spacing: 10) {
+                    Image(systemName: sourceIcon(previewed))
+                        .foregroundStyle(Palette.orange)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(previewed.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                        Text(metrics(previewed))
+                            .font(.caption2)
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Use This Route", action: onSelect)
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(Palette.orange)
+                        .accessibilityLabel("Use \(previewed.name)")
+                        .accessibilityHint("Makes the previewed route active")
+                        .accessibilityIdentifier("routeExplorer.select")
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, compactHeight ? 8 : 10)
+        .glassSurface()
+        .accessibilityIdentifier("routeExplorer.previewPanel")
+    }
+}
 private struct MapCreationScreen: View {
     @EnvironmentObject var library: MapLibrary
     let openMap: (MapRecord) -> Void
@@ -511,7 +679,7 @@ private struct NavigateScreen: View {
         ZStack {
             Palette.charcoal.ignoresSafeArea()
             ContentUnavailableView("No map selected", systemImage: "location.north.line",
-                                   description: Text("Choose an offline map from Library to navigate."))
+                                   description: Text("Choose an offline map from Library to open."))
                 .foregroundStyle(Palette.text)
                 .overlay(alignment: .bottom) {
                     Button("Open Library", action: onChooseMap).buttonStyle(.borderedProminent).tint(Palette.orange).padding(.bottom, 28)
@@ -1109,7 +1277,7 @@ struct LibraryScreen: View {
                                     editRoute(route)
                                 }
                             }
-                            Button("Open in Navigate", systemImage: "location") {
+                            Button("Open in Map", systemImage: "map") {
                                 if navigateRoute(route) { routeDetails = nil }
                             }
                             if library.navigationMap(for: route) == nil {
@@ -1442,7 +1610,7 @@ struct LibraryScreen: View {
             .buttonStyle(.plain)
             .accessibilityValue(library.isAtLocation(map) ? "At your location" : "")
             Menu {
-                Button("Open in Navigate", systemImage: "location") { openInNavigate(map) }
+                Button("Open in Map", systemImage: "map") { openInNavigate(map) }
                 Button("Open in Create", systemImage: "map") { openInCreate(map) }
                 Button("Rename", systemImage: "pencil") { newName = map.name; renaming = map }
                 Button("Details", systemImage: "info.circle") { details = map }
@@ -1829,6 +1997,7 @@ struct ActiveMap: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let map: MapRecord
     var isPreview = false
     var goBack: (() -> Void)? = nil
@@ -1885,6 +2054,10 @@ struct ActiveMap: View {
     @State private var navigateRouteBlockHeight: CGFloat = 0
     @State private var navigateBottomSafeAreaInset: CGFloat = 0
     @State private var directionZoomProbeUsed = false
+    @State private var explorerInteraction: RouteExplorerState = .browsing
+    @State private var explorerDetails: [String: TrailRoute] = [:]
+    @State private var explorerLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var explorerRenderCache = RouteExplorerRenderModelCache()
     private let routeColors = routePalette.map(\.color)
     private struct RouteGeometryKey: Hashable {
         let ids: [String]
@@ -2081,6 +2254,134 @@ struct ActiveMap: View {
             ?? library.includedTrailRoute(typedID: activeRouteID)
     }
 
+    private var routeExplorerEffectiveState: RouteExplorerState {
+        guard !isPreview, activeNavigationRoute == nil, library.routeExplorerEnabled(for: map) else { return .off }
+        return explorerInteraction == .off ? .browsing : explorerInteraction
+    }
+
+    private var explorerCenterCoordinate: [Double] {
+        if let center = mapCenterCoordinate, library.isValidRouteCoordinate(center) { return center }
+        if let bounds = vectorSource?.coverageBounds {
+            return [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2]
+        }
+        return [map.reference.lon0 + map.reference.lonX / 2 + map.reference.lonY / 2,
+                map.reference.lat0 + map.reference.latX / 2 + map.reference.latY / 2]
+    }
+
+    private var explorerMetersPerPoint: Double {
+        let raw = readout.metersPerPoint.isFinite && readout.metersPerPoint > 0 ? readout.metersPerPoint : 8
+        let quantum = max(0.1, raw * 0.1)
+        return (raw / quantum).rounded() * quantum
+    }
+
+    /// Quantize the viewport anchor well inside the conservative render/loading
+    /// padding. Geographic overlay features continue to pan with the map; this
+    /// only controls when route membership, clustering, and lazy decoding are
+    /// reconsidered, avoiding camera-frame SwiftUI geometry work.
+    private var explorerViewportCenter: [Double] {
+        let center = explorerCenterCoordinate
+        let metersPerPoint = explorerMetersPerPoint
+        let cellMeters = max(50, metersPerPoint * 130)
+        let latitudeCell = cellMeters / 110_540
+        let longitudeCell = cellMeters / max(1, 111_320 * cos(center[1] * .pi / 180))
+        guard latitudeCell.isFinite, longitudeCell.isFinite, latitudeCell > 0, longitudeCell > 0 else { return center }
+        return [(center[0] / longitudeCell).rounded() * longitudeCell,
+                (center[1] / latitudeCell).rounded() * latitudeCell]
+    }
+
+    private var explorerCandidates: [RouteExplorerCandidate] {
+        guard !isPreview else { return [] }
+        let custom = overlappingNavigationRoutes.compactMap(RouteExplorerEngine.candidate)
+        let included = library.includedRouteSummaries(for: map).map(RouteExplorerEngine.candidate)
+        return (custom + included).sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    private var explorerDetailsByID: [String: TrailRoute] {
+        var details = explorerDetails
+        for route in overlappingNavigationRoutes { details[route.id] = route }
+        return details
+    }
+
+    private var explorerMotionSuppressed: Bool {
+        reduceMotion || scenePhase != .active || explorerLowPowerMode
+    }
+
+    private var explorerRenderModelKey: String {
+        let stateKey: String
+        switch routeExplorerEffectiveState {
+        case .off: stateKey = "off"
+        case .browsing: stateKey = "browsing"
+        case .previewing(let id): stateKey = "preview:" + id
+        case .choosingOverlap(let ids, let preview): stateKey = "overlap:" + ids.joined(separator: ",") + ":" + preview
+        }
+        func number(_ value: Double?) -> String { value.map { String(format: "%.5f", $0) } ?? "nil" }
+        var parts = [
+            stateKey,
+            explorerViewportCenter.map { String(format: "%.5f", $0) }.joined(separator: ","),
+            String(format: "%.2f", explorerMetersPerPoint),
+            explorerMotionSuppressed ? "motion-off" : "motion-on"
+        ]
+        for candidate in explorerCandidates {
+            parts.append([
+                candidate.id, candidate.name, candidate.source.rawValue, candidate.colorHex,
+                number(candidate.distanceMeters), number(candidate.gainMeters),
+                (candidate.validStartCoordinate ?? []).map { String(format: "%.6f", $0) }.joined(separator: ","),
+                String(format: "%.5f|%.5f|%.5f|%.5f", candidate.west, candidate.south, candidate.east, candidate.north)
+            ].joined(separator: "|"))
+        }
+        let details = explorerDetailsByID
+        for id in details.keys.sorted() {
+            guard let route = details[id] else { continue }
+            let sequences = RouteExplorerEngine.coordinateSequences(for: route)
+            let coordinateCount = sequences.reduce(0) { $0 + $1.count }
+            let first = sequences.first?.first.map { String(format: "%.6f", $0) }.joined(separator: ",") ?? "nil"
+            let last = sequences.last?.last.map { String(format: "%.6f", $0) }.joined(separator: ",") ?? "nil"
+            parts.append("detail|\(id)|\(route.revision ?? 0)|\(sequences.count)|\(coordinateCount)|\(first)|\(last)")
+        }
+        return parts.joined(separator: ";")
+    }
+
+    private var routeExplorerRenderModel: RouteExplorerRenderModel {
+        explorerRenderCache.model(key: explorerRenderModelKey) {
+            RouteExplorerEngine.renderModel(candidates: explorerCandidates,
+                                            details: explorerDetailsByID,
+                                            state: routeExplorerEffectiveState,
+                                            center: explorerViewportCenter,
+                                            metersPerPoint: explorerMetersPerPoint,
+                                            reduceMotion: explorerMotionSuppressed)
+        }
+    }
+
+    private var explorerVisibleIncludedSummaries: [IncludedRouteSummary] {
+        guard routeExplorerEffectiveState != .off else { return [] }
+        let center = explorerViewportCenter
+        let candidatesByID = Dictionary(uniqueKeysWithValues: explorerCandidates.map { ($0.id, $0) })
+        return library.includedRouteSummaries(for: map).filter { summary in
+            guard let candidate = candidatesByID[summary.typedID] else { return false }
+            return RouteExplorerEngine.candidateOverlapsViewport(candidate, center: center,
+                                                                 metersPerPoint: explorerMetersPerPoint)
+        }
+    }
+
+    private var explorerDetailLoadKey: String {
+        guard routeExplorerEffectiveState != .off else { return "off" }
+        let center = explorerViewportCenter
+        let quantizedCenter = center.map { String(format: "%.5f", $0) }.joined(separator: ",")
+        let quantizedScale = String(format: "%.1f", explorerMetersPerPoint)
+        return quantizedCenter + "|" + quantizedScale + "|" + explorerVisibleIncludedSummaries.map(\.typedID).sorted().joined(separator: ",")
+    }
+
+    private var routeExplorerEmptyState: String? {
+        guard routeExplorerEffectiveState == .browsing, explorerCandidates.isEmpty else { return nil }
+        if library.includedCatalog(for: map) == nil {
+            return "Route Explorer is ready, but this map has no route catalog yet."
+        }
+        return "No routes are available to explore on this map."
+    }
+
     private var navigationOverlay: [CanvasRouteSegment] {
         guard !isPreview, let route = activeNavigationRoute else { return [] }
         return routeCanvasSegments(for: route.segments,
@@ -2125,7 +2426,10 @@ struct ActiveMap: View {
 
     private func selectNavigationRoute(_ choice: NavigationRouteChoice) {
         guard navigationRouteChoices.contains(where: { $0.id == choice.id }) else { return }
-        guard choice.customRoute != nil || choice.includedRoute?.trailRoute(regionID: map.regionID ?? "", revision: library.includedCatalog(for: map)?.revision) != nil else { return }
+        guard choice.customRoute != nil || choice.includedRoute?.trailRoute(regionID: map.regionID ?? "", revision: library.includedCatalog(for: map)?.revision) != nil else {
+            notice = "Route geometry is unavailable for this route."
+            return
+        }
         library.activeRouteID = choice.id
         navigationScrubDistance = nil
         setRouteBlockExpanded(false)
@@ -2136,6 +2440,49 @@ struct ActiveMap: View {
         } else {
             pendingActiveRouteFrame = true
         }
+    }
+
+    private func explorerAccessibilityDescription(_ candidate: RouteExplorerCandidate) -> String {
+        var parts = [candidate.name, candidate.source.label + " route"]
+        if let distance = candidate.distanceMeters { parts.append(displayUnits.routeDistanceSummary(meters: distance)) }
+        if let gain = candidate.gainMeters { parts.append(displayUnits.routeGainSummary(meters: gain)) }
+        return parts.joined(separator: ", ")
+    }
+
+    private func handleExplorerTap(_ tap: RouteExplorerTap) {
+        guard routeExplorerEffectiveState != .off else { return }
+        let routeIDs = RouteExplorerEngine.resolvedRouteIDs(for: tap, candidates: explorerCandidates)
+        guard !routeIDs.isEmpty else {
+            if explorerInteraction.previewRouteID != nil { cancelExplorerPreview() }
+            return
+        }
+        let next = RouteExplorerEngine.state(afterResolving: routeIDs, current: explorerInteraction)
+        if reduceMotion {
+            explorerInteraction = next
+        } else {
+            withAnimation(.easeOut(duration: 0.18)) { explorerInteraction = next }
+        }
+        if let id = next.previewRouteID,
+           let candidate = explorerCandidates.first(where: { $0.id == id }) {
+            UIAccessibility.post(notification: .announcement,
+                                 argument: "Previewing \(candidate.name), \(candidate.source.label) route")
+        }
+    }
+
+    private func updateExplorerPreview(routeID: String) {
+        guard case .choosingOverlap(let routeIDs, _) = explorerInteraction, routeIDs.contains(routeID) else { return }
+        explorerInteraction = .choosingOverlap(routeIDs: routeIDs, previewRouteID: routeID)
+    }
+
+    private func cancelExplorerPreview() {
+        explorerInteraction = .browsing
+    }
+
+    private func commitExplorerPreview() {
+        guard let routeID = routeExplorerEffectiveState.previewRouteID,
+              let choice = navigationRouteChoices.first(where: { $0.id == routeID }) else { return }
+        explorerInteraction = .browsing
+        selectNavigationRoute(choice)
     }
 
     private var routePartStatus: String? {
@@ -2230,6 +2577,8 @@ struct ActiveMap: View {
                                       selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
                                       onMapTap: isPreview ? handleDraftMapTap : nil,
                                       onMarkerTap: isPreview ? selectMarker : nil,
+                                      explorerOverlay: routeExplorerRenderModel,
+                                      onExplorerTap: isPreview ? nil : handleExplorerTap,
                                       onCamera: { camera in
                     mapCenterCoordinate = [camera.longitude, camera.latitude]
                     let metersPerPoint = camera.metersPerPoint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
@@ -2267,7 +2616,9 @@ struct ActiveMap: View {
                                cursorCoordinate: usesVectorMap ? (isPreview ? cursorCoordinate : navigationCursorCoordinate) : nil,
                                onMapTap: isPreview ? handleDraftMapTap : nil,
                                onMarkerTap: isPreview ? selectMarker : nil,
-                               onCenterChanged: { mapCenterCoordinate = $0 })
+                               onCenterChanged: { mapCenterCoordinate = $0 },
+                               explorerOverlay: routeExplorerRenderModel,
+                               onExplorerTap: isPreview ? nil : handleExplorerTap)
                     .ignoresSafeArea()
                     .overlay(alignment: .center) {
                         if isPreview { mapCrosshair }
@@ -2282,10 +2633,29 @@ struct ActiveMap: View {
                           selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
                           onMapTap: isPreview ? handleDraftMapTap : nil,
                           onMarkerTap: isPreview ? selectMarker : nil,
-                          onCenterChanged: { mapCenterCoordinate = $0 })
+                          onCenterChanged: { mapCenterCoordinate = $0 },
+                          explorerOverlay: routeExplorerRenderModel,
+                          onExplorerTap: isPreview ? nil : handleExplorerTap)
                     .ignoresSafeArea()
                     .overlay(alignment: .center) {
                         if isPreview { mapCrosshair }
+                    }
+            }
+            if !isPreview, routeExplorerEffectiveState == .browsing, !explorerCandidates.isEmpty {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Route Explorer")
+                    .accessibilityValue("\(explorerCandidates.count) routes available on this map")
+                    .accessibilityHint("Use the rotor actions to preview a route without relying on shimmer")
+                    .accessibilityIdentifier("routeExplorer.accessibilitySummary")
+                    .accessibilityActions {
+                        ForEach(Array(explorerCandidates.prefix(20))) { candidate in
+                            Button(explorerAccessibilityDescription(candidate)) {
+                                handleExplorerTap(RouteExplorerTap(routeIDs: [candidate.id], badgeRouteIDs: []))
+                            }
+                        }
                     }
             }
             VStack(spacing: 0) {
@@ -2415,6 +2785,20 @@ struct ActiveMap: View {
                 openedDraft = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            explorerLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .task(id: explorerDetailLoadKey) {
+            guard !isPreview, routeExplorerEffectiveState != .off else { return }
+            let alreadyLoaded = Set(explorerDetails.keys)
+            let missing = explorerVisibleIncludedSummaries.filter { !alreadyLoaded.contains($0.typedID) }
+            guard !missing.isEmpty else { return }
+            let loaded = await Task.detached(priority: .utility) {
+                IncludedRouteCatalogLoader.geometryRoutes(for: missing)
+            }.value
+            guard !Task.isCancelled, !loaded.isEmpty else { return }
+            explorerDetails.merge(loaded) { _, new in new }
+        }
         .task(id: geometryKey) {
             guard isPreview, hasTerrain else { return }
             let key = geometryKey
@@ -2441,6 +2825,7 @@ struct ActiveMap: View {
             guard !isPreview else { return }
             navigationScrubDistance = nil
             setRouteBlockExpanded(false)
+            explorerInteraction = .browsing
             if new == nil { pendingActiveRouteFrame = false }
         }
         .onChange(of: navigationFrameRequest) { _, _ in
@@ -2687,6 +3072,11 @@ struct ActiveMap: View {
         })
     }
 
+    private var routeExplorerLayerBinding: Binding<Bool> {
+        Binding(get: { library.routeExplorerEnabled(for: map) },
+                set: { library.setRouteExplorerEnabled($0, for: map) })
+    }
+
     private func layerVisibility(_ group: MapLayerGroup) -> Binding<Bool> {
         switch group {
         case .labels: return $mapLabelsVisible
@@ -2703,9 +3093,21 @@ struct ActiveMap: View {
     /// Layer controls share one aligned row with Search and Reframe.
     private var layersControl: some View {
         Menu {
-            ForEach(MapLayerGroup.allCases, id: \.self) { group in
-                Toggle(group.title, isOn: layerVisibility(group))
-                    .disabled(group == .contours && !(navigationTerrainPack?.hasContours ?? (vectorSource?.contoursURL != nil)))
+            if !isPreview {
+                Toggle("Route Explorer", isOn: routeExplorerLayerBinding)
+                    .disabled(activeNavigationRoute != nil)
+                    .accessibilityHint(activeNavigationRoute == nil
+                                       ? "Shows discoverable routes and trailhead badges"
+                                       : "Route Explorer is hidden while a route is active")
+                if activeNavigationRoute != nil {
+                    Text("Route Explorer is hidden while a route is active.")
+                }
+            }
+            if usesVectorMap {
+                ForEach(MapLayerGroup.allCases, id: \.self) { group in
+                    Toggle(group.title, isOn: layerVisibility(group))
+                        .disabled(group == .contours && !(navigationTerrainPack?.hasContours ?? (vectorSource?.contoursURL != nil)))
+                }
             }
         } label: {
             Image(systemName: "square.3.layers.3d").font(.system(size: 16, weight: .medium))
@@ -2743,7 +3145,7 @@ struct ActiveMap: View {
             .accessibilityIdentifier("qa.directionZoomOut")
         }
         #endif
-        if usesVectorMap { layersControl }
+        if usesVectorMap || !isPreview { layersControl }
         Button { commands.view?.northUp() } label: {
             CompassNeedle(angle: compassAngle)
                 .frame(width: 44, height: 44).circleGlass()
@@ -2963,18 +3365,47 @@ struct ActiveMap: View {
 
     @ViewBuilder private var navigateRouteBlock: some View {
         if activeNavigationRoute == nil {
-            navigationRoutePicker
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: NavigateRouteBlockHeightKey.self, value: proxy.size.height)
+            Group {
+                if routeExplorerEffectiveState.previewRouteID != nil {
+                    RouteExplorerPreviewPanel(state: routeExplorerEffectiveState,
+                                              candidates: explorerCandidates,
+                                              units: displayUnits,
+                                              compactHeight: compactHeight,
+                                              onPreview: updateExplorerPreview,
+                                              onCancel: cancelExplorerPreview,
+                                              onSelect: commitExplorerPreview)
+                } else if let routeExplorerEmptyState {
+                    HStack(spacing: 9) {
+                        Image(systemName: "map")
+                            .foregroundStyle(Palette.orange)
+                            .accessibilityHidden(true)
+                        Text(routeExplorerEmptyState)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
                     }
-                )
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("navigate.routeBlock")
-                .onPreferenceChange(NavigateRouteBlockHeightKey.self) { height in
-                    guard height.isFinite, height > 0 else { return }
-                    navigateRouteBlockHeight = height
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .pillGlass()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("routeExplorer.emptyState")
+                } else {
+                    navigationRoutePicker
                 }
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: NavigateRouteBlockHeightKey.self, value: proxy.size.height)
+                }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("navigate.routeBlock")
+            .onPreferenceChange(NavigateRouteBlockHeightKey.self) { height in
+                guard height.isFinite, height > 0 else { return }
+                navigateRouteBlockHeight = height
+            }
         } else {
             VStack(spacing: routeBlockExpanded ? 8 : 6) {
                 ViewThatFits(in: .horizontal) {

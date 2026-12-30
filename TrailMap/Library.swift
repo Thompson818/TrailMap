@@ -637,6 +637,20 @@ struct LibraryStorageInventory: Equatable {
 
     private static let activeRouteKey = "navigateActiveRouteID"
     private static let legacyRouteVisibilityKey = "navigateVisibleRouteIDs"
+    private static let routeExplorerPreferencePrefix = "routeExplorerEnabled."
+
+    /// Route Explorer is a per-map layer preference. Missing values default on
+    /// so installed route catalogs are discoverable; disabling one map never
+    /// disables the layer on another map.
+    func routeExplorerEnabled(for map: MapRecord) -> Bool {
+        defaults.object(forKey: Self.routeExplorerPreferencePrefix + map.id.uuidString) as? Bool ?? true
+    }
+
+    func setRouteExplorerEnabled(_ enabled: Bool, for map: MapRecord) {
+        let key = Self.routeExplorerPreferencePrefix + map.id.uuidString
+        if enabled { defaults.removeObject(forKey: key) } else { defaults.set(false, forKey: key) }
+        objectWillChange.send()
+    }
     /// The single route shown in Navigate. Persisted across launches; legacy
     /// multi-select visibility state is intentionally never read.
     var activeRouteID: String? {
