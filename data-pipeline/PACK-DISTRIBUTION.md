@@ -102,7 +102,10 @@ refuses to overwrite a different asset under the same immutable name, uploads
 the archive, anonymously re-downloads it to verify exact bytes and SHA-256, and
 updates only the local catalog file. Review, commit, and push the catalog as a
 separate final step after every asset in the batch has passed verification.
-Pass `--dry-run` first when checking a new pack or tag. Before publication:
+Pass `--dry-run` first when checking a new pack or tag. The token may be a
+fine-grained GitHub token limited to `Thompson818/trailmap-region-packs` with
+Contents read/write access, or a classic token with the `repo` scope. Before
+publication:
 
 - Apply the [OSM credit and license](https://www.openstreetmap.org/copyright)
   and follow ODbL source/derivative data obligations; retain reproducible
