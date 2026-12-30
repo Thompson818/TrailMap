@@ -34,7 +34,7 @@ from pathlib import Path
 
 CELL_DEGREES = 0.001
 EARTH_RADIUS_METERS = 6_371_000.0
-GRAPH_MODEL_REVISION = 'pedestrian-v3'
+GRAPH_MODEL_REVISION = 'pedestrian-v4'
 
 TRAILS = {'path', 'footway', 'track', 'bridleway', 'steps', 'pedestrian', 'cycleway'}
 ROADS = {'living_street', 'service', 'residential', 'unclassified', 'tertiary',
@@ -89,13 +89,16 @@ def build_graph(work: Path, bounds):
         if highway not in TRAILS | ROADS:
             continue
         geom = feature.get('geometry') or {}
-        if geom.get('type') != 'LineString':
-            stats['skippedGeometry'] += 1
-            continue
-        if geom.get('type') == 'LineString':
-            lines = [geom.get('coordinates') or []]
-        elif geom.get('type') == 'MultiLineString':
-            lines = geom.get('coordinates') or []
+        geom_type = geom.get('type')
+        coords = geom.get('coordinates') or []
+        if geom_type == 'LineString':
+            lines = [coords]
+        elif geom_type == 'MultiLineString':
+            lines = coords
+        elif geom_type == 'Polygon' and props.get('area') != 'yes':
+            lines = [coords[0]] if coords else []
+        elif geom_type == 'MultiPolygon' and props.get('area') != 'yes':
+            lines = [polygon[0] for polygon in coords if polygon]
         else:
             stats['skippedGeometry'] += 1
             continue
