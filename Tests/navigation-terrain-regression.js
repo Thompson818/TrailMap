@@ -3,6 +3,7 @@
   'use strict';
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const near = (a, b) => Math.abs(a - b) < 1e-8;
+  const ramp = stops => ['interpolate', ['linear'], ['zoom'], ...stops];
   const flush = async () => { for (let i = 0; i < 20; ++i) await Promise.resolve(); };
   const log = typeof print === 'function' ? print : console.log;
   const utf8Length = value => {
@@ -64,6 +65,7 @@
       this.moving = false;
       this.tilting = false;
       this.sources = {};
+      this.images = {};
       this.visibility = {};
       this.layoutWrites = [];
       this.layoutUpdates = {};
@@ -95,6 +97,8 @@
     getBearing() { return this.transform.bearing; }
     getStyle() { return this.options.style; }
     getSource(id) { return this.sources[id]; }
+    hasImage(id) { return id in this.images; }
+    addImage(id, image, options) { this.images[id] = {image, options}; }
     getLayoutProperty(id) { return this.visibility[id]; }
     setLayoutProperty(id, property, value) {
       this.layoutWrites.push({id, property, value});
@@ -109,7 +113,10 @@
       if (value === null || value === undefined) delete this.paint[id][property];
       else this.paint[id][property] = value;
     }
-    setLayerZoomRange(id, min, max) { this.zoomRanges[id] = [min, max]; }
+    setLayerZoomRange(id, min, max) {
+      this.zoomRanges[id] = [min, max];
+      Object.assign(this.getLayer(id), {minzoom: min, maxzoom: max});
+    }
     unproject() { return {distanceTo: () => 72}; }
     isMoving() { return this.moving; }
     stop() {
@@ -160,6 +167,12 @@
 
   if (!globalThis.queueMicrotask) globalThis.queueMicrotask = callback => Promise.resolve().then(callback);
   globalThis.devicePixelRatio = 2;
+  globalThis.Image = class {
+    set src(value) {
+      this.url = value;
+      this.onload?.();
+    }
+  };
   globalThis.window = {webkit: {messageHandlers: {terrainOffline: {
     postMessage: async message => { messages.push(message); }
   }}}};
@@ -169,6 +182,7 @@
   }};
   let iconsStarted = false;
   let cartographyOptions = null;
+  const nestedOpacity = ['case', true, ramp([10, 0, 11, 1]), 0.5];
   globalThis.TrailMapCartography = {
     mask: () => ({}), loadIcons: () => {
       iconsStarted = true;
@@ -178,19 +192,38 @@
       cartographyOptions = {region, ...options};
       return [{id: 'base-trail', type: 'line', source: 'region-base'},
         {id: 'base-label', type: 'symbol', source: 'region-base'},
-        {id: 'contour-labels-index', type: 'symbol', source: 'region-contours'},
+        {id: 'contour-labels-index', type: 'symbol', source: 'region-contours', minzoom: 11, maxzoom: 17,
+          layout: {'text-field': ['contour', options.elevationUnit]}, paint: {'text-opacity': 0.9}},
         {id: 'peak-symbols-elevation', type: 'symbol', source: 'region-base'},
         {id: 'water-fill', type: 'fill', source: 'region-base', paint: {'fill-color': '#224455'}},
-        {id: 'road-local', type: 'line', source: 'region-base', paint: {'line-color': '#aeb8ba'}},
-        {id: 'road-local-casing', type: 'line', source: 'region-base', paint: {'line-color': '#171b1e'}},
+        {id: 'road-local', type: 'line', source: 'region-base', paint: {'line-color': '#aeb8ba', 'line-opacity': 0.95}},
+        {id: 'road-local-casing', type: 'line', source: 'region-base', paint: {'line-color': '#171b1e', 'line-opacity': 0.82}},
+        {id: 'road-service', type: 'line', source: 'region-base', paint: {'line-color': '#87959a', 'line-opacity': 0.95}},
+        {id: 'road-minor', type: 'line', source: 'region-base', paint: {'line-color': '#c8c0ab', 'line-opacity': 0.95}},
+        {id: 'road-major', type: 'line', source: 'region-base', paint: {'line-color': '#ddc98f', 'line-opacity': 0.9}},
+        {id: 'path-track', type: 'line', source: 'region-base', paint: {'line-color': '#b8894e'}},
+        {id: 'town-range-labels', type: 'symbol', source: 'region-base', minzoom: 8, maxzoom: 24,
+          layout: {'text-field': ['get', 'name']},
+          paint: {'text-color': '#e8e4da', 'text-halo-color': '#20242a', 'text-opacity': 0.7}},
+        {id: 'place-labels-services', type: 'symbol', source: 'region-base', minzoom: 11,
+          layout: {'text-field': ['get', 'name']}, paint: {'text-opacity': nestedOpacity}},
+        {id: 'place-labels-landforms', type: 'symbol', source: 'region-base', minzoom: 11,
+          layout: {'text-field': ['get', 'name']}, paint: {'text-opacity': ramp([11, 0.8])}},
+        {id: 'poi-icons-access', type: 'symbol', source: 'region-base', minzoom: 12,
+          layout: {'icon-image': 'parking'}, paint: {'icon-opacity': ramp([12.5, 0, 13.5, 1])}},
+        {id: 'peak-symbols', type: 'symbol', source: 'region-base', minzoom: 9.7, maxzoom: 13,
+          layout: {'icon-image': 'peak'}, paint: {'icon-opacity': 0.8}},
         {id: 'path-walk', type: 'line', source: 'region-base', paint: {'line-color': '#d0a05c'}},
-        {id: 'contours-index', type: 'line', source: 'region-contours', paint: {'line-color': '#beb08e'}},
+        {id: 'contours-index', type: 'line', source: 'region-contours', minzoom: 10, maxzoom: 16,
+          paint: {'line-color': '#beb08e', 'line-opacity': 0.5}},
         {id: 'hillshade', type: 'hillshade', source: 'region-terrain',
-          paint: {'hillshade-shadow-color': '#1c2126', 'hillshade-exaggeration': 0.45}},
-        {id: 'trail-labels-z14', type: 'symbol', source: 'region-base', minzoom: 9.7,
-          layout: {'text-field': ['get', 'name']}, paint: {'text-color': '#f4d7a5', 'text-halo-color': '#20242a'}}];
+          paint: {'hillshade-highlight-color': '#e1dccc', 'hillshade-shadow-color': '#1c2126',
+            'hillshade-exaggeration': 0.45}},
+        {id: 'trail-labels-z14', type: 'symbol', source: 'region-base', minzoom: 9.7, maxzoom: 14,
+          layout: {'text-field': ['get', 'name']},
+          paint: {'text-color': '#f4d7a5', 'text-halo-color': '#20242a', 'text-opacity': ramp([10, 0, 11, 0.8])}}];
     },
-    layerGroups: {trails: ['base-trail']},
+    layerGroups: {trails: ['base-trail'], contours: ['contours-index', 'contour-labels-index']},
     contourElevationField: unit => ['contour', unit],
     peakElevationField: unit => ['peak', unit],
     elevationLabelFields: unit => ({contour: ['contour', unit], peak: ['peak', unit]})
@@ -372,6 +405,81 @@
     'GPS-only overlay updates do not resend static direction or route sources');
     assert(messages.some(m => m.operation === 'camera' && m.metersPerPoint === 3), 'camera is reported to bridge');
     assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy');
+
+    // Route starts keep their exact coordinates, but never use the generic
+    // pin dot/icon/text or the transient blue GPS path.
+    const previewStart = {coordinates: [0.003, 0], name: 'Preview', icon: 'route-start-preview'};
+    const selectedStart = {coordinates: [0.004, 0], name: 'Selected', icon: 'route-start'};
+    const camp = {coordinates: [0.005, 0], name: 'Camp', icon: 'campsite'};
+    const locationSource = map.sources['navigate-location'];
+    const pinSource = map.sources['navigate-pins'];
+    const unchangedLocationWrites = locationSource.writes;
+    const withStarts = {lines: [], pins: [previewStart, selectedStart, camp], location: [0.002, 0],
+      layers: {labels: false, trails: false}};
+    api.update(withStarts);
+    const matchingPins = layer => {
+      const [operator, [getter, property], expected] = layer.filter;
+      assert(operator === '==' && getter === 'get' && property === 'kind', 'pin layers select one marker kind');
+      return pinSource.data.features.filter(feature => feature.properties[property] === expected);
+    };
+    const previewLayer = map.getLayer('navigate-route-start-preview');
+    const selectedLayer = map.getLayer('navigate-route-start');
+    for (const [layer, pin, size] of [[previewLayer, previewStart, 0.75], [selectedLayer, selectedStart, 1]]) {
+      const matching = matchingPins(layer);
+      assert(layer.type === 'symbol' && layer.source === 'navigate-pins' &&
+        layer.layout['icon-image'] === 'navigate-route-start-diamond' && layer.layout['icon-size'] === size &&
+        !layer.layout['icon-offset'] && !layer.layout['text-field'] &&
+        matching.length === 1 && JSON.stringify(matching[0].geometry.coordinates) === JSON.stringify(pin.coordinates),
+      'each route start uses a compact centered diamond symbol at its own coordinate');
+    }
+    const sprite = map.images['navigate-route-start-diamond'];
+    const svg = decodeURIComponent(sprite.image.url.split(',')[1]);
+    assert(sprite.options.pixelRatio === 3 && svg.includes('viewBox="0 0 16 16"') &&
+      svg.includes('M8 1.25 L14.75 8 L8 14.75 L1.25 8 Z') &&
+      svg.includes('fill="#F2B541" stroke="#382819"'),
+    'route diamond sprite is amber with a dark outline and 12/16px display sizes');
+    for (const id of ['navigate-pin-dot', 'navigate-pin-icon']) {
+      const matching = matchingPins(map.getLayer(id));
+      assert(matching.length === 1 && matching[0].properties.image === 'icon-campsite',
+        'only the standard POI uses the generic pin layers');
+    }
+    const locationLayer = map.getLayer('navigate-location');
+    assert(locationLayer.type === 'circle' && locationLayer.source === 'navigate-location' &&
+      locationLayer.paint['circle-color'] === '#3389ff' && locationSource.writes === unchangedLocationWrites &&
+      locationSource.data.features.length === 1 && locationSource.data.features[0].geometry.coordinates[0] === 0.002,
+    'adding route starts leaves the real GPS fix, source writes, and blue styling unchanged');
+    const pinWrites = pinSource.writes;
+    api.update({...withStarts, location: [0.006, 0]});
+    assert(pinSource.writes === pinWrites && locationSource.data.features[0].geometry.coordinates[0] === 0.006,
+      'GPS movement updates the fix without rewriting route-start pins');
+
+    const previewBadge = {coordinate: previewStart.coordinates, count: 1, emphasized: true, routeIDs: ['preview']};
+    const clusterBadge = {coordinate: [0.02, 0], count: 2, emphasized: false, routeIDs: ['ambient', 'other']};
+    const withBadges = {...withStarts, explorer: {badges: [previewBadge, clusterBadge]}};
+    const badgeSource = map.sources['explorer-badges'];
+    api.update(withBadges);
+    assert(badgeSource.data.features.length === 1 && badgeSource.data.features[0].properties.count === 2,
+      'the preview pin replaces the rendered emphasized badge but leaves the ambient cluster visible');
+    api.update({...withBadges, pins: [selectedStart, camp]});
+    assert(badgeSource.data.features.length === 2 &&
+      badgeSource.data.features.some(feature => feature.properties.emphasized === true),
+    'removing the exact preview pin restores the emphasized badge without changing the explorer model');
+
+    // Swift supplies preview anchors separately from the explorer strokes.
+    // Verify the bridge consumes them without adding duplicate normal lines.
+    const explorerLine = {routeID: 'preview', coordinates: [[0.003, 0], [0.008, 0]],
+      color: '#ce5f32', opacity: 1, emphasized: true};
+    const ambientLine = {...explorerLine, routeID: 'ambient', emphasized: false};
+    const previewAnchor = {coordinates: [0.007, 0], bearing: 90, color: '#ce5f32', visibilityTier: 0};
+    api.update({...withStarts, explorer: {lines: [explorerLine, ambientLine]}, directions: [previewAnchor]});
+    assert(map.sources['explorer-routes'].data.features.length === 2 &&
+      map.sources['navigate-lines'].data.features.length === 0 &&
+      map.sources['navigate-directions'].data.features[0].geometry.coordinates[0] === 0.007,
+    'explorer preview arrows appear without adding duplicate route strokes');
+    api.update({...withStarts, explorer: {lines: [ambientLine]}, directions: []});
+    assert(map.sources['explorer-routes'].data.features.length === 1 &&
+      map.sources['navigate-directions'].data.features.length === 0,
+    'clearing preview anchors leaves ambient lines visible without arrows');
 
     // Editing payloads gate tap emission and exact marker selection. Plain map
     // taps report validated click coordinates; a nearby pin wins before a point.
@@ -591,27 +699,80 @@
       'stale treatment writes cannot reapply after reference restore');
     assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy after treatment round trips');
 
-    // Paint-only map theme: a Pro palette recolors the allowlisted cartography
-    // in place, shifts pro-detail minimum zooms, never writes casing or
-    // navigation paint, and restoring Classic replays the authored values.
+    // Production street hierarchy plus paint-only map themes: the baseline
+    // local/service/minor ramps apply in every theme, a Pro palette recolors
+    // the allowlisted cartography in place, recolors casings to the paper
+    // halo, dashes tracks and hiking paths, shifts pro-detail zoom ranges and fades,
+    // never writes navigation paint, and restoring Classic replays authored
+    // values while keeping the baseline hierarchy.
     const proTheme = {ground: '#f2e8d3', water: '#a8cdd5', road: '#606467', trail: '#a03f26', track: '#786855',
       ink: '#282f27', halo: '#f5efdf', highlight: '#fff9eb', shadow: '#61594c', accent: '#958473', relief: 0.49,
       forest: '#c9d4b6', contour: '#987651', hydroInk: '#245769', trailInk: '#752c1d', campInk: '#345a3a', proDetail: true};
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const authoredTrailOpacity = map.paint['trail-labels-z14']['text-opacity'];
+    const visibleOpacityAt = (zoom, [min, max], [, , , z0, v0, z1, v1]) =>
+      zoom < min || zoom >= max ? 0 : v0 + (v1 - v0) * Math.max(0, Math.min(1, (zoom - z0) / (z1 - z0)));
+    const opacityWriteStart = map.paintWrites.length;
     api.update({lines: [], pins: [], cursor: [8, 9], location: [0.010, 0], layers: {labels: false, trails: false}, mapThemePalette: proTheme});
     assert(map.paint['water-fill']['fill-color'] === '#a8cdd5' &&
-      map.paint['road-local']['line-color'] === '#606467' &&
       map.paint['path-walk']['line-color'] === '#a03f26' &&
       map.paint['contours-index']['line-color'] === '#987651' &&
       map.paint['hillshade']['hillshade-shadow-color'] === '#61594c' &&
       map.paint['hillshade']['hillshade-exaggeration'] === 0.49 &&
       map.paint['trail-labels-z14']['text-color'] === '#752c1d' &&
       map.paint['trail-labels-z14']['text-halo-color'] === '#f5efdf',
-    'pro palette recolors water, road, trail, contour, hillshade, and trail label paint in place');
-    assert(map.paint['road-local-casing']['line-color'] === '#171b1e' &&
-      !map.paintWrites.some(write => write.id.startsWith('navigate-') || write.id.startsWith('explorer-')),
-    'theme never writes casing, route, explorer, or navigation paint');
-    assert(map.zoomRanges['trail-labels-z14'] && near(map.zoomRanges['trail-labels-z14'][0], 9.2),
-    'pro detail shifts trail label minimum zoom half a zoom earlier');
+    'pro palette recolors water, trail, contour, hillshade, and trail label paint in place');
+    assert(map.paint['road-local']['line-color'] === '#89847a' &&
+      map.paint['road-service']['line-color'] === '#89847a' &&
+      map.paint['road-minor']['line-color'] === '#89847a' &&
+      map.paint['road-major']['line-color'] === '#606467',
+    'pro mutes local, service and minor road cores while highway cores keep the palette road tone');
+    assert(same(map.paint['road-local']['line-opacity'], ramp([10, 0.02, 12, 0.25, 14, 0.5, 16, 0.72])) &&
+      same(map.paint['road-service']['line-opacity'], ramp([10, 0, 12, 0.12, 14, 0.35, 16, 0.6])) &&
+      same(map.paint['road-minor']['line-opacity'], ramp([9, 0.12, 11, 0.32, 12, 0.6, 14, 0.82])),
+    'local and access road cores use the baseline zoom opacity ramps');
+    assert(same(map.paint['road-local-casing']['line-opacity'],
+      ramp([10, 0.01, 12, 0.125, 14, 0.25, 16, 0.36])),
+    'road casings run the same ramp at half strength');
+    assert(map.paint['road-major']['line-opacity'] === 0.9 &&
+      !map.paintWrites.some(write => write.id === 'road-major' && write.property === 'line-opacity'),
+    'highway opacity is never rewritten');
+    assert(map.paint['road-local-casing']['line-color'] === '#f5efdf',
+    'pro casings take the paper halo tone instead of the dark authored outline');
+    assert(same(map.paint['path-track']['line-dasharray'], [3, 1.6]) &&
+      same(map.paint['path-walk']['line-dasharray'], [1.35, 1.25]),
+    'non-classic themes use the lab track and hiking dash patterns');
+    assert(map.paint['town-range-labels']['text-color'] === '#282f27' &&
+      map.paint['town-range-labels']['text-halo-color'] === '#f5efdf',
+    'pro ink and halo extend to town range labels');
+    assert(same(map.zoomRanges['peak-symbols'], [8.3, 13]) &&
+      same(map.paint['peak-symbols']['icon-opacity'], ramp([8.3, 0, 9.2, 0.96])),
+    'pro detail surfaces peak icons at 8.3 with a short fade and their authored maximum');
+    assert(!map.paintWrites.some(write => write.id.startsWith('navigate-') || write.id.startsWith('explorer-')),
+    'theme never writes route, explorer, or navigation paint');
+    const proTrailRange = map.zoomRanges['trail-labels-z14'];
+    const proTrailOpacity = map.paint['trail-labels-z14']['text-opacity'];
+    assert(same(proTrailRange, [9.2, 13.5]) && same(proTrailOpacity, ramp([9.5, 0, 10.5, 0.8])),
+    'pro detail shifts both trail label bounds and the authored fade half a zoom earlier');
+    assert(visibleOpacityAt(9.9, [9.7, 14], authoredTrailOpacity) === 0 &&
+      near(visibleOpacityAt(9.9, proTrailRange, proTrailOpacity), 0.32),
+    'pro trail labels are already fading in where Classic is still transparent');
+    assert(same(map.zoomRanges['poi-icons-access'], [11.5, 24]) &&
+      same(map.paint['poi-icons-access']['icon-opacity'], ramp([12, 0, 13, 1])),
+    'pro shifts the fade on icon-only POIs without shifting the implicit maximum');
+    assert(same(map.zoomRanges['town-range-labels'], [7.75, 24]) &&
+      same(map.zoomRanges['place-labels-services'], [10.5, 24]) &&
+      map.paint['town-range-labels']['text-opacity'] === 0.7 &&
+      same(map.paint['place-labels-services']['text-opacity'], ['case', true, ramp([10, 0, 11, 1]), 0.5]) &&
+      same(map.paint['place-labels-landforms']['text-opacity'], ramp([11, 0.8])) &&
+      !map.paintWrites.slice(opacityWriteStart).some(write => write.property === 'text-opacity' &&
+        ['town-range-labels', 'place-labels-services', 'place-labels-landforms'].includes(write.id)),
+    'pro keeps the explicit default maximum and never rewrites constant, nested or single-stop fades');
+    const contourIDs = ['contours-index', 'contour-labels-index'];
+    assert(contourIDs.every(id => !(id in map.zoomRanges)) &&
+      !map.paintWrites.slice(opacityWriteStart).some(write =>
+        contourIDs.includes(write.id) && write.property.endsWith('-opacity')),
+    'a palette without indexContours does not override contour zooms or opacity');
     assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy while themed');
 
     api.update({lines: [], pins: [], cursor: [8, 9], location: [0.011, 0], layers: {labels: false, trails: false}, mapThemePalette: proTheme});
@@ -629,10 +790,71 @@
       map.paint['trail-labels-z14']['text-color'] === '#f4d7a5' &&
       map.paint['trail-labels-z14']['text-halo-color'] === '#20242a',
     'classic restoration replays the authored paint values exactly');
-    assert(map.zoomRanges['trail-labels-z14'] && near(map.zoomRanges['trail-labels-z14'][0], 9.7),
-    'classic restoration replays the authored minimum zoom');
+    assert(map.paint['road-local-casing']['line-color'] === '#171b1e' &&
+      map.paint['town-range-labels']['text-color'] === '#e8e4da',
+    'classic restoration replays authored casing and town label colors');
+    assert(!('line-dasharray' in (map.paint['path-track'] ?? {})) ||
+      map.paintWrites.some(write => write.id === 'path-track' && write.property === 'line-dasharray' && write.value === null),
+    'classic restoration removes the themed dash patterns');
+    assert(same(map.paint['road-local']['line-opacity'], ramp([10, 0.02, 12, 0.25, 14, 0.5, 16, 0.72])) &&
+      same(map.paint['road-local-casing']['line-opacity'], ramp([10, 0.01, 12, 0.125, 14, 0.25, 16, 0.36])),
+    'classic keeps the baseline street hierarchy after restoring themed paint');
+    assert(same(map.zoomRanges['trail-labels-z14'], [9.7, 14]) &&
+      same(map.paint['trail-labels-z14']['text-opacity'], ramp([10, 0, 11, 0.8])) &&
+      same(map.zoomRanges['poi-icons-access'], [12, 24]) &&
+      same(map.paint['poi-icons-access']['icon-opacity'], ramp([12.5, 0, 13.5, 1])) &&
+      same(map.zoomRanges['town-range-labels'], [8, 24]) &&
+      same(map.zoomRanges['place-labels-services'], [11, 24]),
+    'classic restoration replays both effective bounds and the full authored trail and POI fades');
+    assert(same(map.zoomRanges['peak-symbols'], [9.7, 13]) &&
+      map.paint['peak-symbols']['icon-opacity'] === 0.8,
+    'classic restoration replays the authored peak icon zoom and opacity');
+
+    const invertedTheme = {indexContours: true, highlight: 'rgba(178,178,178,0.38)',
+      shadow: 'rgba(0,0,0,0.50)', accent: 'rgba(92,92,92,0.34)', relief: 0.72};
+    const themedContours = {lines: [], pins: [], layers: {contours: false}};
+    api.update(themedContours);
+    const contourLayoutStart = map.layoutWrites.length;
+    // A valid RGBA token still must not be accepted by other palette consumers.
+    api.update({...themedContours, mapThemePalette: {...invertedTheme, water: invertedTheme.highlight}});
+    const hillshade = map.paint.hillshade;
+    assert(hillshade['hillshade-highlight-color'] === 'rgba(178,178,178,0.38)' &&
+      hillshade['hillshade-shadow-color'] === 'rgba(0,0,0,0.50)' &&
+      hillshade['hillshade-accent-color'] === 'rgba(92,92,92,0.34)' &&
+      hillshade['hillshade-exaggeration'] === 0.72 &&
+      map.paint['water-fill']['fill-color'] === '#224455',
+    'Inverted applies the exact RGBA and relief values only to hillshade');
+    assert(same(map.zoomRanges['contours-index'], [9.5, 16]) &&
+      same(map.paint['contours-index']['line-opacity'], ramp([9.5, 0, 10.5, 0.32, 12, 0.55, 14, 0.64])) &&
+      same(map.zoomRanges['contour-labels-index'], [10, 17]) &&
+      same(map.paint['contour-labels-index']['text-opacity'], ramp([10, 0, 11.5, 0.65, 13, 0.8])),
+    'Inverted applies index contour zoom minimums and opacity ramps without changing maximums');
+    assert(map.layoutWrites.length === contourLayoutStart &&
+      contourIDs.every(id => map.visibility[id] === 'none') &&
+      same(map.layoutUpdates['contour-labels-index'], ['contour', 'm']),
+    'Inverted leaves contour visibility and the current elevation unit untouched');
+    api.update({...themedContours, layers: {contours: true},
+      mapThemePalette: {...invertedTheme, water: invertedTheme.highlight}});
+    assert(contourIDs.every(id => map.visibility[id] === 'visible'),
+      'the contour visibility toggle still works while Inverted is active');
+
+    api.update({...themedContours, layers: {contours: true}});
+    assert(hillshade['hillshade-highlight-color'] === '#e1dccc' &&
+      hillshade['hillshade-shadow-color'] === '#1c2126' &&
+      !('hillshade-accent-color' in hillshade) && hillshade['hillshade-exaggeration'] === 0.45 &&
+      same(map.zoomRanges['contours-index'], [10, 16]) && map.paint['contours-index']['line-opacity'] === 0.5 &&
+      same(map.zoomRanges['contour-labels-index'], [11, 17]) && map.paint['contour-labels-index']['text-opacity'] === 0.9,
+    'Classic restores authored hillshade and contour paint and both contour zoom intervals');
+    const invalidColorWriteStart = map.paintWrites.length;
+    for (const [highlight, shadow, accent] of [
+      ['RGBA(0,0,0,1)', 'rgba(0,0,0,1) ', 'rgba(0,0,1)'],
+      ['rgba(0, ,0,1)', 'rgba(0,Infinity,0,1)', 'rgba(256,0,0,1)'],
+      ['rgba(-1,0,0,1)', 'rgba(0,0,0,1.1)', 'rgba(0,0,0,-0.1)']
+    ]) api.update({...themedContours, mapThemePalette: {highlight, shadow, accent}});
+    assert(!map.paintWrites.slice(invalidColorWriteStart).some(write => write.id === 'hillshade'),
+      'malformed RGBA, nonfinite components, and out-of-range components never write hillshade paint');
     assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy after theme round trips');
-    log('PASS navigation terrain gesture, camera command, and overlay regression');
+        log('PASS navigation terrain gesture, camera command, and overlay regression');
   }
 
   run().catch(error => {

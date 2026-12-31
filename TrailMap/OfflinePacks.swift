@@ -2165,7 +2165,8 @@ struct LocalMapPackInstaller: View {
     @ObservedObject var store: OfflinePackStore
     @ObservedObject private var preferences: MapRepositoryPreferences
     @State private var importing = false
-    @State private var pendingRemoval: InstalledRegionPack?
+    @State private var repositoryID: String? = nil
+    @State private var search = ""
     @State private var retry = UUID()
     /// Sparse by design: a missing entry means that repository is still loading.
     /// Entries are keyed independently so one failed or slow catalog never
@@ -2187,12 +2188,25 @@ struct LocalMapPackInstaller: View {
         CatalogRequest(repositories: preferences.repositories, retry: retry)
     }
 
-    private var sortedPacks: [InstalledRegionPack] {
-        store.packs.sorted {
-            if $0.bytes != $1.bytes { return $0.bytes > $1.bytes }
-            return $0.id < $1.id
+    /// A selected repository that no longer exists falls back to showing all
+    /// repositories rather than an empty list.
+    private var visibleRepositories: [MapRepository] {
+        if let repositoryID, preferences.repositories.contains(where: { $0.id == repositoryID }) {
+            return preferences.repositories.filter { $0.id == repositoryID }
+        }
+        return preferences.repositories
+    }
+
+    /// Display-only filtering: catalog fetch results stay complete in state
+    /// and are narrowed here when rendering rows.
+    private func filteredPacks(_ packs: [OnlineRegionPack]) -> [OnlineRegionPack] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return packs }
+        return packs.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.regionID.localizedCaseInsensitiveContains(query)
         }
     }
+
 
     private func loadCatalogs(_ request: CatalogRequest) async {
         guard !Task.isCancelled, request == catalogRequest else { return }
@@ -2215,7 +2229,11 @@ struct LocalMapPackInstaller: View {
                 if catalog.packs.isEmpty {
                     Text("No online map packs are published yet.").foregroundStyle(.secondary)
                 }
-                ForEach(catalog.packs) { pack in catalogRow(pack, from: repository) }
+                let filtered = filteredPacks(catalog.packs)
+                if !catalog.packs.isEmpty && filtered.isEmpty {
+                    Text("No matching maps.").foregroundStyle(.secondary)
+                }
+                ForEach(filtered) { pack in catalogRow(pack, from: repository) }
             case .failure(let error):
                 Text(error.localizedDescription).font(.subheadline).foregroundStyle(.secondary)
                 Button("Try again") { retry = UUID() }
@@ -2259,66 +2277,18 @@ struct LocalMapPackInstaller: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func removalConfirmation(for pack: InstalledRegionPack) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Remove \(pack.name)?")
-                .font(.subheadline.weight(.semibold))
-            Text("Downloaded region data will be removed. Embedded bundled data, when present, remains on this device.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button("Cancel", role: .cancel) { pendingRemoval = nil }
-                Spacer()
-                Button("Remove pack", role: .destructive) {
-                    store.remove(pack)
-                    pendingRemoval = nil
-                }
-            }
-            .buttonStyle(.borderless)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
-    }
 
     var body: some View {
         let request = catalogRequest
         List {
             Section {
-                ForEach(sortedPacks) { pack in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text(pack.name)
-                                .font(.body.weight(.medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(ByteCountFormatter.string(fromByteCount: pack.bytes, countStyle: .file))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        if pendingRemoval?.id == pack.id {
-                            removalConfirmation(for: pack)
-                        }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button {
-                            pendingRemoval = pack
-                        } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
-                        .tint(.red)
-                    }
-                    .accessibilityActions {
-                        Button("Request removal") { pendingRemoval = pack }
+                Picker("Repository", selection: $repositoryID) {
+                    Text("All repositories").tag(nil as String?)
+                    ForEach(preferences.repositories) { repository in
+                        Text(repository.name).tag(Optional(repository.id))
                     }
                 }
-                if store.packs.isEmpty {
-                    Text("No offline region packs installed").foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Installed maps")
-            } footer: {
-                Text("Region packs stay on this phone. Import a .trailmappack file from Files.")
+                .accessibilityIdentifier("offlineMaps.repositoryFilter")
             }
             if preferences.repositories.isEmpty {
                 Section {
@@ -2330,13 +2300,13 @@ struct LocalMapPackInstaller: View {
             } else {
                 // One section per source keeps a missing future catalog visibly
                 // unavailable without hiding packs that already loaded elsewhere.
-                ForEach(preferences.repositories) { repository in
+                ForEach(visibleRepositories) { repository in
                     Section {
                         catalogRows(for: repository)
                     } header: {
                         Text(repository.name)
                     } footer: {
-                        if repository.id == preferences.repositories.last?.id {
+                        if repository.id == visibleRepositories.last?.id {
                             Text("Online map packs download over HTTPS and are verified before they are installed.")
                         }
                     }
@@ -2349,6 +2319,7 @@ struct LocalMapPackInstaller: View {
             }
         }
         .navigationTitle("Offline maps")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search maps")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { dismiss() }

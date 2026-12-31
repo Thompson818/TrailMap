@@ -107,6 +107,17 @@ final class RouteExplorerRenderModelCache {
 }
 
 enum RouteExplorerEngine {
+    private static let includedColor = "#CE5F32"
+    private static let defaultCustomColor = "#9668C7"
+
+    private static func explorerCustomColor(_ color: String?) -> String {
+        guard let color, color.caseInsensitiveCompare(includedColor) != .orderedSame,
+              color.range(of: "^#[0-9A-Fa-f]{6}\\z", options: .regularExpression) != nil else {
+            return defaultCustomColor
+        }
+        return color
+    }
+
     /// Screen-independent clustering radius. Both the point radius and the
     /// metric cap grow as the user zooms out, while close-range pins remain
     /// separable at hiking zooms.
@@ -130,7 +141,8 @@ enum RouteExplorerEngine {
         var west = Double.infinity, south = Double.infinity
         var east = -Double.infinity, north = -Double.infinity
         var sawCoordinate = false
-        for sequence in coordinateSequences(for: route) {
+        let sequences = coordinateSequences(for: route)
+        for sequence in sequences {
             for coordinate in sequence where valid(coordinate) {
                 west = min(west, coordinate[0]); east = max(east, coordinate[0])
                 south = min(south, coordinate[1]); north = max(north, coordinate[1])
@@ -138,14 +150,13 @@ enum RouteExplorerEngine {
             }
         }
         guard sawCoordinate else { return nil }
-        let sequences = coordinateSequences(for: route)
-        let start = sequences.first?.first
-            ?? route.segments.first(where: \.visible)?.points.first?.coordinates
+        let firstVisibleSegment = route.segments.first(where: \.visible)
+        let start = sequences.first?.first ?? firstVisibleSegment?.points.first?.coordinates
         return RouteExplorerCandidate(
             id: route.id,
             name: route.name,
             source: .custom,
-            colorHex: route.segments.first?.color ?? "#CE5F32",
+            colorHex: explorerCustomColor(firstVisibleSegment?.color),
             distanceMeters: route.summaryDistanceMeters,
             gainMeters: route.summaryGainMeters,
             startCoordinate: RouteExplorerCandidate.validCoordinate(start ?? []),
@@ -158,7 +169,7 @@ enum RouteExplorerEngine {
             id: summary.typedID,
             name: summary.name,
             source: .included,
-            colorHex: "#CE5F32",
+            colorHex: includedColor,
             distanceMeters: summary.distanceMeters,
             gainMeters: summary.gainMeters,
             startCoordinate: summary.startCoordinate,
@@ -171,14 +182,16 @@ enum RouteExplorerEngine {
     }
 
     static func coordinateSequences(for route: TrailRoute) -> [[[Double]]] {
-        route.segments.filter(\.visible).flatMap { segment -> [[[Double]]] in
-            if let geometry = segment.geometry, geometry.count > 1 { return [geometry] }
-            if let legs = segment.localLegs, !legs.isEmpty {
-                return legs.flatMap { leg in leg.resolvedParts.map(\.coordinates).filter { $0.count > 1 } }
-            }
-            let points = segment.points.map(\.coordinates)
-            return points.count > 1 ? [points] : []
+        route.segments.filter(\.visible).flatMap { coordinateSequences(for: $0) }
+    }
+
+    private static func coordinateSequences(for segment: TrailSegment) -> [[[Double]]] {
+        if let geometry = segment.geometry, geometry.count > 1 { return [geometry] }
+        if let legs = segment.localLegs, !legs.isEmpty {
+            return legs.flatMap { leg in leg.resolvedParts.map(\.coordinates).filter { $0.count > 1 } }
         }
+        let points = segment.points.map(\.coordinates)
+        return points.count > 1 ? [points] : []
     }
 
     private static func metersPerDegreeLatitude() -> Double { 110_540 }
@@ -410,9 +423,14 @@ enum RouteExplorerEngine {
             let isPreview = candidate.id == previewID
             if previewID != nil && !isPreview { continue }
             guard let detail = details[candidate.id] else { continue }
-            for (index, sequence) in coordinateSequences(for: detail).enumerated() where sequence.count > 1 {
+            let sequences = detail.segments.filter(\.visible).flatMap { segment in
+                let color = isPreview && candidate.source == .custom
+                    ? explorerCustomColor(segment.color) : candidate.colorHex
+                return coordinateSequences(for: segment).map { (sequence: $0, color: color) }
+            }
+            for (index, line) in sequences.enumerated() {
                 inputLines.append(ExplorerInputLine(id: "explorer-\(candidate.id)-\(index)", routeID: candidate.id,
-                                                    coordinates: sequence, color: candidate.colorHex,
+                                                    coordinates: line.sequence, color: line.color,
                                                     opacity: isPreview ? 0.96 : 0.52,
                                                     emphasized: isPreview))
             }

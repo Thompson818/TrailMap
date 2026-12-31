@@ -664,11 +664,13 @@ enum MapTheme: String, CaseIterable {
             return MapThemePalette(ground: "#f2e8d3", water: "#a8cdd5", road: "#606467", trail: "#a03f26", track: "#786855",
                                    ink: "#282f27", halo: "#f5efdf", highlight: "#fff9eb", shadow: "#61594c", accent: "#958473",
                                    relief: 0.49, forest: "#c9d4b6", contour: "#987651",
-                                   hydroInk: "#245769", trailInk: "#752c1d", campInk: "#345a3a", proDetail: true)
+                                   hydroInk: "#245769", trailInk: "#752c1d", campInk: "#345a3a", proDetail: true,
+                                   indexContours: true)
         case .classicInverted:
-            return MapThemePalette(ground: "#343434", water: nil, road: "#b8c1c7", trail: "#d0a05c", track: "#a3804f",
-                                   ink: nil, halo: "#242424", highlight: "#b2b2b2", shadow: "#282828", accent: "#5c5c5c",
-                                   relief: 0.60, forest: "#454545", contour: "#c7c7c7")
+            return MapThemePalette(ground: "#343434", water: "#274b5f", road: "#b8c1c7", trail: "#d0a05c", track: "#a3804f",
+                                   ink: nil, halo: "#242424",
+                                   highlight: "rgba(178,178,178,0.38)", shadow: "rgba(0,0,0,0.50)", accent: "rgba(92,92,92,0.34)",
+                                   relief: 0.72, forest: "#454545", contour: "#c7c7c7", indexContours: true)
         }
     }
 }
@@ -693,11 +695,13 @@ struct MapThemePalette: Codable, Equatable {
     var trailInk: String?
     var campInk: String?
     var proDetail: Bool
+    var indexContours: Bool
 
     init(ground: String? = nil, water: String? = nil, road: String? = nil, trail: String? = nil, track: String? = nil,
          ink: String? = nil, halo: String? = nil, highlight: String? = nil, shadow: String? = nil, accent: String? = nil,
          relief: Double? = nil, forest: String? = nil, contour: String? = nil,
-         hydroInk: String? = nil, trailInk: String? = nil, campInk: String? = nil, proDetail: Bool = false) {
+         hydroInk: String? = nil, trailInk: String? = nil, campInk: String? = nil, proDetail: Bool = false,
+         indexContours: Bool = false) {
         self.ground = ground
         self.water = water
         self.road = road
@@ -715,5 +719,6 @@ struct MapThemePalette: Codable, Equatable {
         self.trailInk = trailInk
         self.campInk = campInk
         self.proDetail = proDetail
+        self.indexContours = indexContours
     }
 }

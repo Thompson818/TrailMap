@@ -45,8 +45,9 @@ It retains the app's existing tracked assets and small reproducibility inputs.
   parsing, the web renderer regression, and 21 Lab tests passed. Native
   compilation and on-device rendering are separate gates; the first version
   uses the bundled font and does not port the Lab fade ramps.
-- Washington has a local release candidate with a passing size check (below).
-  JMT also has a verified local archive. Neither is published or device-accepted.
+- Washington and JMT are published in their respective built-in catalogs.
+  Both public assets were downloaded anonymously and verified against the
+  recorded archive sizes and SHA-256 hashes. Device acceptance is still open.
   Device checks still include offline rendering, interrupted downloads and
   replacement, accessibility, and theme changes without resetting camera or
   active route.
@@ -55,7 +56,8 @@ It retains the app's existing tracked assets and small reproducibility inputs.
 
 Local `recovery-local-1` candidate: **374,958,335 compressed bytes** (374.96
 MB), 25,041,665 bytes below the publication limit. Uncompressed ZIP members
-total 386,612,967 bytes. Recheck the exact archive before any upload.
+total 386,612,967 bytes. The verified public catalog commit is
+`7358d7fb8da2d7edac3738cf19ccf5e41fe2078d`.
 
 | Member | Compressed bytes | Share of download |
 | --- | ---: | ---: |
@@ -76,10 +78,11 @@ computing the envelope. The unchanged validator reports zero envelope error.
 Its remaining geometry warning is a Polygon versus MultiPolygon wrapper;
 the coordinates match exactly after wrapping.
 
-The local archive `jmt-thru-hike-recovery.precision1.trailmappack` is
+The published archive `jmt-thru-hike-recovery.precision1.trailmappack` is
 **81,647,318 bytes**. ZIP inventory, CRCs, sizes, and manifest artifact hashes
 passed. It contains no included route; the pinned centerline still measures
 328.98 km versus 335.8 km upstream and approximately 340 km published.
+The verified public catalog commit is `edbf75dba6a14817125eb619671f01dbd571e799`.
 
 The Windows host Swift compiler requires the MSVC developer environment and the
 Windows Swift `SDKROOT` for SwiftPM manifest compilation. The integrated

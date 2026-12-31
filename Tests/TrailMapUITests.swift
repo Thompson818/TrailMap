@@ -375,12 +375,22 @@ final class TrailMapUITests: XCTestCase {
             }
             XCTAssertGreaterThan(firstRail.minY, placeholder.frame.maxY - 2,
                                  "Create editing controls must sit below the full-width elevation plot")
+            var historyFrames: [CGRect] = []
             for identifier in ["planner.undo", "planner.redo"] {
                 let history = app.buttons[identifier]
                 XCTAssertTrue(history.waitForExistence(timeout: 5), "Missing Create history control \(identifier)")
                 XCTAssertEqual(history.frame.height, 44, accuracy: 1.5, "\(identifier) must remain a 44-point target")
                 XCTAssertLessThan(history.frame.maxY, firstRail.minY + 2,
                                   "\(identifier) must sit in the row above the editing rail")
+                XCTAssertLessThan(history.frame.maxY, toggle.frame.minY + 2,
+                                  "\(identifier) must float above the entire route create block")
+                historyFrames.append(history.frame)
+            }
+            if historyFrames.count == 2 {
+                XCTAssertLessThan(abs(historyFrames[0].minY - historyFrames[1].minY), 2,
+                                  "Undo and redo must share one floating row")
+                XCTAssertLessThan(abs(historyFrames[1].minX - historyFrames[0].maxX), 2,
+                                  "Undo and redo must be adjacent segments of one connected pill")
             }
         }
 

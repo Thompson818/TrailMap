@@ -5,6 +5,8 @@ xcuserdata/
 
 # Local xcross iOS output
 /build/xcross-ios/
+/build/cartography-font-stage-v1/
+/TrialMapsAB-*.xcodeproj/
 /Tests/__pycache__/
 
 # Pipeline intermediates — regenerable staging, not source.

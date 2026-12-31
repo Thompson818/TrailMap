@@ -84,6 +84,10 @@ private enum TileMapStyle {
         ("trailhead", "🥾"),
         ("viewpoint", "⛰\u{FE0F}")
     ]
+    static let routeStartMarkers: [(key: String, scale: Double)] = [
+        ("route-start-preview", 0.75),
+        ("route-start", 1.0)
+    ]
 
     private static func z(_ stops: Any...) -> [Any] { ["interpolate", ["linear"], ["zoom"]] + stops }
     private static func fade(_ start: Double, _ opacity: Double, _ length: Double = 0.9) -> [Any] {
@@ -1365,6 +1369,15 @@ private enum TileMapStyle {
                            "icon-size": 1.0]
             ])
         }
+        for marker in routeStartMarkers {
+            iconLayers.append([
+                "id": marker.key, "type": "symbol", "source": "pins",
+                "filter": ["==", ["get", "kind"], marker.key],
+                "layout": ["icon-image": "route-start-diamond", "icon-size": marker.scale,
+                           "icon-allow-overlap": true, "icon-ignore-placement": true,
+                           "icon-rotation-alignment": "viewport", "icon-pitch-alignment": "viewport"]
+            ])
+        }
         // Insert the badge layers after the pin underlay circle but before the
         // pin name labels so labels draw on top.
         if let labelIndex = layers.firstIndex(where: { ($0["id"] as? String) == "pin-labels" }) {
@@ -1466,6 +1479,21 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     private static func themeColor(_ hex: String?) -> UIColor? {
         guard var digits = hex else { return nil }
+        if digits.hasPrefix("rgba(") && digits.hasSuffix(")") {
+            let parts = digits.dropFirst(5).dropLast().split(separator: ",").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            guard parts.count == 4 else { return nil }
+            var components = [Double]()
+            for part in parts {
+                guard let value = Double(part), value.isFinite else { return nil }
+                components.append(value)
+            }
+            guard components[0...2].allSatisfy({ (0...255).contains($0) }),
+                  (0...1).contains(components[3]) else { return nil }
+            return UIColor(red: CGFloat(components[0]) / 255, green: CGFloat(components[1]) / 255,
+                           blue: CGFloat(components[2]) / 255, alpha: CGFloat(components[3]))
+        }
         if digits.hasPrefix("#") { digits.removeFirst() }
         guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
         return UIColor(red: CGFloat((value >> 16) & 0xff) / 255,
@@ -1475,11 +1503,15 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     /// Records the original expression before overwriting, so restoring never
     /// has to reconstruct zoom ramps or data-driven paint by hand.
-    private func paint<Layer: MLNStyleLayer>(_ layer: Layer, _ property: ReferenceWritableKeyPath<Layer, NSExpression?>, _ value: Any?) {
-        guard let value else { return }
+    private func paintExpression<Layer: MLNStyleLayer>(_ layer: Layer, _ property: ReferenceWritableKeyPath<Layer, NSExpression?>, _ expression: NSExpression) {
         let original = layer[keyPath: property]
         themeRestores.append { layer[keyPath: property] = original }
-        layer[keyPath: property] = NSExpression(forConstantValue: value)
+        layer[keyPath: property] = expression
+    }
+
+    private func paint<Layer: MLNStyleLayer>(_ layer: Layer, _ property: ReferenceWritableKeyPath<Layer, NSExpression?>, _ value: Any?) {
+        guard let value else { return }
+        paintExpression(layer, property, NSExpression(forConstantValue: value))
     }
 
     private func shiftMinimumZoom(_ layer: MLNStyleLayer, by delta: Double) {
@@ -1488,17 +1520,108 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         layer.minimumZoomLevel = Float(max(0, Double(original) - delta))
     }
 
-    /// In-place paint-only retheme of the authored cartography allowlist:
-    /// background/footprint, water and vegetation fills, road/path/contour
-    /// core lines (never casings or tunnels), hillshade tones, and label
-    /// ink/halo on the scoped symbol families. Route, explorer, GPS, pin and
-    /// cursor layers are deliberately never matched here.
+    private func shiftMaximumZoom(_ layer: MLNStyleLayer, by delta: Double) {
+        let original = layer.maximumZoomLevel
+        themeRestores.append { layer.maximumZoomLevel = original }
+        layer.maximumZoomLevel = Float(max(0, Double(original) - delta))
+    }
+
+    private func setMinimumZoom(_ layer: MLNStyleLayer, to zoom: Double) {
+        let original = layer.minimumZoomLevel
+        themeRestores.append { layer.minimumZoomLevel = original }
+        layer.minimumZoomLevel = Float(zoom)
+    }
+
+    /// Baseline local/service/minor street hierarchy: smaller roads fade in
+    /// gradually instead of dominating close-in views. Applies in every theme
+    /// including Classic; casings run the same ramp at half strength.
+    private static let baselineRoadOpacityRamps: [String: [Double]] = [
+        "road-local": [10, 0.02, 12, 0.25, 14, 0.50, 16, 0.72],
+        "road-service": [10, 0, 12, 0.12, 14, 0.35, 16, 0.60],
+        "road-minor": [9, 0.12, 11, 0.32, 12, 0.60, 14, 0.82]
+    ]
+
+    private static func opacityRamp(_ stops: [Double], scale: Double) -> NSExpression {
+        var object: [Any] = ["interpolate", ["linear"], ["zoom"]]
+        for index in stride(from: 0, to: stops.count, by: 2) {
+            object.append(stops[index])
+            object.append(stops[index + 1] * scale)
+        }
+        return NSExpression(mglJSONObject: object)
+    }
+
+    /// Pro label families and how far their appearance shifts earlier. The
+    /// tiers mirror the cartography's own hierarchy: trailhead scanning first,
+    /// then facility/detail labels, then the dense place-label floor.
+    private static func proLabelShift(_ id: String) -> Double? {
+        if id == "trail-labels-overview" { return 0.75 }
+        if id.hasPrefix("trail-labels")
+            || (id.hasPrefix("transport-labels-") && id.hasSuffix("-trails"))
+            || id.hasPrefix("water-line-labels")
+            || id.hasPrefix("water-area-labels-minor")
+            || id == "water-area-labels-glacier-detail"
+            || id.hasPrefix("poi-icons-")
+            || id == "place-labels-services" { return 0.5 }
+        if id.hasPrefix("water-area-labels")
+            || id.hasPrefix("town-range-labels")
+            || (id.hasPrefix("place-labels-") && !id.hasPrefix("place-labels-peaks")
+                && id != "place-labels-pack-overview") { return 0.25 }
+        return nil
+    }
+
+    /// Shifts every zoom stop of a linear zoom-interpolation earlier, so an
+    /// authored fade ramp keeps its shape relative to the shifted appearance
+    /// zoom. Returns nil for anything that is not exactly that shape ? the
+    /// authored expression is then left in place rather than approximated.
+    private static func shiftedZoomOpacity(_ expression: NSExpression?, by delta: Double) -> NSExpression? {
+        guard var json = expression?.mgl_jsonExpressionObject as? [Any],
+              json.count >= 7, (json.count - 3) % 2 == 0,
+              (json[0] as? String) == "interpolate",
+              let input = json[2] as? [String], input == ["zoom"] else { return nil }
+        for i in stride(from: 3, to: json.count, by: 2) {
+            guard let zoom = json[i] as? Double, zoom >= delta else { return nil }
+            json[i] = zoom - delta
+        }
+        return NSExpression(mglJSONObject: json)
+    }
+
+    /// Icon-only peak artwork carries an empty constant text field; visible-text
+    /// layers either use a non-empty constant or a feature-driven expression.
+    private func hasVisibleText(_ symbol: MLNSymbolStyleLayer) -> Bool {
+        guard let text = symbol.text else { return false }
+        if text.expressionType == .constantValue, (text.constantValue as? String) == "" { return false }
+        return true
+    }
+
+    /// In-place paint-only retheme of the authored cartography allowlist,
+    /// layered over the baseline street hierarchy: background/footprint, water
+    /// and vegetation fills, road/path/contour lines normalized by stripping
+    /// `-casing` (cores take ink, Pro casings take the paper halo tone),
+    /// hillshade tones, and label ink/halo on the scoped symbol families.
+    /// Route, explorer, GPS, pin and cursor layers are never matched here.
     private func applyMapTheme() {
         for restore in themeRestores { restore() }
         themeRestores.removeAll()
-        guard let style, let palette = mapTheme.palette else { return }
+        guard let style else { return }
+        // Restoring replays authored paint before these writes, so switching
+        // themes never accumulates ramp state.
+        for layer in style.layers {
+            guard let line = layer as? MLNLineStyleLayer else { continue }
+            let id = layer.identifier
+            let casing = id.hasSuffix("-casing")
+            let base = casing ? String(id.dropLast("-casing".count)) : id
+            if let stops = Self.baselineRoadOpacityRamps[base] {
+                paintExpression(line, \.lineOpacity, Self.opacityRamp(stops, scale: casing ? 0.5 : 1))
+            }
+        }
+        guard let palette = mapTheme.palette else { return }
         for layer in style.layers {
             let id = layer.identifier
+            let casing = id.hasSuffix("-casing")
+            let base = casing ? String(id.dropLast("-casing".count)) : id
+            let roadCore = (base.hasPrefix("road-") && !base.hasPrefix("road-labels")) || base == "transportation-roads"
+            let trackCore = base.hasPrefix("path-track")
+            let trailCore = base.hasPrefix("path-solid") || base.hasPrefix("path-walk") || base == "transportation-trails"
             if let background = layer as? MLNBackgroundStyleLayer {
                 if id == "background", let color = Self.themeColor(palette.ground) {
                     paint(background, \.backgroundColor, color)
@@ -1512,20 +1635,51 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                     paint(fill, \.fillColor, color)
                 }
             } else if let line = layer as? MLNLineStyleLayer {
-                if id.hasSuffix("-casing") { continue }
-                if id.hasPrefix("contour-"), let color = Self.themeColor(palette.contour) {
+                if casing {
+                    // Pro replaces the dark authored casing with the paper halo
+                    // tone so roads and paths read as inked lines, not outlined.
+                    if palette.proDetail, roadCore || trackCore || trailCore, let color = Self.themeColor(palette.halo) {
+                        paint(line, \.lineColor, color)
+                    }
+                    continue
+                }
+                if base.hasPrefix("contour-"), let color = Self.themeColor(palette.contour) {
                     paint(line, \.lineColor, color)
-                } else if id.hasPrefix("road-") || id == "transportation-roads" {
-                    if let color = Self.themeColor(palette.road) { paint(line, \.lineColor, color) }
-                } else if id.hasPrefix("path-track") {
+                }
+                if palette.indexContours && id == "contour-lines-index" {
+                    // Numbered index contours fade in with zoom so the shape
+                    // shows before the heights crowd mid-zooms.
+                    paintExpression(line, \.lineOpacity, Self.opacityRamp([9.5, 0, 10.5, 0.32, 12, 0.55, 14, 0.64], scale: 1))
+                    setMinimumZoom(line, to: 9.5)
+                }
+                if roadCore {
+                    // Pro separates local access roads from highways: local,
+                    // service and minor cores use a muted warm gray while
+                    // highway cores keep the palette road tone.
+                    let proLocal = palette.proDetail &&
+                        (base == "road-local" || base == "road-service" || base == "road-minor")
+                    if let color = proLocal ? Self.themeColor("#89847a") : Self.themeColor(palette.road) {
+                        paint(line, \.lineColor, color)
+                    }
+                } else if trackCore {
                     if let color = Self.themeColor(palette.track) { paint(line, \.lineColor, color) }
-                } else if id.hasPrefix("path-solid") || id.hasPrefix("path-walk") || id == "transportation-trails" {
+                    paint(line, \.lineDashPattern, [3.0, 1.6])
+                } else if trailCore {
                     if let color = Self.themeColor(palette.trail) { paint(line, \.lineColor, color) }
+                    // Hiking trails use the lab short dash; paved solid paths
+                    // stay solid so surface quality remains visible.
+                    if base.hasPrefix("path-walk") || base == "transportation-trails" {
+                        paint(line, \.lineDashPattern, [1.35, 1.25])
+                    }
                 }
             } else if let symbol = layer as? MLNSymbolStyleLayer {
                 // Icon-only artwork (peak markers, facility icons) keeps the
                 // authored native/cartography images untouched.
-                guard symbol.text != nil else { continue }
+                guard hasVisibleText(symbol) else { continue }
+                if palette.indexContours && id == "contour-labels-index" {
+                    setMinimumZoom(symbol, to: 10)
+                    paintExpression(symbol, \.textOpacity, Self.opacityRamp([10, 0, 11.5, 0.65, 13, 0.8], scale: 1))
+                }
                 let halo = Self.themeColor(palette.halo)
                 func ink(_ color: UIColor?) {
                     guard let color else { return }
@@ -1538,7 +1692,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                     ink(Self.themeColor(palette.trailInk))
                 } else if id == "poi-icons-campsite" {
                     ink(Self.themeColor(palette.campInk))
-                } else if id.hasPrefix("place-labels"), id != "place-labels-services" {
+                } else if (id.hasPrefix("place-labels") && id != "place-labels-services")
+                            || id.hasPrefix("town-range-labels") || id.hasPrefix("peak-") {
                     ink(Self.themeColor(palette.ink))
                 }
             } else if let hillshade = layer as? MLNHillshadeStyleLayer {
@@ -1549,17 +1704,42 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             }
         }
         if palette.proDetail {
-            // Pro detail surfaces the already-shipped trail/water/facility
-            // layers a little earlier. Only minimum zooms shift here: the
-            // authored paint fade ramps are opaque zoom-interpolation
-            // expressions that cannot be safely rewritten in place.
+            // Pro detail surfaces the already-shipped label families a little
+            // earlier: minimum zooms and zoom-anchored fade ramps shift
+            // together, so earlier labels fade in relative to their new
+            // appearance zoom instead of popping in fully formed. Ramps that
+            // are not plain linear zoom interpolations keep their authored
+            // shape rather than being approximated.
             for layer in style.layers {
                 let id = layer.identifier
-                if id == "trail-labels-overview" {
-                    shiftMinimumZoom(layer, by: 0.75)
-                } else if id.hasPrefix("trail-labels") || id.hasPrefix("water-area-labels")
-                            || id.hasPrefix("water-line-labels") || id.hasPrefix("poi-icons-") {
-                    shiftMinimumZoom(layer, by: 0.5)
+                if id == "peak-symbols" {
+                    // Peak icons arrive ahead of their authored zoom with a
+                    // short fade. The named peak layer keeps its later
+                    // authored appearance; no ranked filter or icon artwork
+                    // changes.
+                    setMinimumZoom(layer, to: 8.3)
+                    if let symbol = layer as? MLNSymbolStyleLayer {
+                        paintExpression(symbol, \.iconOpacity,
+                            Self.opacityRamp([8.3, 0, 9.2, 0.96], scale: 1))
+                    }
+                    continue
+                }
+                guard let symbol = layer as? MLNSymbolStyleLayer,
+                      let delta = Self.proLabelShift(id) else { continue }
+                let oldMin = symbol.minimumZoomLevel
+                let oldMax = symbol.maximumZoomLevel
+                shiftMinimumZoom(symbol, by: delta)
+                // Bounded zoom ranges shift their ceiling too; open-ended
+                // layers stay open-ended.
+                if oldMax > oldMin && oldMax < 24 {
+                    shiftMaximumZoom(symbol, by: delta)
+                }
+                if let shifted = Self.shiftedZoomOpacity(symbol.textOpacity, by: delta) {
+                    paintExpression(symbol, \.textOpacity, shifted)
+                }
+                if id.hasPrefix("poi-icons-"),
+                   let shifted = Self.shiftedZoomOpacity(symbol.iconOpacity, by: delta) {
+                    paintExpression(symbol, \.iconOpacity, shifted)
                 }
             }
         }
@@ -1718,9 +1898,13 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     func setExplorerOverlay(_ overlay: RouteExplorerRenderModel, onTap: ((RouteExplorerTap) -> Void)?) {
-        explorerOverlay = overlay
         onExplorerTap = onTap
+        guard explorerOverlay != overlay else { return }
+        explorerOverlay = overlay
         applyExplorerOverlay()
+        if routeSegments.isEmpty, let style {
+            applyDirectionOverlay(on: style)
+        }
     }
 
     func setSelection(point: [Double]?, pin: [Double]?) {
@@ -1832,6 +2016,26 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
         if let explorerBadge = explorerStartBadgeImage() {
             style.setImage(explorerBadge, forName: "explorer-start-badge")
+        }
+    }
+
+    /// Centered 16-point diamond, also drawn at 75% for explorer previews.
+    private static func routeStartDiamondImage() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16), format: format).image { renderer in
+            let context = renderer.cgContext
+            context.move(to: CGPoint(x: 8, y: 1.25))
+            context.addLine(to: CGPoint(x: 14.75, y: 8))
+            context.addLine(to: CGPoint(x: 8, y: 14.75))
+            context.addLine(to: CGPoint(x: 1.25, y: 8))
+            context.closePath()
+            context.setFillColor(UIColor(red: 242/255, green: 181/255, blue: 65/255, alpha: 1).cgColor)
+            context.setStrokeColor(UIColor(red: 56/255, green: 40/255, blue: 25/255, alpha: 1).cgColor)
+            context.setLineWidth(2)
+            context.setLineJoin(.round)
+            context.drawPath(using: .fillStroke)
         }
     }
 
@@ -2112,7 +2316,8 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         }
     }
 
-    private static func explorerGeoJSON(_ overlay: RouteExplorerRenderModel) -> (routes: Data?, badges: Data?) {
+    private static func explorerGeoJSON(_ overlay: RouteExplorerRenderModel,
+                                        showsExactPreviewStart: Bool) -> (routes: Data?, badges: Data?) {
         func collection(_ features: [[String: Any]]) -> Data? {
             try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features], options: [.sortedKeys])
         }
@@ -2122,17 +2327,20 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
                             "opacity": line.opacity, "emphasized": line.emphasized],
              "geometry": ["type": "LineString", "coordinates": line.coordinates]] as [String: Any]
         }
-        let badges = overlay.badges.map { badge in
-            ["type": "Feature",
-             "properties": ["count": badge.count, "emphasized": badge.emphasized],
-             "geometry": ["type": "Point", "coordinates": badge.coordinate]] as [String: Any]
-        }
+        let badges = overlay.badges
+            .filter { !showsExactPreviewStart || !$0.emphasized }
+            .map { badge in
+                ["type": "Feature",
+                 "properties": ["count": badge.count, "emphasized": badge.emphasized],
+                 "geometry": ["type": "Point", "coordinates": badge.coordinate]] as [String: Any]
+            }
         return (collection(routes), collection(badges))
     }
 
     private func applyExplorerOverlay() {
         guard let style else { return }
-        let data = Self.explorerGeoJSON(explorerOverlay)
+        let data = Self.explorerGeoJSON(explorerOverlay,
+                                        showsExactPreviewStart: routePins.contains { $0.icon == "route-start-preview" })
         if let routes = data.routes, routes != lastExplorerRouteData,
            let shape = try? MLNShape(data: routes, encoding: String.Encoding.utf8.rawValue) {
             (style.source(withIdentifier: "explorer-routes") as? MLNShapeSource)?.shape = shape
@@ -2158,7 +2366,19 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             (style.source(withIdentifier: "pins") as? MLNShapeSource)?.shape = shape
             lastOverlayData = data
         }
-        if let data = Self.directionGeoJSON(routeSegments: routeSegments, pins: routePins,
+        applyDirectionOverlay(on: style)
+        applyExplorerOverlay()
+    }
+
+    private func applyDirectionOverlay(on style: MLNStyle) {
+        // Explorer previews already have their own line layers. Feed only
+        // emphasized geometry to the direction adapter, never the route source.
+        let directionSegments = routeSegments.isEmpty
+            ? explorerOverlay.lines.filter(\.emphasized).map { line in
+                CanvasRouteSegment(id: line.id, color: line.color, coordinates: line.coordinates, pointCoordinates: [])
+            }
+            : routeSegments
+        if let data = Self.directionGeoJSON(routeSegments: directionSegments, pins: routePins,
                                             selectedPoint: selectedPointCoordinate,
                                             selectedPin: selectedPinCoordinate),
            data != lastDirectionData,
@@ -2166,7 +2386,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             (style.source(withIdentifier: "directions") as? MLNShapeSource)?.shape = shape
             lastDirectionData = data
         }
-        applyExplorerOverlay()
     }
 
     private static func directionGeoJSON(routeSegments: [CanvasRouteSegment], pins: [CanvasMapPin],
@@ -2216,12 +2435,18 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
             }
         }
         for pin in pins {
-            // Fall back to "marker" for unknown icon keys so `icon-image`
-            // always resolves to a registered image.
-            let iconKey = TileMapStyle.pinIcons.contains(where: { $0.key == pin.icon }) ? pin.icon : "marker"
+            let properties: [String: String]
+            if TileMapStyle.routeStartMarkers.contains(where: { $0.key == pin.icon }) {
+                // Start markers bypass the generic dot, icon and text layers.
+                properties = ["kind": pin.icon]
+            } else {
+                // Unknown keys use the registered generic marker badge.
+                let iconKey = TileMapStyle.pinIcons.contains(where: { $0.key == pin.icon }) ? pin.icon : "marker"
+                properties = ["kind": "pin", "icon": iconKey, "name": pin.name ?? pin.id]
+            }
             features.append([
                 "type": "Feature",
-                "properties": ["kind": "pin", "icon": iconKey, "name": pin.name ?? pin.id],
+                "properties": properties,
                 "geometry": ["type": "Point", "coordinates": pin.coordinates]
             ])
         }
@@ -2320,6 +2545,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     func mapView(_: MLNMapView, didFinishLoading loadedStyle: MLNStyle) {
         Self.registerPinIcons(on: loadedStyle)
+        loadedStyle.setImage(Self.routeStartDiamondImage(), forName: "route-start-diamond")
         Self.registerDirectionChevron(on: loadedStyle)
         Self.registerCartographyImages(on: loadedStyle)
         regionalCartography?.attach(to: loadedStyle)

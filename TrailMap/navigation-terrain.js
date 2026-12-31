@@ -24,35 +24,104 @@
   let appliedMapThemeKey;
   const originalThemePaint = [];
 
+  const isPoiIconLayer = id => id === 'poi-icons' || id.startsWith('poi-icons-');
+  function proLabelShift(id) {
+    if (id === 'trail-labels-overview') return 0.75;
+    if (id.startsWith('trail-labels') ||
+        (id.startsWith('transport-labels-') && id.endsWith('-trails')) ||
+        id.startsWith('water-line-labels') || id.startsWith('water-area-labels-minor') ||
+        id === 'water-area-labels-glacier-detail' || isPoiIconLayer(id) ||
+        id === 'place-labels-services') return 0.5;
+    if (id.startsWith('water-area-labels') || id.startsWith('town-range-labels') ||
+        (id.startsWith('place-labels-') && !id.startsWith('place-labels-peaks') &&
+         id !== 'place-labels-pack-overview')) return 0.25;
+    return 0;
+  }
+
+  function shiftZoomInterpolation(expression, delta) {
+    if (!Array.isArray(expression) || expression[0] !== 'interpolate' ||
+        !Array.isArray(expression[1]) || !Array.isArray(expression[2]) ||
+        expression[2].length !== 1 || expression[2][0] !== 'zoom' ||
+        expression.length < 7 || expression.length % 2 !== 1) return null;
+    const shifted = expression.slice();
+    for (let index = 3; index < expression.length; index += 2) {
+      const stop = expression[index];
+      if (!Number.isFinite(stop) || stop < delta) return null;
+      shifted[index] = stop - delta;
+    }
+    return shifted;
+  }
+
   function applyMapTheme(palette) {
     const key = JSON.stringify(palette ?? null);
     if (key === appliedMapThemeKey) return;
     for (const [id, prop, value] of originalThemePaint.splice(0)) {
       if (!map.getLayer(id)) continue;
       if (prop === 'zoomrange') {
-        const layer = map.getLayer(id);
-        map.setLayerZoomRange(id, value ?? 0, layer.maxzoom ?? 24);
+        map.setLayerZoomRange(id, ...value);
       } else {
         map.setPaintProperty(id, prop, value ?? null);
       }
     }
-    if (!palette) { appliedMapThemeKey = key; return; }
     const hex = token => typeof token === 'string' && /^#[0-9a-f]{6}$/i.test(token) ? token : null;
+    const hillshadeColor = token => {
+      const hexColor = hex(token);
+      if (hexColor) return hexColor;
+      if (typeof token !== 'string' || !token.startsWith('rgba(') || !token.endsWith(')')) return null;
+      const parts = token.slice(5, -1).split(',').map(part => part.trim());
+      if (parts.length !== 4 || parts.some(part => !part)) return null;
+      return parts.map(Number).every((value, index) =>
+        Number.isFinite(value) && value >= 0 && value <= (index === 3 ? 1 : 255)) ? token : null;
+    };
     const paint = (id, prop, value) => {
       if (value === null || value === undefined || !map.getLayer(id)) return;
       const original = map.getPaintProperty(id, prop);
       originalThemePaint.push([id, prop, original === undefined ? null : original]);
       map.setPaintProperty(id, prop, value);
     };
-    const zoomShift = (id, delta) => {
+    const updateZoomRange = (id, transform) => {
       const layer = map.getLayer(id);
       if (!layer) return;
-      const original = layer.minzoom ?? 0;
+      const original = [layer.minzoom ?? 0, layer.maxzoom ?? 24];
       originalThemePaint.push([id, 'zoomrange', original]);
-      map.setLayerZoomRange(id, Math.max(0, original - delta), layer.maxzoom ?? 24);
+      map.setLayerZoomRange(id, ...transform(...original));
+    };
+    const zoomShift = (id, delta) => updateZoomRange(id, (min, max) =>
+      [Math.max(0, min - delta), max < 24 ? Math.max(0, max - delta) : max]);
+    const zoomTo = (id, zoom) => updateZoomRange(id, (_, max) => [zoom, max]);
+    const shiftOpacity = (id, prop, delta) =>
+      paint(id, prop, shiftZoomInterpolation(map.getPaintProperty(id, prop), delta));
+    // Baseline local/service/minor street hierarchy. Smaller roads fade in
+    // gradually instead of dominating close-in views; casings run the same
+    // ramp at half strength. This is the production cartography baseline:
+    // it applies in every theme including Classic, and because restoring
+    // replays authored paint before these writes, switching themes never
+    // accumulates ramp state.
+    const roadRamps = {
+      'road-local': [10, 0.02, 12, 0.25, 14, 0.5, 16, 0.72],
+      'road-service': [10, 0, 12, 0.12, 14, 0.35, 16, 0.6],
+      'road-minor': [9, 0.12, 11, 0.32, 12, 0.6, 14, 0.82]
+    };
+    const ramp = (stops, scale = 1) => {
+      const expression = ['interpolate', ['linear'], ['zoom']];
+      for (let index = 0; index < stops.length; index += 2) expression.push(stops[index], stops[index + 1] * scale);
+      return expression;
     };
     for (const layer of map.getStyle().layers) {
+      if (layer.type !== 'line') continue;
       const id = layer.id;
+      const casing = id.endsWith('-casing');
+      const base = casing ? id.slice(0, -'-casing'.length) : id;
+      if (roadRamps[base]) paint(id, 'line-opacity', ramp(roadRamps[base], casing ? 0.5 : 1));
+    }
+    if (!palette) { appliedMapThemeKey = key; return; }
+    for (const layer of map.getStyle().layers) {
+      const id = layer.id;
+      const casing = id.endsWith('-casing');
+      const base = casing ? id.slice(0, -'-casing'.length) : id;
+      const roadCore = (base.startsWith('road-') && !base.startsWith('road-labels')) || base === 'transportation-roads';
+      const trackCore = base.startsWith('path-track');
+      const trailCore = base.startsWith('path-solid') || base.startsWith('path-walk') || base === 'transportation-trails';
       if (layer.type === 'background') {
         if (id === 'background') paint(id, 'background-color', hex(palette.ground));
       } else if (layer.type === 'fill') {
@@ -60,11 +129,30 @@
         else if (id.startsWith('water-fill')) paint(id, 'fill-color', hex(palette.water));
         else if (id === 'landcover-vegetation-fill') paint(id, 'fill-color', hex(palette.forest));
       } else if (layer.type === 'line') {
-        if (id.endsWith('-casing')) continue;
-        if (id.startsWith('contours-') || id.startsWith('contour-')) paint(id, 'line-color', hex(palette.contour));
-        else if (id.startsWith('road-') && !id.startsWith('road-labels') || id === 'transportation-roads') paint(id, 'line-color', hex(palette.road));
-        else if (id.startsWith('path-track')) paint(id, 'line-color', hex(palette.track));
-        else if (id.startsWith('path-solid') || id.startsWith('path-walk') || id === 'transportation-trails') paint(id, 'line-color', hex(palette.trail));
+        if (casing) {
+          // Pro replaces the dark authored casing with the paper halo tone
+          // so roads and paths read as inked lines without a black outline.
+          if (palette.proDetail === true && (roadCore || trackCore || trailCore)) paint(id, 'line-color', hex(palette.halo));
+          continue;
+        }
+        if (base.startsWith('contours-') || base.startsWith('contour-')) paint(id, 'line-color', hex(palette.contour));
+        else if (roadCore) {
+          // Pro separates local access roads from highways: local, service
+          // and minor cores use a muted warm gray while highway cores keep
+          // the palette road tone.
+          const proLocal = palette.proDetail === true &&
+            (base === 'road-local' || base === 'road-service' || base === 'road-minor');
+          paint(id, 'line-color', proLocal ? '#89847a' : hex(palette.road));
+        }
+        else if (trackCore) {
+          paint(id, 'line-color', hex(palette.track));
+          paint(id, 'line-dasharray', [3, 1.6]);
+        } else if (trailCore) {
+          paint(id, 'line-color', hex(palette.trail));
+          // Hiking trails use the lab short dash; paved solid paths stay
+          // solid so surface quality remains visible at a glance.
+          if (base.startsWith('path-walk') || base === 'transportation-trails') paint(id, 'line-dasharray', [1.35, 1.25]);
+        }
       } else if (layer.type === 'symbol') {
         if (layer.layout?.['text-field'] === undefined) continue;
         const ink = color => {
@@ -77,36 +165,59 @@
         else if (id.startsWith('trail-labels')) ink(hex(palette.trailInk));
         else if (id === 'poi-icons' || id === 'poi-icons-access') {
           // Web facility tiers mix campsite with trailhead/parking in shared
-          // layers, so camp ink goes through a feature match that keeps the
-          // authored color for every non-campsite POI.
+          // layers, so camp ink goes through a feature match that keeps every
+          // non-campsite POI labeled. The fallback uses the dark Pro ink
+          // rather than the authored light text, because the light halo
+          // would otherwise ghost white lettering.
           const camp = hex(palette.campInk);
           if (camp && map.getLayer(id)) {
             const original = map.getPaintProperty(id, 'text-color');
             if (typeof original === 'string') {
               originalThemePaint.push([id, 'text-color', original]);
               map.setPaintProperty(id, 'text-color',
-                ['match', ['get', 'kind'], 'campsite', camp, 'camp_site', camp, original]);
+                ['match', ['coalesce', ['get', 'poi_class'], ['get', 'kind']],
+                  'campsite', camp, 'camp_site', camp, hex(palette.ink) ?? original]);
               const halo = hex(palette.halo);
               if (halo) paint(id, 'text-halo-color', halo);
             }
           }
-        } else if (id.startsWith('place-labels') && id !== 'place-labels-services') ink(hex(palette.ink));
+        } else if ((id.startsWith('place-labels') && id !== 'place-labels-services') ||
+                   id.startsWith('town-range-labels') || id.startsWith('peak-')) ink(hex(palette.ink));
       } else if (layer.type === 'hillshade') {
-        paint(id, 'hillshade-highlight-color', hex(palette.highlight));
-        paint(id, 'hillshade-shadow-color', hex(palette.shadow));
-        paint(id, 'hillshade-accent-color', hex(palette.accent));
+        paint(id, 'hillshade-highlight-color', hillshadeColor(palette.highlight));
+        paint(id, 'hillshade-shadow-color', hillshadeColor(palette.shadow));
+        paint(id, 'hillshade-accent-color', hillshadeColor(palette.accent));
         if (Number.isFinite(palette.relief)) paint(id, 'hillshade-exaggeration', palette.relief);
       }
     }
+    if (palette.indexContours === true) {
+      if (map.getLayer('contours-index')?.type === 'line') {
+        zoomTo('contours-index', 9.5);
+        paint('contours-index', 'line-opacity', ramp([9.5, 0, 10.5, 0.32, 12, 0.55, 14, 0.64]));
+      }
+      if (map.getLayer('contour-labels-index')?.type === 'symbol') {
+        zoomTo('contour-labels-index', 10);
+        paint('contour-labels-index', 'text-opacity', ramp([10, 0, 11.5, 0.65, 13, 0.8]));
+      }
+    }
     if (palette.proDetail === true) {
-      // Mirrors the native adapter: earlier minimum zooms only, because the
-      // authored opacity fade ramps cannot be shifted without rewriting the
-      // shared cartography generator.
+      // Move the visibility window and its authored fade together.
       for (const layer of map.getStyle().layers) {
+        if (layer.type !== 'symbol') continue;
         const id = layer.id;
-        if (id === 'trail-labels-overview') zoomShift(id, 0.75);
-        else if (id.startsWith('trail-labels') || id.startsWith('water-area-labels')
-                 || id.startsWith('water-line-labels') || id.startsWith('poi-icons')) zoomShift(id, 0.5);
+        const delta = proLabelShift(id);
+        if (!delta) continue;
+        zoomShift(id, delta);
+        shiftOpacity(id, 'text-opacity', delta);
+        if (isPoiIconLayer(id)) shiftOpacity(id, 'icon-opacity', delta);
+      }
+      // Peak icons arrive ahead of their authored zoom with a short fade, so
+      // Pro terrain reading keeps summit landmarks while panning mid-zooms.
+      // The named peak layer keeps its later authored appearance and no
+      // ranked filter or icon artwork changes.
+      if (map.getLayer('peak-symbols')) {
+        zoomTo('peak-symbols', 8.3);
+        paint('peak-symbols', 'icon-opacity', ['interpolate', ['linear'], ['zoom'], 8.3, 0, 9.2, 0.96]);
       }
     }
     appliedMapThemeKey = key;
@@ -303,6 +414,8 @@
     attribution: options?.attribution || 'Elevation © USGS 3DEP / Mapzen Terrarium'
   });
 
+  const routeStartKinds = [['route-start-preview', 0.75], ['route-start', 1]];
+
   function navigationLayers(editing = false) {
     function routeLine(id, dashed, width, color) {
       return {id, type: 'line', source: 'navigate-lines', filter: ['==', ['get', 'dashed'], dashed],
@@ -361,13 +474,22 @@
           'text-size': 11, 'text-allow-overlap': true, 'icon-ignore-placement': true},
         paint: {'text-color': '#f2f2ef'}},
       {id: 'navigate-pin-dot', type: 'circle', source: 'navigate-pins',
+        filter: ['==', ['get', 'kind'], 'pin'],
         paint: {'circle-radius': 6, 'circle-color': '#d96a42', 'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.5, 'circle-pitch-alignment': 'map'}},
       {id: 'navigate-pin-icon', type: 'symbol', source: 'navigate-pins',
+        filter: ['==', ['get', 'kind'], 'pin'],
         layout: {'icon-image': ['get', 'image'], 'icon-size': 0.85, 'icon-offset': [0, -15], 'icon-allow-overlap': true,
           'text-font': ['Noto Sans Regular'], 'text-field': ['get', 'name'], 'text-size': 12,
           'text-offset': [0, 0.75], 'text-anchor': 'top', 'text-optional': true},
         paint: {'text-color': '#ffffff', 'text-halo-color': '#1b2025', 'text-halo-width': 1.5}},
+      ...routeStartKinds.map(([kind, size]) => ({
+        id: `navigate-${kind}`, type: 'symbol', source: 'navigate-pins',
+        filter: ['==', ['get', 'kind'], kind],
+        layout: {'icon-image': 'navigate-route-start-diamond', 'icon-size': size,
+          'icon-allow-overlap': true, 'icon-ignore-placement': true,
+          'icon-rotation-alignment': 'viewport', 'icon-pitch-alignment': 'viewport'}
+      })),
       {id: 'navigate-location', type: 'circle', source: 'navigate-location',
         paint: {'circle-radius': 7, 'circle-color': '#3389ff', 'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2.5, 'circle-pitch-alignment': 'map'}},
@@ -797,6 +919,21 @@
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   }
 
+  function installRouteStartDiamond() {
+    if (typeof Image === 'undefined') return;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16">' +
+      '<path d="M8 1.25 L14.75 8 L8 14.75 L1.25 8 Z" fill="#F2B541" stroke="#382819" ' +
+      'stroke-width="2" stroke-linejoin="round"/></svg>';
+    const image = new Image();
+    image.onload = () => {
+      try {
+        map.addImage('navigate-route-start-diamond', image, {pixelRatio: 3});
+      } catch (error) { console.warn('Offline route start diamond:', error); }
+    };
+    image.onerror = () => console.warn('Offline route start diamond image did not decode');
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
   // The skip-unchanged-overlay-updates experiment guards static GeoJSON writes
   // so GPS/cursor-only updates do not churn route/direction tile work. Normal
   // production preserves the already-shipped output-identical memoization; the
@@ -864,8 +1001,10 @@
         opacity: Number.isFinite(line.opacity) ? Math.max(0, Math.min(1, line.opacity)) : 0.52,
         emphasized: line.emphasized === true
       }))));
+    const showsExactPreviewStart = (overlay.pins || []).some(pin => pin.icon === 'route-start-preview' && inside(pin.coordinates));
     setStaticSourceData('explorer-badges', collection((explorer.badges || [])
-      .filter(badge => validCoordinate(badge.coordinate) && inside(badge.coordinate))
+      .filter(badge => validCoordinate(badge.coordinate) && inside(badge.coordinate) &&
+        (!showsExactPreviewStart || badge.emphasized !== true))
       .map(badge => feature('Point', badge.coordinate, {
         count: Number.isFinite(badge.count) ? Math.max(1, Math.min(99, Math.round(badge.count))) : 1,
         emphasized: badge.emphasized === true,
@@ -875,7 +1014,10 @@
       trailhead: 'icon-trailhead', viewpoint: 'icon-viewpoint'};
     setStaticSourceData('navigate-pins', collection((overlay.pins || []).filter(pin => inside(pin.coordinates))
       .map(pin => {
-        const properties = {name: pin.name, image: images[pin.icon] || ''};
+        if (routeStartKinds.some(([kind]) => kind === pin.icon)) {
+          return feature('Point', pin.coordinates, {kind: pin.icon});
+        }
+        const properties = {kind: 'pin', name: pin.name, image: images[pin.icon] || ''};
         if (pin.selected === true) properties.selected = true;
         return feature('Point', pin.coordinates, properties);
       })));
@@ -1056,6 +1198,7 @@
         ready = true;
         installDirectionChevron();
         installExplorerBadge();
+        installRouteStartDiamond();
         syncOverlay();
         if (!startDebugTerrain()) flatten();
         queueCameraReport();

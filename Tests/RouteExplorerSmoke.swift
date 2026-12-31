@@ -53,13 +53,17 @@ import SQLite3
         let firstRoute = route("close-a", "Close A", color: "#4387D1", [
             [-120.1000, 39.0000], [-120.0990, 39.0000], [-120.0980, 39.0000]
         ])
-        let secondRoute = route("close-b", "Close B", color: "#CE5F32", [
-            [-120.1001, 39.0000], [-120.0991, 39.0000], [-120.0981, 39.0000]
-        ])
+        let secondCoordinates = [[-120.1001, 39.0000], [-120.0991, 39.0000], [-120.0981, 39.0000]]
+        let secondRoute = route("close-b", "Close B", color: "#ce5f32", secondCoordinates)
         guard let customCandidate = RouteExplorerEngine.candidate(firstRoute) else { fatalError("custom candidate unavailable") }
         require(customCandidate.source == .custom && customCandidate.colorHex == "#4387D1",
                 "custom candidate should preserve ownership and route color")
         require(customCandidate.startCoordinate == [-120.1000, 39.0000], "custom start should use the first control point")
+        guard let defaultCustomCandidate = RouteExplorerEngine.candidate(secondRoute) else {
+            fatalError("default custom candidate unavailable")
+        }
+        require(defaultCustomCandidate.source == .custom && defaultCustomCandidate.colorHex == "#9668C7",
+                "default custom candidate should use violet even when saved orange is lowercase")
 
         let center = [-120.0995, 39.0000]
         let details = ["close-a": firstRoute, "close-b": secondRoute]
@@ -73,7 +77,38 @@ import SQLite3
                                                       center: center, metersPerPoint: 4)
         require(preview.lines.count == 1 && preview.lines[0].routeID == "close-b" && preview.lines[0].emphasized,
                 "overlap resolution must emphasize only the wheel-selected route")
+        require(preview.lines.first?.color == closeB.colorHex, "included previews must use the included candidate color")
         require(preview.badges.count == 1 && preview.badges[0].emphasized, "preview should retain only the relevant start badge")
+
+        var hiddenSegment = firstRoute.segments[0]
+        hiddenSegment.visible = false
+        let firstPart = [[-120.1000, 39.0001], [-120.0995, 39.0001]]
+        let secondPart = [[-120.0990, 39.0001], [-120.0985, 39.0001]]
+        var splitSegment = TrailSegment(id: "split", name: "Split", color: "#30aFa3", points: [])
+        splitSegment.localLegs = [TahoeLeg(coordinates: firstPart + secondPart, followsTrail: true, parts: [
+            TahoeLegPart(kind: .connector, coordinates: firstPart),
+            TahoeLegPart(kind: .network, coordinates: secondPart)
+        ])]
+        let defaultSegment = secondRoute.segments[0]
+        let invalidSequence = [[-120.1000, 39.0002], [-120.0995, 39.0002]]
+        let invalidSegment = TrailSegment(id: "invalid-color", name: "Invalid Color", color: "#zzzzzz",
+                                          points: [], geometry: invalidSequence)
+        let mixedRoute = TrailRoute(id: "mixed", name: "Mixed",
+                                    segments: [hiddenSegment, splitSegment, defaultSegment, invalidSegment], pins: [])
+        guard let mixedCandidate = RouteExplorerEngine.candidate(mixedRoute) else { fatalError("mixed candidate unavailable") }
+        require(mixedCandidate.colorHex == "#30aFa3", "ambient candidate should preserve the first visible segment's explicit color")
+        let mixedDetails = [mixedRoute.id: mixedRoute]
+        let mixedBrowsing = RouteExplorerEngine.renderModel(candidates: [mixedCandidate], details: mixedDetails,
+                                                            state: .browsing, center: center, metersPerPoint: 4)
+        require(mixedBrowsing.lines.map(\.color) == Array(repeating: "#30aFa3", count: 4),
+                "ambient lines should use the candidate color")
+        let mixedPreview = RouteExplorerEngine.renderModel(candidates: [mixedCandidate], details: mixedDetails,
+                                                           state: .previewing(routeID: mixedRoute.id),
+                                                           center: center, metersPerPoint: 4)
+        require(mixedPreview.lines.map(\.coordinates) == [firstPart, secondPart, secondCoordinates, invalidSequence],
+                "preview must keep separate visible sequences in order")
+        require(mixedPreview.lines.map(\.color) == ["#30aFa3", "#30aFa3", "#9668C7", "#9668C7"],
+                "preview should preserve each visible segment's explicit color and use violet for defaults and invalid colors")
 
         let sharedForward = route("shared-a", "Shared A", color: "#4387D1", [
             [-120.1000, 39.0000], [-120.0995, 39.0000], [-120.0990, 39.0000]
@@ -109,6 +144,7 @@ import SQLite3
         let includedCandidate = RouteExplorerEngine.candidate(summary)
         require(includedCandidate.source == .included && includedCandidate.colorHex == "#CE5F32",
                 "included candidate should use Trail orange and explicit included ownership")
+        require(defaultCustomCandidate.colorHex != includedCandidate.colorHex, "default custom and included colors must differ")
         let geometryRoutes = IncludedRouteCatalogLoader.geometryRoutes(for: catalog.routes)
         require(geometryRoutes.count == catalog.routes.count, "geometry-only loading should preserve valid catalog routes")
         guard let geometryRoute = geometryRoutes[summary.typedID],

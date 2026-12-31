@@ -685,26 +685,30 @@ private struct RouteExplorerPreviewPanel: View {
 
             if orderedCandidates.count > 1 {
                 if usesWheel {
-                    Picker("Overlapping routes", selection: Binding(
-                        get: { previewed?.id ?? orderedCandidates[0].id },
-                        set: { onPreview($0) }
-                    )) {
-                        ForEach(orderedCandidates) { candidate in
-                            Text(candidate.name)
-                                .font(.footnote.weight(.medium))
-                                .lineLimit(1)
-                                .tag(candidate.id)
+                    VStack(spacing: 2) {
+                        Picker("Overlapping routes", selection: Binding(
+                            get: { previewed?.id ?? orderedCandidates[0].id },
+                            set: { onPreview($0) }
+                        )) {
+                            ForEach(orderedCandidates) { candidate in
+                                Text(candidate.name)
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                    .tag(candidate.id)
+                            }
                         }
+                        .pickerStyle(.wheel)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compactHeight ? 56 : 68)
+                        .clipped()
+                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityLabel("Overlapping routes")
+                        .accessibilityValue(previewed?.name ?? "")
+                        .accessibilityHint("Scroll to preview another route")
+                        .accessibilityIdentifier("routeExplorer.overlapWheel")
+                        Label("Scroll for more routes", systemImage: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(Palette.secondary).accessibilityHidden(true)
                     }
-                    .pickerStyle(.wheel)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: compactHeight ? 56 : 68)
-                    .clipped()
-                    .accessibilityLabel("Overlapping routes")
-                    .accessibilityValue(previewed?.name ?? "")
-                    .accessibilityHint("Scroll to preview another route")
-                    .accessibilityIdentifier("routeExplorer.overlapWheel")
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) { ForEach(orderedCandidates) { row($0) } }
@@ -2791,8 +2795,8 @@ struct ActiveMap: View {
         return RouteExplorerCandidate.validCoordinate(point)
     }
 
-    private func routeStartPin(routeID: String, coordinate: [Double]) -> CanvasMapPin {
-        CanvasMapPin(id: "route-start:\(routeID)", icon: "trailhead", coordinates: coordinate, name: "")
+    private func routeStartPin(routeID: String, coordinate: [Double], preview: Bool = false) -> CanvasMapPin {
+        CanvasMapPin(id: "route-start:\(routeID)", icon: preview ? "route-start-preview" : "route-start", coordinates: coordinate, name: "")
     }
 
     /// Previewed routes are not active yet, so their exact start is synthesized
@@ -2802,11 +2806,11 @@ struct ActiveMap: View {
         guard activeNavigationRoute == nil,
               let routeID = routeExplorerEffectiveState.previewRouteID else { return nil }
         if let start = explorerPanelCandidates.first(where: { $0.id == routeID })?.validStartCoordinate {
-            return routeStartPin(routeID: routeID, coordinate: start)
+            return routeStartPin(routeID: routeID, coordinate: start, preview: true)
         }
         guard let route = explorerDetailsByID[routeID],
               let start = exactRouteStartCoordinate(for: route) else { return nil }
-        return routeStartPin(routeID: routeID, coordinate: start)
+        return routeStartPin(routeID: routeID, coordinate: start, preview: true)
     }
 
     private var navigationPinOverlay: [CanvasMapPin] {
@@ -3347,12 +3351,13 @@ struct ActiveMap: View {
                     .padding(.top, 8)
                 }
                 Spacer(minLength: 0).allowsHitTesting(false)
-                if navigationTerrainPack != nil {
+                if navigationTerrainPack != nil || isPreview {
                     HStack(spacing: 6) {
-                        terrainControl
+                        if navigationTerrainPack != nil { terrainControl }
                         Spacer(minLength: 0).allowsHitTesting(false)
+                        if isPreview { createHistoryControls }
                     }
-                    .padding(.bottom, 4)
+                    .padding(.bottom, isPreview ? 6 : 4)
                 }
                 if isPreview {
                     compactRouteEditor
@@ -4241,13 +4246,6 @@ struct ActiveMap: View {
                     .frame(height: compactHeight ? 94 : 148)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
-            // Undo/redo stay in the same 12-point content inset as the editing
-            // rail and right-align with it instead of floating in the outer
-            // terrain row. The rail itself remains a row of four route actions.
-            HStack {
-                Spacer(minLength: 0)
-                createHistoryControls
-            }
             // The disclosure hides only the plot/placeholder. Editing stays
             // reachable below it and no routing/profile state is recomputed.
             createToolRail()
@@ -4457,15 +4455,12 @@ struct ActiveMap: View {
     /// Compact history controls sit directly above the four-action editing
     /// rail, sharing its inset and trailing edge while keeping 44-point targets.
     private var createHistoryControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             Button(action: undoEdit) {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.orange)
                     .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.white.opacity(0.16), lineWidth: 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4475,14 +4470,12 @@ struct ActiveMap: View {
             .accessibilityValue("\(editHistory.undoStack.count) edits available")
             .accessibilityHint("Reverts the most recent route edit")
             .accessibilityIdentifier("planner.undo")
+            Rectangle().fill(.white.opacity(0.22)).frame(width: 1, height: 20).accessibilityHidden(true).allowsHitTesting(false)
             Button(action: redoEdit) {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.orange)
                     .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.white.opacity(0.16), lineWidth: 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4493,6 +4486,9 @@ struct ActiveMap: View {
             .accessibilityHint("Reapplies the most recently undone route edit")
             .accessibilityIdentifier("planner.redo")
         }
+        .controlClusterGlass()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("planner.history")
     }
 
     @ViewBuilder private var pointRailControl: some View {

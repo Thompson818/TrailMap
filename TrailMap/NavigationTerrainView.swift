@@ -200,6 +200,19 @@ struct NavigationTerrainPack {
             for range in ["0-255", "256-511", "512-767", "768-1023"] {
                 files["glyph-\(range)"] = File(fonts.appendingPathComponent("\(range).pbf"))
             }
+
+            let fontAliases = [
+                ("serif", "Noto Serif Regular"),
+                ("sans", "Open Sans Regular"),
+                ("sans-semibold", "Open Sans SemiBold"),
+            ]
+            let aliasRanges = ["0-255", "256-511", "512-767", "768-1023", "8192-8447"]
+            for (alias, directory) in fontAliases {
+                let glyphs = resources.appendingPathComponent("Fonts/\(directory)", isDirectory: true)
+                for range in aliasRanges {
+                    files["glyph-\(alias)-\(range)"] = File(glyphs.appendingPathComponent("\(range).pbf"))
+                }
+            }
         }
         return Self(region: source.regionID, name: source.name,
                     tileSchema: source.resolvedTileSchema, relief: source.resolvedRelief,
@@ -314,8 +327,14 @@ private struct TerrainOverlays: Encodable, Equatable {
         self.pins = pins.filter { Self.valid($0.coordinates) }
             .map { Pin(coordinates: $0.coordinates, name: $0.name ?? "", icon: $0.icon,
                        selected: editing ? $0.coordinates == selectedPin : nil) }
+        // Explorer already draws its own geometry; only the anchor input falls back.
+        let directionSegments = segments.isEmpty
+            ? explorer.lines.filter(\.emphasized).map { line in
+                CanvasRouteSegment(id: line.id, color: line.color, coordinates: line.coordinates, pointCoordinates: [])
+            }
+            : segments
         self.directions = CanvasRouteDirectionAdapter.anchors(
-            segments: segments,
+            segments: directionSegments,
             additionalProtectedCoordinates: pins.map(\.coordinates)
         ).compactMap { anchor in
             guard Self.valid(anchor.coordinate), anchor.bearing.isFinite else { return nil }
