@@ -15,6 +15,102 @@
   // records the expression baked into the constructed style; updates arriving
   // before style.load are applied once the style exists rather than dropped.
   let elevationUnit = 'ft', appliedElevationUnit = 'ft', styleLoaded = false;
+  // Paint-only map theme state. `originalThemePaint` records [layerId,
+  // property, originalValue] (or the 'zoomrange' pseudo-property) before the
+  // first override of each property, so restoring Classic replays authored
+  // values rather than re-deriving them. The style object is created exactly
+  // once in start() and never reloaded, so captured originals cannot outlive
+  // their layers.
+  let appliedMapThemeKey;
+  const originalThemePaint = [];
+
+  function applyMapTheme(palette) {
+    const key = JSON.stringify(palette ?? null);
+    if (key === appliedMapThemeKey) return;
+    for (const [id, prop, value] of originalThemePaint.splice(0)) {
+      if (!map.getLayer(id)) continue;
+      if (prop === 'zoomrange') {
+        const layer = map.getLayer(id);
+        map.setLayerZoomRange(id, value ?? 0, layer.maxzoom ?? 24);
+      } else {
+        map.setPaintProperty(id, prop, value ?? null);
+      }
+    }
+    if (!palette) { appliedMapThemeKey = key; return; }
+    const hex = token => typeof token === 'string' && /^#[0-9a-f]{6}$/i.test(token) ? token : null;
+    const paint = (id, prop, value) => {
+      if (value === null || value === undefined || !map.getLayer(id)) return;
+      const original = map.getPaintProperty(id, prop);
+      originalThemePaint.push([id, prop, original === undefined ? null : original]);
+      map.setPaintProperty(id, prop, value);
+    };
+    const zoomShift = (id, delta) => {
+      const layer = map.getLayer(id);
+      if (!layer) return;
+      const original = layer.minzoom ?? 0;
+      originalThemePaint.push([id, 'zoomrange', original]);
+      map.setLayerZoomRange(id, Math.max(0, original - delta), layer.maxzoom ?? 24);
+    };
+    for (const layer of map.getStyle().layers) {
+      const id = layer.id;
+      if (layer.type === 'background') {
+        if (id === 'background') paint(id, 'background-color', hex(palette.ground));
+      } else if (layer.type === 'fill') {
+        if (id === 'offline-footprint-mask') paint(id, 'fill-color', hex(palette.ground));
+        else if (id.startsWith('water-fill')) paint(id, 'fill-color', hex(palette.water));
+        else if (id === 'landcover-vegetation-fill') paint(id, 'fill-color', hex(palette.forest));
+      } else if (layer.type === 'line') {
+        if (id.endsWith('-casing')) continue;
+        if (id.startsWith('contours-') || id.startsWith('contour-')) paint(id, 'line-color', hex(palette.contour));
+        else if (id.startsWith('road-') && !id.startsWith('road-labels') || id === 'transportation-roads') paint(id, 'line-color', hex(palette.road));
+        else if (id.startsWith('path-track')) paint(id, 'line-color', hex(palette.track));
+        else if (id.startsWith('path-solid') || id.startsWith('path-walk') || id === 'transportation-trails') paint(id, 'line-color', hex(palette.trail));
+      } else if (layer.type === 'symbol') {
+        if (layer.layout?.['text-field'] === undefined) continue;
+        const ink = color => {
+          if (!color) return;
+          paint(id, 'text-color', color);
+          const halo = hex(palette.halo);
+          if (halo) paint(id, 'text-halo-color', halo);
+        };
+        if (id.startsWith('water-area-labels') || id.startsWith('water-line-labels')) ink(hex(palette.hydroInk));
+        else if (id.startsWith('trail-labels')) ink(hex(palette.trailInk));
+        else if (id === 'poi-icons' || id === 'poi-icons-access') {
+          // Web facility tiers mix campsite with trailhead/parking in shared
+          // layers, so camp ink goes through a feature match that keeps the
+          // authored color for every non-campsite POI.
+          const camp = hex(palette.campInk);
+          if (camp && map.getLayer(id)) {
+            const original = map.getPaintProperty(id, 'text-color');
+            if (typeof original === 'string') {
+              originalThemePaint.push([id, 'text-color', original]);
+              map.setPaintProperty(id, 'text-color',
+                ['match', ['get', 'kind'], 'campsite', camp, 'camp_site', camp, original]);
+              const halo = hex(palette.halo);
+              if (halo) paint(id, 'text-halo-color', halo);
+            }
+          }
+        } else if (id.startsWith('place-labels') && id !== 'place-labels-services') ink(hex(palette.ink));
+      } else if (layer.type === 'hillshade') {
+        paint(id, 'hillshade-highlight-color', hex(palette.highlight));
+        paint(id, 'hillshade-shadow-color', hex(palette.shadow));
+        paint(id, 'hillshade-accent-color', hex(palette.accent));
+        if (Number.isFinite(palette.relief)) paint(id, 'hillshade-exaggeration', palette.relief);
+      }
+    }
+    if (palette.proDetail === true) {
+      // Mirrors the native adapter: earlier minimum zooms only, because the
+      // authored opacity fade ramps cannot be shifted without rewriting the
+      // shared cartography generator.
+      for (const layer of map.getStyle().layers) {
+        const id = layer.id;
+        if (id === 'trail-labels-overview') zoomShift(id, 0.75);
+        else if (id.startsWith('trail-labels') || id.startsWith('water-area-labels')
+                 || id.startsWith('water-line-labels') || id.startsWith('poi-icons')) zoomShift(id, 0.5);
+      }
+    }
+    appliedMapThemeKey = key;
+  }
 
   // Battery-test experiment switches. skipUnchangedOverlayUpdates defaults on
   // only to preserve the production renderer's existing output-identical
@@ -741,6 +837,8 @@
 
   function syncOverlay() {
     if (!ready || !overlay) return;
+    try { applyMapTheme(overlay.mapThemePalette); }
+    catch (error) { console.warn('Offline map theme:', error); }
     const feature = (type, coordinates, properties = {}) =>
       ({type: 'Feature', geometry: {type, coordinates}, properties});
     const collection = features => ({type: 'FeatureCollection', features});

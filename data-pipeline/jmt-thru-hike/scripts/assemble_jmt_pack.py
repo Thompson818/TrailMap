@@ -74,7 +74,7 @@ def read_footprint_json(path: Path) -> dict:
     for polygon in polygons:
         rings = []
         for ring in [polygon.exterior] + list(polygon.interiors):
-            coords = [[round(float(x), 8), round(float(y), 8)] for x, y in ring.coords]
+            coords = [[float(x), float(y)] for x, y in ring.coords]
             vertex_count += len(coords)
             rings.append(coords)
         coordinates.append(rings)

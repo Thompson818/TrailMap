@@ -850,6 +850,7 @@ private struct SettingsScreen: View {
     @ObservedObject var packStore: OfflinePackStore
     @AppStorage(DisplayUnits.distancePreferenceKey) private var distanceUnitRaw = DisplayDistanceUnit.miles.rawValue
     @AppStorage(DisplayUnits.elevationPreferenceKey) private var elevationUnitRaw = DisplayElevationUnit.feet.rawValue
+    @AppStorage(MapTheme.preferenceKey) private var mapThemeID = MapTheme.classic.rawValue
     private var versionBuild: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
@@ -886,13 +887,23 @@ private struct SettingsScreen: View {
                         Label("Storage used", systemImage: "internaldrive")
                     }
                 }
-                Section("Maps") {
+                Section {
+                    Picker("Map Theme", selection: Binding(get: { MapTheme.resolved(mapThemeID).rawValue }, set: { mapThemeID = $0 })) {
+                        ForEach(MapTheme.allCases, id: \.rawValue) { theme in
+                            Text(theme.title).tag(theme.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.mapTheme")
                     NavigationLink {
                         MapRepositoriesScreen()
                     } label: {
                         Label("Map Repositories", systemImage: "shippingbox")
                     }
                     .accessibilityIdentifier("settings.mapRepositories")
+                } header: {
+                    Text("Maps")
+                } footer: {
+                    Text("Applies to vector maps. GeoPDF artwork is unchanged.")
                 }
                 Section("Diagnostics") {
                     NavigationLink {
@@ -2341,6 +2352,7 @@ struct ActiveMap: View {
     @AppStorage("mapLabelsVisible") private var mapLabelsVisible = true
     @AppStorage("mapContoursVisible") private var mapContoursVisible = true
     @AppStorage("mapHiddenLayerGroups") private var mapHiddenLayerGroups = ""
+    @AppStorage(MapTheme.preferenceKey) private var mapThemeID = MapTheme.classic.rawValue
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3030,164 +3042,34 @@ struct ActiveMap: View {
     }
 
     var body: some View {
-        ZStack {
-            if let pack = navigationTerrainPack {
-                NavigationTerrainView(pack: pack, commands: commands,
-                                      routeSegments: isPreview ? routeOverlay : navigationOverlay,
-                                      routePins: isPreview ? pinOverlay : navigationPinOverlay,
-                                      location: library.validLocation,
-                                      cursorCoordinate: isPreview ? cursorCoordinate : navigationCursorCoordinate,
-                                      layers: mapLayerPreferences, elevationUnit: displayUnits.elevation,
-                                      selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
-                                      selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
-                                      onMapTap: isPreview ? handleDraftMapTap : nil,
-                                      onMarkerTap: isPreview ? selectMarker : nil,
-                                      explorerOverlay: routeExplorerRenderModel,
-                                      onExplorerTap: isPreview ? nil : handleExplorerTap,
-                                      onCamera: { camera in
-                    mapCenterCoordinate = [camera.longitude, camera.latitude]
-                    let metersPerPoint = camera.metersPerPoint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-                    handleMapChange(MapReadout(northAngle: -CGFloat(camera.bearing) * .pi / 180,
-                                               metersPerPoint: metersPerPoint ?? readout.metersPerPoint),
-                                    ViewportState(center: .zero, scale: 1, angle: 0))
-                }, onMode: { is3D in
-                    terrainIs3D = is3D
-                    rendererReady = true
-                }, onFailure: {
-                    inlineTerrainFailed = true
-                    terrainIs3D = false
-                    rendererReady = false
-                    notice = "Terrain renderer unavailable — using the 2D map."
-                }, onNotice: { notice = $0 })
-                    .ignoresSafeArea()
-                    .overlay(alignment: .center) {
-                        if isPreview { mapCrosshair }
-                    }
-            } else if let source = vectorSource, let vectorMap = source.pmtilesURL {
-                TileMapSurface(pmtilesURL: vectorMap, terrainURL: source.terrainURL,
-                               contoursURL: source.contoursURL,
-                               labelsVisible: mapLabelsVisible, contoursVisible: mapContoursVisible,
-                               layerGroups: mapLayerPreferences,
-                               regionBounds: source.coverageBounds,
-                               pitchPolicy: isPreview ? .flat : .unrestricted,
-                               elevationUnit: displayUnits.elevation,
-                               location: library.validLocation,
-                               commands: commands, state: library.viewport(map.id),
-                               onChange: handleMapChange,
-                               routeSegments: isPreview ? routeOverlay : navigationOverlay,
-                               routePins: isPreview ? pinOverlay : navigationPinOverlay,
-                               selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
-                               selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
-                               cursorCoordinate: usesVectorMap ? (isPreview ? cursorCoordinate : navigationCursorCoordinate) : nil,
-                               onMapTap: isPreview ? handleDraftMapTap : nil,
-                               onMarkerTap: isPreview ? selectMarker : nil,
-                               onCenterChanged: { mapCenterCoordinate = $0 },
-                               explorerOverlay: routeExplorerRenderModel,
-                               onExplorerTap: isPreview ? nil : handleExplorerTap)
-                    .id(TileMapSurface.identity(for: source))
-                    .ignoresSafeArea()
-                    .overlay(alignment: .center) {
-                        if isPreview { mapCrosshair }
-                    }
-            } else {
-                MapCanvas(url: library.url(map), reference: map.reference, location: library.validLocation,
-                          heading: library.heading, commands: commands, state: library.viewport(map.id),
-                          onChange: handleMapChange,
-                          routeSegments: isPreview ? routeOverlay : navigationOverlay,
-                          routePins: isPreview ? pinOverlay : navigationPinOverlay,
-                          selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
-                          selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
-                          onMapTap: isPreview ? handleDraftMapTap : nil,
-                          onMarkerTap: isPreview ? selectMarker : nil,
-                          onCenterChanged: { mapCenterCoordinate = $0 },
-                          explorerOverlay: routeExplorerRenderModel,
-                          onExplorerTap: isPreview ? nil : handleExplorerTap)
-                    .ignoresSafeArea()
-                    .overlay(alignment: .center) {
-                        if isPreview { mapCrosshair }
-                    }
+        lifecycleMapSurface
+        .sheet(isPresented: $showPinEditor) { pinEditorSheet }
+        .sheet(isPresented: $showTahoePlaces) {
+            TahoePlacePicker(places: RegionResources.places(for: map.regionID),
+                             routes: isPreview ? [] : navigationRouteChoices,
+                             selectRoute: presentSearchedRoute) { place in
+                guard place.coordinate.count == 2 else { return }
+                showTahoePlaces = false
+                commands.view?.focus(on: place.coordinate, metersPerPoint: 16.09)
             }
-            if !isPreview, routeExplorerEffectiveState == .browsing, !explorerCandidates.isEmpty {
-                Color.clear
-                    .frame(width: 1, height: 1)
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Route Explorer")
-                    .accessibilityValue(explorerAccessibilitySummaryValue)
-                    .accessibilityHint("Use the rotor actions to preview a route")
-                    .accessibilityIdentifier("routeExplorer.accessibilitySummary")
-                    .accessibilityActions {
-                        ForEach(explorerCandidates) { candidate in
-                            Button(explorerAccessibilityDescription(candidate)) {
-                                handleExplorerTap(RouteExplorerTap(routeIDs: [candidate.id], badgeRouteIDs: []))
-                            }
-                        }
-                    }
-            }
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    mapPickerPill
-                    if isPreview {
-                        Button { requestClose() } label: {
-                            Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Palette.orange).frame(width: 44, height: 44).circleGlass()
-                        }
-                        .fixedSize()
-                        .accessibilityLabel("Close route editor")
-                    }
-                }
-
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let scale = ScaleInterval(metersPerPoint: readout.metersPerPoint, units: displayUnits) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(scale.label).font(.caption.monospacedDigit().weight(.semibold))
-                                HStack(spacing: 0) {
-                                    Rectangle().fill(Palette.orange)
-                                    Rectangle().fill(Palette.text)
-                                    Rectangle().fill(Palette.orange)
-                                    Rectangle().fill(Palette.text)
-                                }.frame(width: scale.width, height: 4)
-                            }
-                            .padding(10).glassSurface()
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Map scale: \(scale.label)")
-                        }
-                    }
-                    Spacer().allowsHitTesting(false)
-                    mapControlSurface
-
-                }.padding(.top, 10)
-                if let notice {
-                    HStack {
-                        Spacer()
-                        Text(notice).font(.footnote).padding(.horizontal, 14).padding(.vertical, 10).pillGlass()
-                            .task(id: notice) {
-                                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                                self.notice = nil
-                            }
-                        Spacer()
-                    }
-                    .padding(.top, 8)
-                }
-                Spacer(minLength: 0).allowsHitTesting(false)
-                if navigationTerrainPack != nil {
-                    HStack(spacing: 6) {
-                        terrainControl
-                        Spacer(minLength: 0).allowsHitTesting(false)
-                    }
-                    .padding(.bottom, 4)
-                }
-                if isPreview {
-                    compactRouteEditor
-                } else {
-                    navigateRouteBlock
-                        .padding(.bottom, compactHeight ? 6 : 10)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, compactHeight ? 16 : 8)
         }
+        .alert("Map unavailable", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
+            Button("OK") { library.message = nil }
+        } message: { Text(library.message ?? "") }
+        .alert("Rename route", isPresented: $renamingDraft) {
+            TextField("Route name", text: $draftRenameText)
+            Button("Save") {
+                let trimmed = draftRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { draftName = trimmed }
+                renamingDraft = false
+            }
+            Button("Cancel", role: .cancel) { renamingDraft = false }
+        }
+        .sheet(isPresented: $showPointEditor) { pointEditorSheet }
+    }
+
+    private var lifecycleMapSurface: some View {
+        mapSurface
         .background(
             GeometryReader { proxy in
                 Color.clear
@@ -3319,143 +3201,287 @@ struct ActiveMap: View {
                 library.saveViewport(lastState, for: map.id)
             }
         }
-        .sheet(isPresented: $showPinEditor) {
-            NavigationStack {
-                Form {
-                    TextField("Pin name", text: $pinName)
-                    Picker("Icon", selection: $pinIcon) {
-                        Text("Campsite ⛺️").tag("campsite")
-                        Text("Campfire 🔥").tag("campfire")
-                        Text("Water 💧").tag("water")
-                        Text("Trailhead 🥾").tag("trailhead")
-                        Text("Viewpoint ⛰").tag("viewpoint")
-                        Text("Marker 📍").tag("marker")
+    }
+
+    private var mapSurface: some View {
+        ZStack {
+            if let pack = navigationTerrainPack {
+                NavigationTerrainView(pack: pack, commands: commands,
+                                      routeSegments: isPreview ? routeOverlay : navigationOverlay,
+                                      routePins: isPreview ? pinOverlay : navigationPinOverlay,
+                                      location: library.validLocation,
+                                      cursorCoordinate: isPreview ? cursorCoordinate : navigationCursorCoordinate,
+                                      layers: mapLayerPreferences, elevationUnit: displayUnits.elevation,
+                                      mapTheme: MapTheme.resolved(mapThemeID),
+                                      selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
+                                      selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
+                                      onMapTap: isPreview ? handleDraftMapTap : nil,
+                                      onMarkerTap: isPreview ? selectMarker : nil,
+                                      explorerOverlay: routeExplorerRenderModel,
+                                      onExplorerTap: isPreview ? nil : handleExplorerTap,
+                                      onCamera: { camera in
+                    mapCenterCoordinate = [camera.longitude, camera.latitude]
+                    let metersPerPoint = camera.metersPerPoint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                    handleMapChange(MapReadout(northAngle: -CGFloat(camera.bearing) * .pi / 180,
+                                               metersPerPoint: metersPerPoint ?? readout.metersPerPoint),
+                                    ViewportState(center: .zero, scale: 1, angle: 0))
+                }, onMode: { is3D in
+                    terrainIs3D = is3D
+                    rendererReady = true
+                }, onFailure: {
+                    inlineTerrainFailed = true
+                    terrainIs3D = false
+                    rendererReady = false
+                    notice = "Terrain renderer unavailable — using the 2D map."
+                }, onNotice: { notice = $0 })
+                    .ignoresSafeArea()
+                    .overlay(alignment: .center) {
+                        if isPreview { mapCrosshair }
                     }
-                    Section("Coordinates") {
-                        if let pin = selectedPin {
-                            LabeledContent("Current", value: String(format: "%.6f, %.6f", pin.coordinates[1], pin.coordinates[0]))
+            } else if let source = vectorSource, let vectorMap = source.pmtilesURL {
+                TileMapSurface(pmtilesURL: vectorMap, terrainURL: source.terrainURL,
+                               contoursURL: source.contoursURL,
+                               labelsVisible: mapLabelsVisible, contoursVisible: mapContoursVisible,
+                               layerGroups: mapLayerPreferences,
+                               regionBounds: source.coverageBounds,
+                               pitchPolicy: isPreview ? .flat : .unrestricted,
+                               elevationUnit: displayUnits.elevation,
+                               mapTheme: MapTheme.resolved(mapThemeID),
+                               location: library.validLocation,
+                               commands: commands, state: library.viewport(map.id),
+                               onChange: handleMapChange,
+                               routeSegments: isPreview ? routeOverlay : navigationOverlay,
+                               routePins: isPreview ? pinOverlay : navigationPinOverlay,
+                               selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
+                               selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
+                               cursorCoordinate: usesVectorMap ? (isPreview ? cursorCoordinate : navigationCursorCoordinate) : nil,
+                               onMapTap: isPreview ? handleDraftMapTap : nil,
+                               onMarkerTap: isPreview ? selectMarker : nil,
+                               onCenterChanged: { mapCenterCoordinate = $0 },
+                               explorerOverlay: routeExplorerRenderModel,
+                               onExplorerTap: isPreview ? nil : handleExplorerTap)
+                    .id(TileMapSurface.identity(for: source))
+                    .ignoresSafeArea()
+                    .overlay(alignment: .center) {
+                        if isPreview { mapCrosshair }
+                    }
+            } else {
+                MapCanvas(url: library.url(map), reference: map.reference, location: library.validLocation,
+                          heading: library.heading, commands: commands, state: library.viewport(map.id),
+                          onChange: handleMapChange,
+                          routeSegments: isPreview ? routeOverlay : navigationOverlay,
+                          routePins: isPreview ? pinOverlay : navigationPinOverlay,
+                          selectedPointCoordinate: isPreview ? selectedPointCoordinate : nil,
+                          selectedPinCoordinate: isPreview ? selectedPinCoordinate : nil,
+                          onMapTap: isPreview ? handleDraftMapTap : nil,
+                          onMarkerTap: isPreview ? selectMarker : nil,
+                          onCenterChanged: { mapCenterCoordinate = $0 },
+                          explorerOverlay: routeExplorerRenderModel,
+                          onExplorerTap: isPreview ? nil : handleExplorerTap)
+                    .ignoresSafeArea()
+                    .overlay(alignment: .center) {
+                        if isPreview { mapCrosshair }
+                    }
+            }
+            if !isPreview, routeExplorerEffectiveState == .browsing, !explorerCandidates.isEmpty {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Route Explorer")
+                    .accessibilityValue(explorerAccessibilitySummaryValue)
+                    .accessibilityHint("Use the rotor actions to preview a route")
+                    .accessibilityIdentifier("routeExplorer.accessibilitySummary")
+                    .accessibilityActions {
+                        ForEach(explorerCandidates) { candidate in
+                            Button(explorerAccessibilityDescription(candidate)) {
+                                handleExplorerTap(RouteExplorerTap(routeIDs: [candidate.id], badgeRouteIDs: []))
+                            }
                         }
-                        // Single compact row: latitude and longitude side by side.
+                    }
+            }
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    mapPickerPill
+                    if isPreview {
+                        Button { requestClose() } label: {
+                            Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Palette.orange).frame(width: 44, height: 44).circleGlass()
+                        }
+                        .fixedSize()
+                        .accessibilityLabel("Close route editor")
+                    }
+                }
+
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let scale = ScaleInterval(metersPerPoint: readout.metersPerPoint, units: displayUnits) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(scale.label).font(.caption.monospacedDigit().weight(.semibold))
+                                HStack(spacing: 0) {
+                                    Rectangle().fill(Palette.orange)
+                                    Rectangle().fill(Palette.text)
+                                    Rectangle().fill(Palette.orange)
+                                    Rectangle().fill(Palette.text)
+                                }.frame(width: scale.width, height: 4)
+                            }
+                            .padding(10).glassSurface()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Map scale: \(scale.label)")
+                        }
+                    }
+                    Spacer().allowsHitTesting(false)
+                    mapControlSurface
+
+                }.padding(.top, 10)
+                if let notice {
+                    HStack {
+                        Spacer()
+                        Text(notice).font(.footnote).padding(.horizontal, 14).padding(.vertical, 10).pillGlass()
+                            .task(id: notice) {
+                                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                self.notice = nil
+                            }
+                        Spacer()
+                    }
+                    .padding(.top, 8)
+                }
+                Spacer(minLength: 0).allowsHitTesting(false)
+                if navigationTerrainPack != nil {
+                    HStack(spacing: 6) {
+                        terrainControl
+                        Spacer(minLength: 0).allowsHitTesting(false)
+                    }
+                    .padding(.bottom, 4)
+                }
+                if isPreview {
+                    compactRouteEditor
+                } else {
+                    navigateRouteBlock
+                        .padding(.bottom, compactHeight ? 6 : 10)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, compactHeight ? 16 : 8)
+        }
+    }
+
+    private var pinEditorSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("Pin name", text: $pinName)
+                Picker("Icon", selection: $pinIcon) {
+                    Text("Campsite ⛺️").tag("campsite")
+                    Text("Campfire 🔥").tag("campfire")
+                    Text("Water 💧").tag("water")
+                    Text("Trailhead 🥾").tag("trailhead")
+                    Text("Viewpoint ⛰").tag("viewpoint")
+                    Text("Marker 📍").tag("marker")
+                }
+                Section("Coordinates") {
+                    if let pin = selectedPin {
+                        LabeledContent("Current", value: String(format: "%.6f, %.6f", pin.coordinates[1], pin.coordinates[0]))
+                    }
+                    // Single compact row: latitude and longitude side by side.
+                    HStack(spacing: 10) {
+                        TextField("Latitude", text: $pinEditorLat)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
+                        TextField("Longitude", text: $pinEditorLon)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("pin.coordinateRow")
+                    if let error = pinCoordinateError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                }
+                Button { if let pin = selectedPin { copyCoordinate(pin.coordinates) } } label: {
+                    Label("Copy coordinates", systemImage: "doc.on.doc")
+                }.disabled(selectedPin == nil)
+                Button("Delete pin", role: .destructive) { if let id = selectedPinID { rememberEdit(); draftPins.removeAll { $0.id == id }; selectedPinID = nil }; showPinEditor = false }
+            }
+            .navigationTitle("Edit pin")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPinEditor = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        guard let coordinate = parsedCoordinate(latitude: pinEditorLat, longitude: pinEditorLon) else {
+                            pinCoordinateError = "Enter a valid latitude (−90…90) and longitude (−180…180)."
+                            return
+                        }
+                        pinCoordinateError = nil
+                        if let id = selectedPinID, let index = draftPins.firstIndex(where: { $0.id == id }) {
+                            let newName = pinName.isEmpty ? "Pin" : pinName
+                            let currentFields = coordinateFields(draftPins[index].coordinates)
+                            let coordinatesWereEdited = pinEditorLat.trimmingCharacters(in: .whitespaces) != currentFields.lat
+                                || pinEditorLon.trimmingCharacters(in: .whitespaces) != currentFields.lon
+                            let newCoordinate = coordinatesWereEdited ? coordinate : draftPins[index].coordinates
+                            let changed = draftPins[index].name != newName || draftPins[index].icon != pinIcon
+                                || draftPins[index].coordinates != newCoordinate
+                            if changed { rememberEdit() }
+                            draftPins[index].name = newName
+                            draftPins[index].icon = pinIcon
+                            draftPins[index].coordinates = newCoordinate
+                        }
+                        showPinEditor = false
+                    }
+                }
+            }
+        }.presentationDetents([.medium, .large])
+    }
+
+    private var pointEditorSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("Point name", text: $pointEditorName)
+                Section("Color") {
+                    ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
-                            TextField("Latitude", text: $pinEditorLat)
-                                .keyboardType(.numbersAndPunctuation)
-                                .autocorrectionDisabled()
-                            TextField("Longitude", text: $pinEditorLon)
-                                .keyboardType(.numbersAndPunctuation)
-                                .autocorrectionDisabled()
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("pin.coordinateRow")
-                        if let error = pinCoordinateError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
-                    }
-                    Button { if let pin = selectedPin { copyCoordinate(pin.coordinates) } } label: {
-                        Label("Copy coordinates", systemImage: "doc.on.doc")
-                    }.disabled(selectedPin == nil)
-                    Button("Delete pin", role: .destructive) { if let id = selectedPinID { rememberEdit(); draftPins.removeAll { $0.id == id }; selectedPinID = nil }; showPinEditor = false }
-                }
-                .navigationTitle("Edit pin")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPinEditor = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            guard let coordinate = parsedCoordinate(latitude: pinEditorLat, longitude: pinEditorLon) else {
-                                pinCoordinateError = "Enter a valid latitude (−90…90) and longitude (−180…180)."
-                                return
-                            }
-                            pinCoordinateError = nil
-                            if let id = selectedPinID, let index = draftPins.firstIndex(where: { $0.id == id }) {
-                                let newName = pinName.isEmpty ? "Pin" : pinName
-                                let currentFields = coordinateFields(draftPins[index].coordinates)
-                                let coordinatesWereEdited = pinEditorLat.trimmingCharacters(in: .whitespaces) != currentFields.lat
-                                    || pinEditorLon.trimmingCharacters(in: .whitespaces) != currentFields.lon
-                                let newCoordinate = coordinatesWereEdited ? coordinate : draftPins[index].coordinates
-                                let changed = draftPins[index].name != newName || draftPins[index].icon != pinIcon
-                                    || draftPins[index].coordinates != newCoordinate
-                                if changed { rememberEdit() }
-                                draftPins[index].name = newName
-                                draftPins[index].icon = pinIcon
-                                draftPins[index].coordinates = newCoordinate
-                            }
-                            showPinEditor = false
-                        }
-                    }
-                }
-            }.presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showTahoePlaces) {
-            TahoePlacePicker(places: RegionResources.places(for: map.regionID),
-                             routes: isPreview ? [] : navigationRouteChoices,
-                             selectRoute: presentSearchedRoute) { place in
-                guard place.coordinate.count == 2 else { return }
-                showTahoePlaces = false
-                commands.view?.focus(on: place.coordinate, metersPerPoint: 16.09)
-            }
-        }
-        .alert("Map unavailable", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
-            Button("OK") { library.message = nil }
-        } message: { Text(library.message ?? "") }
-        .alert("Rename route", isPresented: $renamingDraft) {
-            TextField("Route name", text: $draftRenameText)
-            Button("Save") {
-                let trimmed = draftRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { draftName = trimmed }
-                renamingDraft = false
-            }
-            Button("Cancel", role: .cancel) { renamingDraft = false }
-        }
-        .sheet(isPresented: $showPointEditor) {
-            NavigationStack {
-                Form {
-                    TextField("Point name", text: $pointEditorName)
-                    Section("Color") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(routePalette, id: \.color) { swatch in
-                                    Button {
-                                        pointEditorColor = swatch.color
-                                    } label: {
-                                        Circle().fill(Color(hex: swatch.color))
-                                            .frame(width: 30, height: 30)
-                                            .overlay(Circle().strokeBorder(pointEditorColor == swatch.color ? Palette.orange : .white.opacity(0.4),
-                                                                          lineWidth: pointEditorColor == swatch.color ? 3 : 1))
-                                    }
-                                    .accessibilityLabel("Point color \(swatch.name)")
+                            ForEach(routePalette, id: \.color) { swatch in
+                                Button {
+                                    pointEditorColor = swatch.color
+                                } label: {
+                                    Circle().fill(Color(hex: swatch.color))
+                                        .frame(width: 30, height: 30)
+                                        .overlay(Circle().strokeBorder(pointEditorColor == swatch.color ? Palette.orange : .white.opacity(0.4),
+                                                                      lineWidth: pointEditorColor == swatch.color ? 3 : 1))
                                 }
-                            }.padding(.vertical, 4)
-                        }
+                                .accessibilityLabel("Point color \(swatch.name)")
+                            }
+                        }.padding(.vertical, 4)
                     }
-                    Section("Coordinates") {
-                        // Single compact row: latitude and longitude side by side.
-                        HStack(spacing: 10) {
-                            TextField("Latitude", text: $pointEditorLat)
-                                .keyboardType(.numbersAndPunctuation)
-                                .autocorrectionDisabled()
-                            TextField("Longitude", text: $pointEditorLon)
-                                .keyboardType(.numbersAndPunctuation)
-                                .autocorrectionDisabled()
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("point.coordinateRow")
-                        if let error = pointCoordinateError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
+                }
+                Section("Coordinates") {
+                    // Single compact row: latitude and longitude side by side.
+                    HStack(spacing: 10) {
+                        TextField("Latitude", text: $pointEditorLat)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
+                        TextField("Longitude", text: $pointEditorLon)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
                     }
-                    Button { if let point = selectedPoint { copyCoordinate(point.coordinates) } } label: {
-                        Label("Copy coordinates", systemImage: "doc.on.doc")
-                    }.disabled(selectedPoint == nil)
-                    Button("Delete point", role: .destructive) { deletePointInEditor() }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("point.coordinateRow")
+                    if let error = pointCoordinateError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
                 }
-                .navigationTitle("Edit point")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPointEditor = false } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { applyPointEditor() } }
-                }
-            }.presentationDetents([.medium, .large])
-        }
+                Button { if let point = selectedPoint { copyCoordinate(point.coordinates) } } label: {
+                    Label("Copy coordinates", systemImage: "doc.on.doc")
+                }.disabled(selectedPoint == nil)
+                Button("Delete point", role: .destructive) { deletePointInEditor() }
+            }
+            .navigationTitle("Edit point")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPointEditor = false } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { applyPointEditor() } }
+            }
+        }.presentationDetents([.medium, .large])
     }
 
     @discardableResult
@@ -3570,16 +3596,108 @@ struct ActiveMap: View {
 
     /// Layer controls share one aligned row with Search and Reframe.
     private var layersControl: some View {
-        Menu {
-            ForEach(MapLayerGroup.allCases, id: \.self) { group in
-                Toggle(group.title, isOn: layerVisibility(group))
-                    .disabled(group == .contours && !(navigationTerrainPack?.hasContours ?? (vectorSource?.contoursURL != nil)))
-            }
+        Button {
+            showLayerPanel = true
         } label: {
             Image(systemName: "square.3.layers.3d").font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Palette.orange).frame(width: 44, height: 44)
                 .contentShape(Rectangle())
-        }.accessibilityLabel("Map layers")
+        }
+        .accessibilityLabel("Map layers")
+        .accessibilityIdentifier("mapControl.layers")
+        .popover(isPresented: $showLayerPanel) {
+            layerPanel
+                .presentationCompactAdaptation(.popover)
+                .onDisappear { layerSearch = "" }
+        }
+    }
+
+    private var layerPanel: some View {
+        let query = layerSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = MapLayerGroup.allCases.filter {
+            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+                || $0.rawValue.localizedCaseInsensitiveContains(query)
+        }
+        let hasContours = navigationTerrainPack?.hasContours ?? (vectorSource?.contoursURL != nil)
+        let rowHeight: CGFloat = 44
+        let maxVisibleRows = compactHeight ? 3 : 5
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Map layers")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    showLayerPanel = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close map layers")
+                .accessibilityIdentifier("mapLayers.close")
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search layers", text: $layerSearch)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("mapLayers.search")
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+
+            if groups.isEmpty {
+                Text("No matching layers")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(groups, id: \.self) { group in
+                            let available = group != .contours || hasContours
+                            layerToggleRow(group, height: rowHeight)
+                                .disabled(!available)
+                                .opacity(available ? 1 : 0.5)
+                        }
+                    }
+                }
+                .frame(maxHeight: rowHeight * CGFloat(min(groups.count, maxVisibleRows)))
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .frame(width: 260)
+        .padding(12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mapLayers.panel")
+    }
+
+    private func layerToggleRow(_ group: MapLayerGroup, height: CGFloat) -> some View {
+        let visibility = layerVisibility(group)
+        let isVisible = visibility.wrappedValue
+        return Button {
+            visibility.wrappedValue.toggle()
+        } label: {
+            HStack {
+                Text(group.title)
+                Spacer()
+                Image(systemName: isVisible ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isVisible ? Palette.orange : Color.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isVisible ? "On" : "Off")
+        .accessibilityIdentifier("mapLayers.toggle.\(group.rawValue)")
     }
 
     /// Route Explorer is a first-class discovery control, not a layer-menu

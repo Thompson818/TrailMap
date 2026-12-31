@@ -1,6 +1,19 @@
 # TrailMap Map Theming
 
-Status: proposed architecture. Terrain Lab candidates are not production themes.
+Status: initial QA implementation in the app; device validation pending.
+
+The Maps section of Settings now offers Classic, Classic Optimized, Field
+Atlas Pro, and Classic Inverted. The first implementation stores typed palette
+values in `MapTheme` and sends the same values to the native and web renderers.
+Both apply changes in place and restore authored paint when switching back to
+Classic. GeoPDF artwork and offline-pack contents are not modified.
+
+This QA implementation is not pixel parity with Terrain Lab. Field Atlas Pro
+uses the Pro palette and existing app symbols, with earlier minimum zooms for
+selected label layers. It keeps the app's bundled font and the existing label
+fade ramps. Classic Inverted uses gray relief tones and brighter contours, not
+an absolute elevation tint. The remaining design and verification items below
+describe the full target.
 
 ## Product Contract
 

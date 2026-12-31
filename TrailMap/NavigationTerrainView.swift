@@ -231,6 +231,7 @@ struct NavigationTerrainView: View {
     let layers: [String: Bool]
     var elevationUnit: DisplayElevationUnit = .feet
     var treatmentController: NavigationTerrainTreatmentController? = nil
+    var mapTheme: MapTheme = .classic
     var selectedPointCoordinate: [Double]? = nil
     var selectedPinCoordinate: [Double]? = nil
     var onMapTap: (([Double]) -> Void)? = nil
@@ -248,7 +249,8 @@ struct NavigationTerrainView: View {
                                        location: location?.timestamp == expiredFix ? nil : location,
                                        cursor: cursorCoordinate, layers: layers,
                                        selectedPoint: selectedPointCoordinate, selectedPin: selectedPinCoordinate,
-                                       editing: onMapTap != nil, explorer: explorerOverlay),
+                                       editing: onMapTap != nil, explorer: explorerOverlay,
+                                       mapThemePalette: mapTheme.palette),
                        elevationUnit: elevationUnit,
                        treatmentController: treatmentController,
                        callbacks: .init(camera: onCamera, mode: onMode, failure: onFailure, notice: onNotice,
@@ -296,10 +298,11 @@ private struct TerrainOverlays: Encodable, Equatable {
     let layers: [String: Bool]
     let editPoints: [EditPoint]?
     let explorer: RouteExplorerRenderModel?
+    let mapThemePalette: MapThemePalette?
 
     init(segments: [CanvasRouteSegment], pins: [CanvasMapPin], location: CLLocation?, cursor: [Double]?, layers: [String: Bool],
          selectedPoint: [Double]? = nil, selectedPin: [Double]? = nil, editing: Bool = false,
-         explorer: RouteExplorerRenderModel = .empty) {
+         explorer: RouteExplorerRenderModel = .empty, mapThemePalette: MapThemePalette? = nil) {
         self.lines = segments.filter(\.visible).flatMap { line in
             var runs: [[[Double]]] = [[]]
             for coordinate in line.coordinates {
@@ -337,6 +340,7 @@ private struct TerrainOverlays: Encodable, Equatable {
             }
         } : nil
         self.explorer = explorer == .empty ? nil : explorer
+        self.mapThemePalette = mapThemePalette
     }
 
     static func valid(_ coordinate: [Double]) -> Bool {

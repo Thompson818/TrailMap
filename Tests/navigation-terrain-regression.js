@@ -67,6 +67,12 @@
       this.visibility = {};
       this.layoutWrites = [];
       this.layoutUpdates = {};
+      this.paintWrites = [];
+      this.zoomRanges = {};
+      this.paint = {};
+      for (const layer of options.style.layers) {
+        if (layer.paint) this.paint[layer.id] = {...layer.paint};
+      }
       this.touchPitch = {isActive: () => this.tilting};
       for (const id of Object.keys(options.style.sources)) {
         this.sources[id] = {writes: 0, setData(data) { this.data = data; this.writes += 1; }};
@@ -96,6 +102,14 @@
       else this.layoutUpdates[id] = value;
     }
     getLayer(id) { return this.options.style.layers.find(layer => layer.id === id); }
+    getPaintProperty(id, property) { return this.paint[id]?.[property]; }
+    setPaintProperty(id, property, value) {
+      this.paintWrites.push({id, property, value});
+      (this.paint[id] ??= {});
+      if (value === null || value === undefined) delete this.paint[id][property];
+      else this.paint[id][property] = value;
+    }
+    setLayerZoomRange(id, min, max) { this.zoomRanges[id] = [min, max]; }
     unproject() { return {distanceTo: () => 72}; }
     isMoving() { return this.moving; }
     stop() {
@@ -165,7 +179,16 @@
       return [{id: 'base-trail', type: 'line', source: 'region-base'},
         {id: 'base-label', type: 'symbol', source: 'region-base'},
         {id: 'contour-labels-index', type: 'symbol', source: 'region-contours'},
-        {id: 'peak-symbols-elevation', type: 'symbol', source: 'region-base'}];
+        {id: 'peak-symbols-elevation', type: 'symbol', source: 'region-base'},
+        {id: 'water-fill', type: 'fill', source: 'region-base', paint: {'fill-color': '#224455'}},
+        {id: 'road-local', type: 'line', source: 'region-base', paint: {'line-color': '#aeb8ba'}},
+        {id: 'road-local-casing', type: 'line', source: 'region-base', paint: {'line-color': '#171b1e'}},
+        {id: 'path-walk', type: 'line', source: 'region-base', paint: {'line-color': '#d0a05c'}},
+        {id: 'contours-index', type: 'line', source: 'region-contours', paint: {'line-color': '#beb08e'}},
+        {id: 'hillshade', type: 'hillshade', source: 'region-terrain',
+          paint: {'hillshade-shadow-color': '#1c2126', 'hillshade-exaggeration': 0.45}},
+        {id: 'trail-labels-z14', type: 'symbol', source: 'region-base', minzoom: 9.7,
+          layout: {'text-field': ['get', 'name']}, paint: {'text-color': '#f4d7a5', 'text-halo-color': '#20242a'}}];
     },
     layerGroups: {trails: ['base-trail']},
     contourElevationField: unit => ['contour', unit],
@@ -567,6 +590,48 @@
     assert(api.treatmentState()['skip-unchanged-overlay-updates'] === false,
       'stale treatment writes cannot reapply after reference restore');
     assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy after treatment round trips');
+
+    // Paint-only map theme: a Pro palette recolors the allowlisted cartography
+    // in place, shifts pro-detail minimum zooms, never writes casing or
+    // navigation paint, and restoring Classic replays the authored values.
+    const proTheme = {ground: '#f2e8d3', water: '#a8cdd5', road: '#606467', trail: '#a03f26', track: '#786855',
+      ink: '#282f27', halo: '#f5efdf', highlight: '#fff9eb', shadow: '#61594c', accent: '#958473', relief: 0.49,
+      forest: '#c9d4b6', contour: '#987651', hydroInk: '#245769', trailInk: '#752c1d', campInk: '#345a3a', proDetail: true};
+    api.update({lines: [], pins: [], cursor: [8, 9], location: [0.010, 0], layers: {labels: false, trails: false}, mapThemePalette: proTheme});
+    assert(map.paint['water-fill']['fill-color'] === '#a8cdd5' &&
+      map.paint['road-local']['line-color'] === '#606467' &&
+      map.paint['path-walk']['line-color'] === '#a03f26' &&
+      map.paint['contours-index']['line-color'] === '#987651' &&
+      map.paint['hillshade']['hillshade-shadow-color'] === '#61594c' &&
+      map.paint['hillshade']['hillshade-exaggeration'] === 0.49 &&
+      map.paint['trail-labels-z14']['text-color'] === '#752c1d' &&
+      map.paint['trail-labels-z14']['text-halo-color'] === '#f5efdf',
+    'pro palette recolors water, road, trail, contour, hillshade, and trail label paint in place');
+    assert(map.paint['road-local-casing']['line-color'] === '#171b1e' &&
+      !map.paintWrites.some(write => write.id.startsWith('navigate-') || write.id.startsWith('explorer-')),
+    'theme never writes casing, route, explorer, or navigation paint');
+    assert(map.zoomRanges['trail-labels-z14'] && near(map.zoomRanges['trail-labels-z14'][0], 9.2),
+    'pro detail shifts trail label minimum zoom half a zoom earlier');
+    assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy while themed');
+
+    api.update({lines: [], pins: [], cursor: [8, 9], location: [0.011, 0], layers: {labels: false, trails: false}, mapThemePalette: proTheme});
+    const themedPaintWrites = map.paintWrites.length;
+    api.update({lines: [], pins: [], cursor: [8, 9], location: [0.012, 0], layers: {labels: false, trails: false}, mapThemePalette: proTheme});
+    assert(map.paintWrites.length === themedPaintWrites, 'redelivering the same palette writes no paint');
+
+    api.update({lines: [], pins: [], cursor: [8, 9], location: [0.012, 0], layers: {labels: false, trails: false}});
+    assert(map.paint['water-fill']['fill-color'] === '#224455' &&
+      map.paint['road-local']['line-color'] === '#aeb8ba' &&
+      map.paint['path-walk']['line-color'] === '#d0a05c' &&
+      map.paint['contours-index']['line-color'] === '#beb08e' &&
+      map.paint['hillshade']['hillshade-shadow-color'] === '#1c2126' &&
+      map.paint['hillshade']['hillshade-exaggeration'] === 0.45 &&
+      map.paint['trail-labels-z14']['text-color'] === '#f4d7a5' &&
+      map.paint['trail-labels-z14']['text-halo-color'] === '#20242a',
+    'classic restoration replays the authored paint values exactly');
+    assert(map.zoomRanges['trail-labels-z14'] && near(map.zoomRanges['trail-labels-z14'][0], 9.7),
+    'classic restoration replays the authored minimum zoom');
+    assert(!messages.some(m => m.value === 'failed'), 'renderer remains healthy after theme round trips');
     log('PASS navigation terrain gesture, camera command, and overlay regression');
   }
 

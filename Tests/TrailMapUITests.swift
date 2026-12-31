@@ -765,18 +765,46 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["10T41"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Actions for Alpine"].exists)
     }
-    func testTahoeMapLayerMenuOffersLabelsAndContours() {
+    private var mapLayersPanel: XCUIElement {
+        app.descendants(matching: .any)["mapLayers.panel"].firstMatch
+    }
+
+    private func openMapLayers() {
+        let layers = app.buttons["mapControl.layers"]
+        XCTAssertTrue(layers.waitForExistence(timeout: 10))
+        layers.tap()
+        XCTAssertTrue(mapLayersPanel.waitForExistence(timeout: 5))
+    }
+
+    private func closeMapLayers() {
+        app.buttons["mapLayers.close"].tap()
+        XCTAssertTrue(mapLayersPanel.waitForNonExistence(timeout: 5))
+    }
+
+    func testTahoeMapLayerPanelOffersLabelsAndContours() {
         launch()
         app.tabBars.buttons["Create"].tap()
         let tahoe = app.staticTexts["Tahoe / Desolation"]
         XCTAssertTrue(tahoe.waitForExistence(timeout: 15))
         tahoe.tap()
-        let layers = app.buttons["Map layers"]
-        XCTAssertTrue(layers.waitForExistence(timeout: 10))
-        layers.tap()
-        XCTAssertTrue(app.buttons["Labels"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Contours"].exists)
+
+        openMapLayers()
+        let contours = app.buttons["mapLayers.toggle.contours"]
+        XCTAssertTrue(contours.waitForExistence(timeout: 5))
+        let search = app.textFields["mapLayers.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("lAb")
+        XCTAssertTrue(app.buttons["mapLayers.toggle.labels"].waitForExistence(timeout: 5))
+        XCTAssertTrue(contours.waitForNonExistence(timeout: 5), "Search should hide nonmatching layers")
         attach("Tahoe map layer controls")
+        search.typeText("qqq")
+        XCTAssertTrue(app.staticTexts["No matching layers"].waitForExistence(timeout: 5))
+        closeMapLayers()
+
+        openMapLayers()
+        XCTAssertTrue(contours.waitForExistence(timeout: 5), "Reopening should clear the search query")
+        closeMapLayers()
     }
 
     func testSettingsSourcesAndStorageUsePushNavigation() {
@@ -1041,7 +1069,7 @@ final class TrailMapUITests: XCTestCase {
 
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Search should close after choosing Logan Pass")
-        let layers = app.buttons["Map layers"]
+        let layers = app.buttons["mapControl.layers"]
         let controls = [("map picker", navigateMapPicker()), ("route block", navigateRouteBlock()),
                         ("map layers", layers), ("search", search), ("current location", currentLocationButton())]
 
@@ -1066,12 +1094,20 @@ final class TrailMapUITests: XCTestCase {
         waitForLabel("Map mode, 2D", element: mode, timeout: 10)
         assertNavigateControls(in: "restored 2D")
 
-        layers.tap()
-        // Check membership without activating any of the potentially offscreen menu items.
-        for label in ["Relief", "Contours", "Vegetation", "Water", "Roads", "Trails",
-                      "Peaks", "Facilities", "Boundaries", "Places", "Labels"] {
-            XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), "Missing map layer: \(label)")
+        openMapLayers()
+        let list = mapLayersPanel.scrollViews.firstMatch
+        let lower = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let upper = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        for name in ["relief", "contours", "vegetation", "water", "roads", "trails",
+                     "peaks", "facilities", "boundaries", "places", "labels"] {
+            let row = app.buttons["mapLayers.toggle.\(name)"]
+            for _ in 0..<3 {
+                if row.isHittable { break }
+                lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            XCTAssertTrue(row.isHittable, "Missing map layer: \(name)")
         }
+        closeMapLayers()
     }
 
     func testCreateMapOffersTerrainModeAndKeepsEditingControls() {
@@ -1141,12 +1177,18 @@ final class TrailMapUITests: XCTestCase {
                 }
                 waitForMap { camera($0) && $0.regular > 0 && $0.index > 0 && $0.trails > 0 }
                 attach("\(name) contours on")
-                app.buttons["Map layers"].tap()
-                app.buttons["Contours"].tap()
+                openMapLayers()
+                let contours = app.buttons["mapLayers.toggle.contours"]
+                waitForValue("On", element: contours)
+                contours.tap()
+                waitForValue("Off", element: contours)
+                closeMapLayers()
                 waitForMap { camera($0) && $0.regular == 0 && $0.index == 0 && $0.trails > 0 }
                 attach("\(name) contours off")
-                app.buttons["Map layers"].tap()
-                app.buttons["Contours"].tap()
+                openMapLayers()
+                contours.tap()
+                waitForValue("On", element: contours)
+                closeMapLayers()
                 waitForMap { camera($0) && $0.regular > 0 && $0.index > 0 && $0.trails > 0 }
                 app.terminate()
             }
@@ -1545,7 +1587,7 @@ final class TrailMapUITests: XCTestCase {
         let search = app.buttons["Search"]
         let frame = app.buttons["Frame route"]
         let north = app.buttons["Reset map to north up"]
-        let layers = app.buttons["Map layers"]
+        let layers = app.buttons["mapControl.layers"]
         let location = app.buttons["Current location"]
         let mode = app.buttons["navigate.terrain.mode"]
         let graph = app.descendants(matching: .any)["planner.liveProfile"].firstMatch

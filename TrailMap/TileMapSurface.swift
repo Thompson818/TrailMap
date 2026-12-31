@@ -1454,6 +1454,116 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var labelsVisible = true
     private var contoursVisible = false
     private var mapLayerGroups: [String: Bool] = [:]
+    /// Restore closures for every paint/zoom property a theme overrode, in
+    /// application order. Replaying them returns the style to the authored
+    /// pack cartography, so Classic never depends on re-deriving originals.
+    private var themeRestores: [() -> Void] = []
+    /// Paint-only QA theme preview. Never used as overlay, pack or feature
+    /// identity; `.classic` is a no-op and leaves diagnostics unchanged.
+    var mapTheme: MapTheme = .classic {
+        didSet { if oldValue != mapTheme { applyMapTheme() } }
+    }
+
+    private static func themeColor(_ hex: String?) -> UIColor? {
+        guard var digits = hex else { return nil }
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return UIColor(red: CGFloat((value >> 16) & 0xff) / 255,
+                       green: CGFloat((value >> 8) & 0xff) / 255,
+                       blue: CGFloat(value & 0xff) / 255, alpha: 1)
+    }
+
+    /// Records the original expression before overwriting, so restoring never
+    /// has to reconstruct zoom ramps or data-driven paint by hand.
+    private func paint<Layer: MLNStyleLayer>(_ layer: Layer, _ property: ReferenceWritableKeyPath<Layer, NSExpression?>, _ value: Any?) {
+        guard let value else { return }
+        let original = layer[keyPath: property]
+        themeRestores.append { layer[keyPath: property] = original }
+        layer[keyPath: property] = NSExpression(forConstantValue: value)
+    }
+
+    private func shiftMinimumZoom(_ layer: MLNStyleLayer, by delta: Double) {
+        let original = layer.minimumZoomLevel
+        themeRestores.append { layer.minimumZoomLevel = original }
+        layer.minimumZoomLevel = Float(max(0, Double(original) - delta))
+    }
+
+    /// In-place paint-only retheme of the authored cartography allowlist:
+    /// background/footprint, water and vegetation fills, road/path/contour
+    /// core lines (never casings or tunnels), hillshade tones, and label
+    /// ink/halo on the scoped symbol families. Route, explorer, GPS, pin and
+    /// cursor layers are deliberately never matched here.
+    private func applyMapTheme() {
+        for restore in themeRestores { restore() }
+        themeRestores.removeAll()
+        guard let style, let palette = mapTheme.palette else { return }
+        for layer in style.layers {
+            let id = layer.identifier
+            if let background = layer as? MLNBackgroundStyleLayer {
+                if id == "background", let color = Self.themeColor(palette.ground) {
+                    paint(background, \.backgroundColor, color)
+                }
+            } else if let fill = layer as? MLNFillStyleLayer {
+                if id == "offline-footprint-mask", let color = Self.themeColor(palette.ground) {
+                    paint(fill, \.fillColor, color)
+                } else if id.hasPrefix("water-fill"), let color = Self.themeColor(palette.water) {
+                    paint(fill, \.fillColor, color)
+                } else if id == "landcover-vegetation-fill", let color = Self.themeColor(palette.forest) {
+                    paint(fill, \.fillColor, color)
+                }
+            } else if let line = layer as? MLNLineStyleLayer {
+                if id.hasSuffix("-casing") { continue }
+                if id.hasPrefix("contour-"), let color = Self.themeColor(palette.contour) {
+                    paint(line, \.lineColor, color)
+                } else if id.hasPrefix("road-") || id == "transportation-roads" {
+                    if let color = Self.themeColor(palette.road) { paint(line, \.lineColor, color) }
+                } else if id.hasPrefix("path-track") {
+                    if let color = Self.themeColor(palette.track) { paint(line, \.lineColor, color) }
+                } else if id.hasPrefix("path-solid") || id.hasPrefix("path-walk") || id == "transportation-trails" {
+                    if let color = Self.themeColor(palette.trail) { paint(line, \.lineColor, color) }
+                }
+            } else if let symbol = layer as? MLNSymbolStyleLayer {
+                // Icon-only artwork (peak markers, facility icons) keeps the
+                // authored native/cartography images untouched.
+                guard symbol.text != nil else { continue }
+                let halo = Self.themeColor(palette.halo)
+                func ink(_ color: UIColor?) {
+                    guard let color else { return }
+                    paint(symbol, \.textColor, color)
+                    if let halo { paint(symbol, \.textHaloColor, halo) }
+                }
+                if id.hasPrefix("water-area-labels") || id.hasPrefix("water-line-labels") {
+                    ink(Self.themeColor(palette.hydroInk))
+                } else if id.hasPrefix("trail-labels") {
+                    ink(Self.themeColor(palette.trailInk))
+                } else if id == "poi-icons-campsite" {
+                    ink(Self.themeColor(palette.campInk))
+                } else if id.hasPrefix("place-labels"), id != "place-labels-services" {
+                    ink(Self.themeColor(palette.ink))
+                }
+            } else if let hillshade = layer as? MLNHillshadeStyleLayer {
+                if let color = Self.themeColor(palette.highlight) { paint(hillshade, \.hillshadeHighlightColor, color) }
+                if let color = Self.themeColor(palette.shadow) { paint(hillshade, \.hillshadeShadowColor, color) }
+                if let color = Self.themeColor(palette.accent) { paint(hillshade, \.hillshadeAccentColor, color) }
+                if let relief = palette.relief { paint(hillshade, \.hillshadeExaggeration, relief) }
+            }
+        }
+        if palette.proDetail {
+            // Pro detail surfaces the already-shipped trail/water/facility
+            // layers a little earlier. Only minimum zooms shift here: the
+            // authored paint fade ramps are opaque zoom-interpolation
+            // expressions that cannot be safely rewritten in place.
+            for layer in style.layers {
+                let id = layer.identifier
+                if id == "trail-labels-overview" {
+                    shiftMinimumZoom(layer, by: 0.75)
+                } else if id.hasPrefix("trail-labels") || id.hasPrefix("water-area-labels")
+                            || id.hasPrefix("water-line-labels") || id.hasPrefix("poi-icons-") {
+                    shiftMinimumZoom(layer, by: 0.5)
+                }
+            }
+        }
+    }
 #if DEBUG
     private let qaProbeEnabled = ProcessInfo.processInfo.arguments.contains("-qa-map-probe")
     private var qaCameraMoving = false
@@ -2223,6 +2333,11 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         applyOverlay()
         fitRegionIfNeeded()
         publish()
+        // A reloaded style holds fresh layers, so the old restore closures
+        // reference dead objects: discard without replaying, then retheme the
+        // new layers after all authored setup above.
+        themeRestores.removeAll()
+        applyMapTheme()
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-debug-contour-probe") {
             for delay in [2.0, 5.0, 9.0, 14.0, 20.0] {
@@ -2476,6 +2591,7 @@ struct TileMapSurface: UIViewRepresentable {
     /// Navigate/native-fallback call site source-compatible and pitch-capable.
     var pitchPolicy: TileMapPitchPolicy = .unrestricted
     var elevationUnit: DisplayElevationUnit = .feet
+    var mapTheme: MapTheme = .classic
     let location: CLLocation?
     let commands: CanvasCommands
     let state: ViewportState?
@@ -2522,6 +2638,7 @@ struct TileMapSurface: UIViewRepresentable {
         view.debugABCamera = DebugVisualizationSnapshot.loaded?.matching(packID: region?.regionID)?.camera
         #endif
         view.regionalCartography = data
+        view.mapTheme = mapTheme
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove
         view.onCenterChanged = onCenterChanged
@@ -2547,6 +2664,7 @@ struct TileMapSurface: UIViewRepresentable {
         view.onCenterChanged = onCenterChanged
         if view.pitchPolicy != pitchPolicy { view.pitchPolicy = pitchPolicy }
         if view.elevationUnit != elevationUnit { view.elevationUnit = elevationUnit }
+        view.mapTheme = mapTheme
         view.setMapLayers(labels: labelsVisible, contours: contoursVisible, groups: layerGroups)
         view.setOverlay(routeSegments: routeSegments, pins: routePins, cursor: cursorCoordinate, onMapTap: onMapTap, onChange: onChange)
         view.setExplorerOverlay(explorerOverlay, onTap: onExplorerTap)

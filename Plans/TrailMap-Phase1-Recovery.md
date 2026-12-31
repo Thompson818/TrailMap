@@ -30,22 +30,61 @@ It retains the app's existing tracked assets and small reproducibility inputs.
 ## Implementation and verification state
 
 - Previous iPhone QA build installed as `com.jlampertius.TrailMap.Phase1QA`.
-  Automatic launch timed out. The personal app was not replaced. The next
-  integrated build is still pending.
-- Route-start pin, startup cover timing, compact overlap picker and history
-  edits are present locally; the searchable layer panel is being completed.
+  Automatic launch timed out. The personal app was not replaced. The fresh
+  integrated IPA compiled and signed for the same QA bundle ID; its bundled
+  plist contains all three catalog URLs and its executable includes searchable
+  Layers. Device behavior is not yet verified.
+- Route-start pin, startup cover timing, compact overlap picker, history
+  edits, and the searchable layer panel are present locally. The panel and
+  focused UI tests parse with Swift; on-device UI verification is pending.
 - Built-in repository configuration and client loader are present locally.
   Verify on a clean install and distinguish default repository presence from
   actual catalog entries.
-- The Lab has three prototypes; the latest requested Classic Inverted
-  correction and app theme wiring still need verification. Lab tests are not
-  evidence of native rendering parity.
-- Washington and JMT have intermediate artifacts. Local archive validation is
-  separate from publication. Device checks still include offline rendering,
-  interrupted downloads and replacement, accessibility, and theme changes
-  without resetting camera or active route.
+- The Lab has three prototypes, including corrected neutral-gray Classic
+  Inverted. The app now has a theme picker and both renderer adapters. Swift
+  parsing, the web renderer regression, and 21 Lab tests passed. Native
+  compilation and on-device rendering are separate gates; the first version
+  uses the bundled font and does not port the Lab fade ramps.
+- Washington has a local release candidate with a passing size check (below).
+  JMT also has a verified local archive. Neither is published or device-accepted.
+  Device checks still include offline rendering, interrupted downloads and
+  replacement, accessibility, and theme changes without resetting camera or
+  active route.
+
+### Washington ultralight archive size
+
+Local `recovery-local-1` candidate: **374,958,335 compressed bytes** (374.96
+MB), 25,041,665 bytes below the publication limit. Uncompressed ZIP members
+total 386,612,967 bytes. Recheck the exact archive before any upload.
+
+| Member | Compressed bytes | Share of download |
+| --- | ---: | ---: |
+| Terrain | 159,909,218 | 42.65% |
+| Base vectors | 130,560,573 | 34.82% |
+| Contours | 76,997,328 | 20.53% |
+| Places search index | 7,367,204 | 1.96% |
+| Manifest, coverage, attribution | 123,240 | 0.03% |
+| ZIP overhead | 772 | <0.01% |
+
+### JMT thru-hike recovery
+
+Rebuilt the crash-corrupted basemap from the existing clipped source inputs in
+a separate build directory. The recovered basemap has 5,888 tiles and usable
+z13 tiles at all 40 sampled centerline locations. The pack assembler now
+preserves original corridor precision rather than rounding vertices before
+computing the envelope. The unchanged validator reports zero envelope error.
+Its remaining geometry warning is a Polygon versus MultiPolygon wrapper;
+the coordinates match exactly after wrapping.
+
+The local archive `jmt-thru-hike-recovery.precision1.trailmappack` is
+**81,647,318 bytes**. ZIP inventory, CRCs, sizes, and manifest artifact hashes
+passed. It contains no included route; the pinned centerline still measures
+328.98 km versus 335.8 km upstream and approximately 340 km published.
 
 The Windows host Swift compiler requires the MSVC developer environment and the
-Windows Swift `SDKROOT` for SwiftPM manifest compilation. Build and sign the
-integrated candidate only after reviewing the changes, then install to the QA
-bundle ID, not the personal app.
+Windows Swift `SDKROOT` for SwiftPM manifest compilation. The integrated
+`ActiveMap` compiled after separating the map content, lifecycle handlers, and
+presentations into distinct view properties. During that refactor,
+`TrailMapApp.swift` was restored from the source backup after a write failure;
+the searchable Layers block was reapplied and confirmed in the subsequent IPA.
+Install only to the QA bundle ID, not the personal app.
