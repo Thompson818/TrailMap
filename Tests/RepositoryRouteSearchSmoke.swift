@@ -343,7 +343,7 @@ struct RepositoryRouteSearchSmoke {
         // Store refresh uses injected transport. First refresh fetches once; a
         // second offline/failing transport succeeds from exact content-addressed
         // cache bytes without network.
-        final class FakeTransport: RepositoryRouteSearchArtifactTransport {
+        final class FakeTransport: RepositoryRouteSearchArtifactTransport, @unchecked Sendable {
             var artifact: Data?
             var failure: Error?
             private(set) var requests = 0

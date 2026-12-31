@@ -313,6 +313,65 @@ URBAN_FOOTWAYS = {'sidewalk', 'crossing', 'access_aisle', 'traffic_island'}
 WATERWAYS = {'river', 'stream', 'canal'}
 LANDCOVER_NATURAL = {'wood', 'glacier', 'bare_rock', 'wetland', 'scree', 'talus'}
 SETTLEMENTS = {'city', 'town', 'village', 'hamlet', 'locality'}
+ADMIN_BOUNDARY_LEVELS = {'2', '4'}
+
+
+def orientation_boundary_kind(tags: dict) -> str | None:
+    """Return the orientation boundary class for protected-area polygons.
+
+    The first pilot intentionally keeps only OSM's coarse protected-land tags.
+    In particular it does not pull in county/city administrative polygons,
+    cadastral boundaries, or the many small local park/landuse polygons that
+    would overwhelm the ultralight byte budget.
+    """
+    if tags.get('boundary') in ('national_park', 'protected_area'):
+        return str(tags['boundary'])
+    return None
+
+
+def protected_boundary_minzoom(tags: dict, area_degrees: float) -> int | None:
+    """Size-aware minzoom for protected orientation polygons.
+
+    `area_degrees` is the same inexpensive bounding-box-degree measure already
+    used for water/landcover in this builder, not geodesic area. Large national
+    parks and other region-scale protected lands appear in the state view;
+    small local parcels wait until detail zooms and unnamed small parcels are
+    omitted entirely.
+    """
+    kind = orientation_boundary_kind(tags)
+    if kind == 'national_park':
+        if area_degrees > 0.001:
+            return 5
+        if area_degrees > 0.0001:
+            return 7
+        return 9 if tags.get('name') and area_degrees > 0.000005 else None
+    if kind == 'protected_area':
+        if area_degrees > 0.01:
+            return 7
+        if area_degrees > 0.001:
+            return 9
+        if tags.get('name') and area_degrees > 0.0001:
+            return 11
+    return None
+
+
+def is_interstate_route_network(network) -> bool:
+    """True for US Interstate route networks, excluding lookalike state networks.
+
+    OSM uses values such as `US:I`, `US:I:Business:Loop`, and
+    `US:I:Business:Spur`. A plain startswith('US:I') check would incorrectly
+    include Idaho's state network `US:ID`.
+    """
+    value = str(network or '')
+    return value == 'US:I' or value.startswith('US:I:')
+
+
+def boundary_properties(tags: dict, kind: str) -> dict:
+    props = clean_properties(tags, ('boundary', 'protect_class', 'admin_level', 'name'))
+    props['kind'] = kind
+    if tags.get('name'):
+        props['label'] = '1'
+    return props
 
 
 def include_transport(tags: dict) -> bool:

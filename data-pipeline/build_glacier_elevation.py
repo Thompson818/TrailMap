@@ -200,6 +200,7 @@ def load_mosaic(source: Path, bounds):
 
 
 def build(bounds, out_dir: Path, region_id: str = DEFAULT_REGION_ID):
+    require_numpy()
     west, south, east, north = bounds
     out_dir.mkdir(parents=True, exist_ok=True)
 

@@ -235,8 +235,9 @@ def load_config(path: Path) -> dict:
     if not isinstance(pack_kind, str) or not pack_kind.strip():
         raise ValueError('packKind must be non-empty text when present')
     config['packKind'] = pack_kind
-    if 'sources' not in config or not config['sources']:
-        raise ValueError('assembly config requires non-empty sources; no region default is safe to invent')
+    if ('sources' not in config or not config['sources']
+            or not isinstance(config['sources'], (list, dict))):
+        raise ValueError('assembly config requires non-empty sources as an array or object; no region default is safe to invent')
     rendering = config.get('rendering')
     if rendering is not None:
         if not isinstance(rendering, dict):

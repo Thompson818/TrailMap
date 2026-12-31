@@ -267,7 +267,13 @@ def parse_json_bytes(raw: bytes, label: str):
 
 def parse_json_file(path: Path, label: str, max_bytes: int | None = None):
     try:
-        raw = Path(path).read_bytes()
+        if max_bytes is not None and Path(path).stat().st_size > max_bytes:
+            return None, [f'{label}: {Path(path).stat().st_size} bytes exceeds the {max_bytes}-byte cap']
+        if max_bytes is None:
+            raw = Path(path).read_bytes()
+        else:
+            with open(path, 'rb') as stream:
+                raw = stream.read(max_bytes + 1)
     except OSError as error:
         return None, [f'{label}: could not read {path}: {error}']
     if max_bytes is not None and len(raw) > max_bytes:

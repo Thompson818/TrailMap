@@ -190,6 +190,19 @@ class RouteSelectionTest(unittest.TestCase):
         self.assertIn('duplicate immutable route id', str(duplicate_id.exception))
 
         broken = copy.deepcopy(doc)
+        broken['candidates'][0]['geometry'] = [[-120.0, 39.0], [-120.1, 39.1]]
+        with self.assertRaises(selection.SelectionInputError) as geometry_field:
+            selection.select_routes(broken)
+        self.assertIn('unsupported field', str(geometry_field.exception))
+
+        broken = copy.deepcopy(doc)
+        broken['candidates'][1]['dedupeGroup'] = broken['candidates'][0]['dedupeGroup']
+        broken['candidates'][1]['editorialReview'] = {'state': 'unreviewed'}
+        with self.assertRaises(selection.SelectionInputError) as conflicting_editorial:
+            selection.select_routes(broken)
+        self.assertIn('conflicting editorial states', str(conflicting_editorial.exception))
+
+        broken = copy.deepcopy(doc)
         broken['candidates'][0]['popularityEvidence'] = {
             'source': 'synthetic incomplete counter',
             'sourceDate': '2026-01-01',
@@ -231,6 +244,27 @@ class RouteSelectionTest(unittest.TestCase):
         self.assertEqual(len(capless_report['approved']), 4)
         self.assertEqual(capless_report['deferred'], [])
 
+    def test_explicit_review_qa_stopping_condition(self):
+        doc = load_fixture('small-park.json')
+        for candidate in doc['candidates']:
+            candidate['editorialReview'] = {'state': 'unreviewed'}
+        doc['stoppingConditions'] = [{
+            'id': 'fixture-review-capacity',
+            'kind': 'maxReviewForQa',
+            'limit': 1,
+            'unit': 'routes',
+            'measuredBy': 'synthetic review QA audit',
+            'measuredAt': '2026-01-15',
+            'reason': 'fixture-only explicit review capacity',
+        }]
+        report = selection.select_routes(doc)
+        self.assertEqual(len(report['review']), 1)
+        self.assertEqual(len(report['approved']), 0)
+        reasons = {row['reason'] for row in report['deferred']}
+        self.assertIn('review-qa-capacity-would-be-exceeded', reasons)
+        self.assertIn('after-review-stopping-condition', reasons)
+        self.assertEqual(report['stoppingEvents'][0]['kind'], 'maxReviewForQa')
+
     def test_missing_payload_bytes_stops_instead_of_fabricating_zero(self):
         doc = load_fixture('explicit-constraints.json')
         doc['stoppingConditions'] = [
@@ -245,6 +279,13 @@ class RouteSelectionTest(unittest.TestCase):
         deferred = deferred_by_id(report)
         self.assertEqual(deferred['cx-first']['reason'], 'approved-incremental-payload-bytes-missing')
         self.assertEqual(report['publishSchemaV2ApprovalHandoff']['routes'], [])
+
+        unconstrained = load_fixture('explicit-constraints.json')
+        unconstrained['stoppingConditions'] = []
+        del unconstrained['candidates'][0]['incrementalPayloadBytes']
+        unconstrained_report = selection.select_routes(unconstrained)
+        self.assertIsNone(unconstrained_report['counts']['approvedIncrementalPayloadBytes'])
+        self.assertFalse(unconstrained_report['counts']['approvedIncrementalPayloadBytesComplete'])
 
     def test_publish_handoff_contains_only_explicit_capacity_selected_approvals(self):
         report = selection.select_routes(load_fixture('high-supply.json'))
@@ -281,7 +322,9 @@ class RouteSelectionTest(unittest.TestCase):
 
     def test_output_is_byte_deterministic_and_candidate_order_independent(self):
         doc = load_fixture('high-supply.json')
+        before = copy.deepcopy(doc)
         first = selection.select_routes(doc)
+        self.assertEqual(doc, before)
         second = selection.select_routes(copy.deepcopy(doc))
         self.assertEqual(selection.canonical_json_bytes(first), selection.canonical_json_bytes(second))
 

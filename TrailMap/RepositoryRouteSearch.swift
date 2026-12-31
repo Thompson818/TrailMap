@@ -237,9 +237,9 @@ enum RepositoryRouteSearchGzip {
                 counts[length] += 1
             }
 
-            // Reject oversubscribed trees. Incomplete trees are tolerated here
-            // because deflate permits a small number of degenerate distance trees;
-            // an invalid code still fails deterministically during decode.
+            // Reject oversubscribed trees. Incomplete trees are also invalid
+            // except for deflate's degenerate one-bit single-symbol case; an
+            // unused bit pattern in that case still fails during decode.
             var left = 1
             for bits in 1...maximumBits {
                 left <<= 1
@@ -362,7 +362,8 @@ enum RepositoryRouteSearchGzip {
             throw RepositoryRouteSearchError.invalidGzip("end-of-block symbol has no code")
         }
 
-        let literalTree = try Huffman(lengths: Array(lengths[..<literalCount]))
+        let literalTree = try Huffman(lengths: Array(lengths[..<literalCount]),
+                                      allowIncompleteSingleBitTree: true)
         let distanceLengths = Array(lengths[literalCount..<totalCount])
         let distanceTree = distanceLengths.allSatisfy { $0 == 0 } ? nil : try Huffman(lengths: distanceLengths,
                                                                                        allowIncompleteSingleBitTree: true)
@@ -619,6 +620,7 @@ enum RepositoryRouteIndexDescriptorStatus: Equatable, Sendable {
 enum RepositoryRouteIndexDescriptorValidator {
     static func normalizedHTTPSURL(_ url: URL, maximumBytes: Int = 2_048) -> URL? {
         guard url.baseURL == nil,
+              url.absoluteString.utf8.count <= maximumBytes,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https",
               let host = components.host, !host.isEmpty,
@@ -1134,14 +1136,14 @@ enum RepositoryRouteSearchPipeline {
 
 // MARK: - Artifact transport and content-addressed cache
 
-protocol RepositoryRouteSearchArtifactTransport {
+protocol RepositoryRouteSearchArtifactTransport: Sendable {
     func fetchArtifact(url: URL, maximumBytes: Int) async throws -> Data
 }
 
 /// Minimal HTTPS transport. It uses an ephemeral session, disables cookies and
 /// URLCache, requests identity encoding, requires HTTP 200 and an HTTPS final
 /// URL, and fails as soon as streamed bytes cross the small artifact cap.
-final class RepositoryRouteSearchURLSessionTransport: RepositoryRouteSearchArtifactTransport {
+final class RepositoryRouteSearchURLSessionTransport: RepositoryRouteSearchArtifactTransport, @unchecked Sendable {
     private let session: URLSession
 
     init(session: URLSession? = nil) {
@@ -1470,6 +1472,15 @@ final class RepositoryRouteSearchStore {
         statuses[repositoryID] = .checking
         do {
             let catalog = try RepositoryRouteSearchCatalog.decode(catalogData)
+            var artifactDigest: String?
+            if case .usable(let descriptor) = catalog.routesIndex {
+                artifactDigest = descriptor.sha256
+            }
+            // Catalog persistence is best-effort and disposable; a cache write
+            // failure must not turn a valid online refresh into a failure.
+            _ = try? cache.storeCatalogSnapshot(catalogData,
+                                                repositoryID: repositoryID,
+                                                routesIndexSha256: artifactDigest)
             switch catalog.routesIndex {
             case .absent:
                 snapshots[repositoryID] = nil

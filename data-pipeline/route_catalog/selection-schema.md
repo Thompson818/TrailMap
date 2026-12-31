@@ -94,9 +94,11 @@ silent candidate drops.
 Optional handoff fields mirror the approval input accepted by
 `publish_schema_v2.py`: `routeRevision`, `candidateFingerprint`, `warnings`,
 `difficulty`/`difficultySource`, `area`/`areaSource`, `startName`, `endName`,
-and `updatedAt`. They are copied only for rows explicitly marked `approved` and
-selected into the approved queue. The selection engine never creates these
-fields or upgrades `unreviewed` rows.
+and `updatedAt`. When present, `updatedAt` must use the exact UTC timestamp
+form required by the schema-v2 publisher (`YYYY-MM-DDTHH:MM:SSZ`). These fields
+are copied only for rows explicitly marked `approved` and selected into the
+approved queue. The selection engine never creates these fields or upgrades
+`unreviewed` rows.
 
 All candidates in the same `dedupeGroup` must have the same editorial state.
 This prevents reversed copies of one outing from receiving conflicting editorial
@@ -284,14 +286,18 @@ Important top-level fields:
 - `regionContext`: verbatim demand/supply context plus an explicit note that
   it was not used as a cap or weight.
 - `counts`: counts at input, hard-gate, dedupe, ranking, queue, and byte gates.
+  `approvedIncrementalPayloadBytes` is `null` when any approved row lacks an
+  explicit byte measurement; `approvedIncrementalPayloadBytesComplete` records
+  whether the sum is complete.
 - `approved`: ranked, capacity-selected rows with explicit editorial approval.
 - `review`: ranked eligible rows that still require editorial approval.
 - `deferred`: unranked hard-gated rows, explicit duplicates, and ranked rows
   deferred by explicit stopping conditions.
 - `decisionLog`: one deterministic entry per input candidate, sorted by route
   ID, containing decision reason, evidence tier, rank when ranked, access and
-  geometry states, normalized use when present, editorial state/provenance, and complete source/date/period
-  evidence records for itinerary, centerline, popularity, and access evidence
+  geometry states, normalized use when present, editorial state/provenance,
+  and complete source/date/period evidence records for itinerary, centerline,
+  popularity, and access evidence
   (including operating days, direction, and sampling limitations when supplied).
 - `publishSchemaV2ApprovalHandoff`: exactly `{ "schemaVersion": 1, "routes": [...] }`.
 
@@ -315,5 +321,8 @@ handoff and `includedCatalog: false`; the engine does not create filler.
 - Demand and network/supply context is reported but does not algorithmically
   control depth; production caps or weights require separately measured pilot
   evidence.
+- No coverage/signature-route override channel is implemented in v1; an
+  override model needs an explicit audited schema extension and must never
+  bypass access, provenance, or geometry gates.
 - The selection output is not itself a schema-v2 database or an installable
   map-pack artifact.

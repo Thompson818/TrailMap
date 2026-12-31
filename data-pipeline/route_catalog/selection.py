@@ -184,12 +184,22 @@ def _valid_date_or_timestamp(value):
     return False
 
 
+def _valid_utc_timestamp(value):
+    if not isinstance(value, str) or not UTC_TIMESTAMP_RE.fullmatch(value):
+        return False
+    try:
+        datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:
+        return False
+    return True
+
+
 def _finite_nonnegative_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
 def _check_keys(value, allowed, path, issues):
-    unknown = sorted(set(value) - allowed)
+    unknown = sorted(set(value) - allowed, key=repr)
     for key in unknown:
         _issue(issues, f'{path}.{key}', 'unsupported field; remove it or extend the selection schema explicitly')
 
@@ -257,8 +267,8 @@ def _validate_editorial(candidate, path, issues):
     for key in ('startName', 'endName'):
         if value.get(key) is not None and not _nonblank_string(value.get(key)):
             _issue(issues, f'{path}.{key}', 'must be nonblank text when present')
-    if value.get('updatedAt') is not None and not _valid_date_or_timestamp(value.get('updatedAt')):
-        _issue(issues, f'{path}.updatedAt', 'must be an ISO date or UTC timestamp')
+    if value.get('updatedAt') is not None and not _valid_utc_timestamp(value.get('updatedAt')):
+        _issue(issues, f'{path}.updatedAt', 'must be a UTC timestamp in YYYY-MM-DDTHH:MM:SSZ form for schema-v2 handoff compatibility')
 
 
 def _validate_itinerary_evidence(candidate, path, issues):
@@ -405,6 +415,7 @@ def _validate_stop_conditions(value, issues):
         _issue(issues, 'stoppingConditions', f'must be an array, got {_type_name(value)}')
         return []
     validated = []
+    seen_ids = set()
     for index, condition in enumerate(value):
         path = f'stoppingConditions[{index}]'
         if not isinstance(condition, dict):
@@ -416,6 +427,10 @@ def _validate_stop_conditions(value, issues):
             _issue(issues, f'{path}.kind', f'must be one of {sorted(STOP_KINDS)}')
         if not _nonblank_string(condition.get('id')):
             _issue(issues, f'{path}.id', 'must be nonblank text identifying the measured constraint')
+        elif condition['id'] in seen_ids:
+            _issue(issues, f'{path}.id', f'duplicate stopping constraint id {condition["id"]!r}')
+        else:
+            seen_ids.add(condition['id'])
         if type(condition.get('limit')) is not int or condition.get('limit', -1) < 0:
             _issue(issues, f'{path}.limit', 'must be a nonnegative integer explicitly supplied by measurement')
         expected_unit = 'bytes' if kind == 'maxApprovedIncrementalPayloadBytes' else 'routes'
@@ -1029,7 +1044,8 @@ def select_routes(document):
     ))
 
     decision_log = [log_by_id[route_id] for route_id in sorted(log_by_id)]
-    handoff_rows = [row['publishSchemaV2Approval'] for row in approved]
+    handoff_rows = [copy.deepcopy(row['publishSchemaV2Approval']) for row in approved]
+    hard_gate_reason_counts = dict(sorted(Counter(reason for _candidate, _decision, reason in gated).items()))
     report = {
         'schemaVersion': SELECTION_SCHEMA_VERSION,
         'engine': {
@@ -1049,6 +1065,9 @@ def select_routes(document):
         'counts': {
             'inputCandidates': len(candidates),
             'hardGatedBeforeRanking': len(gated),
+            'rejectedBeforeRanking': sum(1 for _candidate, decision, _reason in gated if decision == 'rejected'),
+            'deferredBeforeRanking': sum(1 for _candidate, decision, _reason in gated if decision == 'deferred'),
+            'hardGateReasons': hard_gate_reason_counts,
             'eligibleBeforeDedupe': len(eligible),
             'duplicateDeferred': len(duplicates),
             'distinctEligibleAfterDedupe': len(canonical),

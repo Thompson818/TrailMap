@@ -46,10 +46,10 @@ The protocol rejects `ultralight-no-terrain` messages or snapshots that enable t
 
 A real far-out Washington guided round is **not yet available** in this prototype:
 
-- The comparison host and region registry currently expose only Tahoe, Glacier, Santa Cruz, and Yosemite; the local pack server does not serve `data-pipeline/build/washington-ultralight` through `/pack/` or the restricted compare-pack slot. This prototype does not edit those server/catalog/pipeline surfaces.
+- The comparison host and region registry currently expose only Tahoe, Glacier, Santa Cruz, and Yosemite. The derived `data-pipeline/build/washington-ultralight/ab-no-terrain-v1/pack` artifact exists, and the local server can technically serve an arbitrary folder through `--pack` or the restricted compare-pack slot, but the app has no Washington region id, coverage footprint, artifact-name mapping, or guided mode. Using the Tahoe id with Washington bytes would mislabel the region and darken it as outside Tahoe coverage. This prototype does not edit those app/server/catalog/pipeline surfaces.
 - When those surfaces are integrated by their owner, the intended first round is the existing Washington pack center `[-120.8825, 47.273]` at z5.4 with pitch 0, followed by mountain/detail rounds. This prototype does not fake that round with another region.
 - The z5 orientation expressions are validated deterministically with a synthetic `washington-ultralight` style fixture, not presented as rendered Washington evidence.
-- The current Washington ultralight vector metadata has no `boundary` vector layer. State/protected-area lines therefore appear only when real boundary data exists (for example Tahoe's PAD-US layer); no state outline is fabricated from the rectangular coverage footprint.
+- The exact Census Washington polygon exists as a pipeline clipping/masking source, but the current Washington ultralight vector metadata has no `boundary` vector layer and the web server does not expose that pipeline file as a render source. State/protected-area lines therefore appear only when real renderable boundary data exists (for example Tahoe's PAD-US layer); no state outline is fabricated from the rectangular coverage footprint.
 - Hiding hillshade in the Lab is a visual/no-render test, not a pack-size or tile-download measurement. Contour availability still depends on each region's vector contour tiles, and this is not an iPhone implementation or native pixel baseline.
 
 Run the comparison and route-editor regressions with:

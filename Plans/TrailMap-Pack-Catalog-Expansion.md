@@ -11,7 +11,7 @@ policy; it does not declare any new pack or itinerary ready to publish.
 | Inputs | Pin sources and credits. OSM requires attribution and applicable ODbL obligations. | Record source version/date, hash, terms, redistribution status and derivation per artifact. A publicly viewable route is not evidence that its track may be redistributed. |
 | Itinerary | Use evidenced endpoints/anchors and graph geometry; validate reference distance, continuity, access and elevation; editorial approval before release. | Record dated closure, seasonal restriction, permit, land/access, and shuttle checks separately from popularity. Unknown or conflicting access means review, not automatic approval. Never imply live conditions offline. |
 | Route selection | Existing batch sizes are trial/editorial scope; schema v2 has no fixed route count. | Rank eligible, distinct outings using reproducible evidence. Stop at the end of approved worthwhile routes or a measured pack/QA limit, not a per-park quota. |
-| Format | Schema-1 map manifest; optional package-owned `routes.sqlite` schema v2; stable IDs and exactly one detail per published route. | **Gap:** the repo has consumers, fixtures, and a validator but no committed reproducible draft-to-approved schema-v2 producer or approval manifest. Add that producer before any route-bearing expansion; do not relabel v1 drafts. Keep user routes separate. |
+| Format | Schema-1 map manifest; optional package-owned `routes.sqlite` schema v2; stable IDs and exactly one detail per published route. | Use `data-pipeline/route_catalog/publish_schema_v2.py` only with explicit per-row approval input and exact dependency fingerprints. Never relabel v1 drafts, infer editorial metadata, or mix user routes into the production catalog. |
 | Compatibility | Exact map revision and declared graph/elevation dependencies; checksum/byte validation, atomic replacement. | Test new install, upgrade and rollback from the existing Tahoe revision. Revalidate previously included routes against new dependencies; don't carry forward old graph/DEM files because a visual map happens to load. |
 | Distribution | Exact ZIP inventory, immutable tagged HTTPS asset, verify anonymous bytes and digest before updating the catalog. | Measure compressed and installed bytes by component, plus download, install and cold offline load. For route-bearing packs, generate the repository-wide schema-v2 compressed routes index from the exact shipped SQLite, verify its compressed digest, upload it as an immutable asset, and update the catalog last. Washington's 400,000,000 byte limit remains Washington-specific; record limits for new Standard packs before release. |
 | Acceptance | Offline map/search/routing and included route verification on device. | Also test access gates, start/end and gap fixtures, route-list performance in dense regions, and attribution from the map. Never advertise routes merely because the draft generator exited successfully. |
@@ -108,3 +108,43 @@ Compare the assembled Tahoe loop leg by leg against current segment descriptions
 do not use a single approximate mileage as proof of completeness. Keep
 source/footprint preflight, local pack generation, and release verification
 as separate stages. No publication is implied by this plan.
+
+## Build architecture decision
+
+New small and medium standard packs should use the Glacier-style config-driven
+pipeline (`regions/<id>.json`, `build_region.py`, parameterized base vectors,
+graph/places, elevation, terrain, contours, and assembly), not the legacy
+Tahoe-hardcoded builders and not the Washington Ultralight profile. The missing
+generic piece is the final assembler now being implemented as
+`assemble_region_pack.py`; route catalogs are added only after the pack's
+coverage, graph, places, and elevation artifacts already validate.
+
+This Windows machine has no usable WSL virtualization or native tippecanoe.
+The expansion therefore requires the pure-Python vector tiling/contour path
+derived from the Washington pipeline, with parity tests on small synthetic
+regions. A missing native binary must be an explicit fallback with recorded
+limitations, not a silent change in feature dropping, simplification, zoom
+range, or layer semantics. Python build dependencies belong in an ignored
+virtual environment under `data-pipeline/build`, not global machine state.
+
+## Release sequence
+
+Start with Huddart as a local pilot. Use county material for access and
+alignment review only unless its redistribution terms are cleared. Use
+properly licensed production geometry, verify the public approaches, and
+publish only distinct, explicitly approved routes. If source review blocks
+Huddart release, advance Pinnacles without waiting; test its east and west
+entrances as separate driving gateways. Marin needs whole-county scope and
+multi-agency access/rights review. Banff needs a full-resolution legislative
+boundary, Canadian elevation provenance, and a scalable regional build.
+
+Tahoe runs separately. Keep the 5 km loop buffer, all of Desolation Wilderness,
+and verified gateway corridors. Reconcile the loop segment by segment and
+validate Nevada-side coverage before freezing the footprint. Inspection
+GeoJSON is not a release footprint.
+
+Release each verified pack independently. Keep the map catalog at schema v1
+so the installed app can discover it without an app update. Test new installs
+and explicit replacements against the existing public catalog. Verify the
+public asset anonymously before updating that catalog. Repository-wide route
+search can ship separately; an index is not required for map installation.

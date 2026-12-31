@@ -3,6 +3,7 @@ import json
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -24,7 +25,7 @@ class IncludedRoutesAPITest(unittest.TestCase):
         cls.port = sock.getsockname()[1]
         sock.close()
         cls.server = subprocess.Popen(
-            ['python3', str(ROOT / 'scripts/serve-tahoe-web.py'), '--port', str(cls.port), '--pack', str(pack)],
+            [sys.executable, str(ROOT / 'scripts/serve-tahoe-web.py'), '--port', str(cls.port), '--pack', str(pack)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 5
         while time.time() < deadline:
