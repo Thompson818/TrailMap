@@ -7,7 +7,7 @@ struct MapPackSourceSmoke {
         try checkLegacyPacks()
         try checkSyntheticPacks()
         try checkCatalog()
-        try checkRepositories()
+        try await checkRepositories()
         if CommandLine.arguments.count > 1 {
             try checkInstall(archive: URL(fileURLWithPath: CommandLine.arguments[1]))
         } else {
@@ -119,6 +119,8 @@ struct MapPackSourceSmoke {
         baseArtifact["maxZoom"] = 14
         var routesArtifact = artifact("includedRoutes", "routes.sqlite")
         routesArtifact["required"] = false
+        var terrainArtifact = artifact("terrain", "dem.pmtiles")
+        terrainArtifact["tileSize"] = 512
         let manifestObject: [String: Any] = [
             "schemaVersion": 1,
             "regionID": "qa-synthetic-pack",
@@ -128,7 +130,7 @@ struct MapPackSourceSmoke {
             "rendering": ["tileSchema": "hydro-v1", "relief": "extreme", "attribution": "QA attribution"],
             "artifacts": [
                 artifact("map", "overview.pdf"),
-                artifact("terrain", "dem.pmtiles"),
+                terrainArtifact,
                 artifact("contours", "lines.pmtiles"),
                 routesArtifact,
                 baseArtifact
@@ -144,6 +146,7 @@ struct MapPackSourceSmoke {
         require(source.pmtilesURL?.lastPathComponent == "renamed-base.pmtiles", "synthetic prefers pmtiles over PDF")
         require(source.pdfURL?.lastPathComponent == "overview.pdf", "synthetic keeps declared PDF")
         require(source.terrainURL?.lastPathComponent == "dem.pmtiles", "synthetic terrain role")
+        require(source.terrainTileSize == 512, "synthetic terrain tile size")
         require(source.contoursURL?.lastPathComponent == "lines.pmtiles", "synthetic contours role")
         require(source.routesCatalogURL?.lastPathComponent == "routes.sqlite", "synthetic routes role")
         require(source.cartographyURL == nil, "synthetic missing optional cartography")
@@ -168,6 +171,25 @@ struct MapPackSourceSmoke {
         try unsupportedData.write(to: unsupported.appendingPathComponent("manifest.json"))
         let unsupportedManifest = try JSONDecoder().decode(RegionPackManifest.self, from: unsupportedData)
         require(unsupportedManifest.mapSource(in: unsupported) == nil, "unsupported tile schema rejected")
+
+        let invalidTerrain = root.appendingPathComponent("invalid-terrain", isDirectory: true)
+        try fileManager.createDirectory(at: invalidTerrain, withIntermediateDirectories: true)
+        try write("base.pmtiles", "synthetic", in: invalidTerrain)
+        try write("dem.pmtiles", "synthetic", in: invalidTerrain)
+        var invalidTerrainArtifact = artifact("terrain", "dem.pmtiles")
+        invalidTerrainArtifact["tileSize"] = 384
+        let invalidTerrainObject: [String: Any] = [
+            "schemaVersion": 1,
+            "regionID": "qa-invalid-terrain-tile-size",
+            "revision": "r1",
+            "name": "QA Invalid Terrain",
+            "coverage": ["west": -120.0, "south": 38.0, "east": -119.0, "north": 39.0],
+            "artifacts": [artifact("baseTiles", "base.pmtiles"), invalidTerrainArtifact]
+        ]
+        let invalidTerrainData = try JSONSerialization.data(withJSONObject: invalidTerrainObject, options: [.sortedKeys])
+        try invalidTerrainData.write(to: invalidTerrain.appendingPathComponent("manifest.json"))
+        let invalidTerrainManifest = try JSONDecoder().decode(RegionPackManifest.self, from: invalidTerrainData)
+        require(invalidTerrainManifest.mapSource(in: invalidTerrain) == nil, "unsupported terrain tile size rejected")
 
         for (regionID, relief) in [("glacier-national-park", "soft"), ("yosemite-national-park", "high-detail")] {
             let legacy = root.appendingPathComponent("legacy-\(regionID)", isDirectory: true)
@@ -255,6 +277,8 @@ struct MapPackSourceSmoke {
         expectCatalogRejection([catalogPackJSON()], schemaVersion: 2, "unsupported catalog schema rejected")
         require(OnlinePackCatalogSource.catalogURL == nil,
                 "smoke binary has no bundled catalog URL")
+        require(OnlinePackCatalogSource.officialRepositories.isEmpty,
+                "smoke binary has no bundled official repositories")
 
         // installState: absent, exact, explicit replacement, conflict.
         let statePack = OnlineRegionPack(regionID: "qa-state-pack", name: "State", revision: "r2",
@@ -272,7 +296,68 @@ struct MapPackSourceSmoke {
     private static let fileManager = FileManager.default
 
     @MainActor
-    private static func checkRepositories() throws {
+    private final class RepositoryCatalogRecorder {
+        var completionOrder: [String] = []
+        var failedRepositories: [String] = []
+        var successfulRepositories: [String] = []
+
+        func record(_ repository: MapRepository, _ result: MapRepositoryCatalogAggregator.CatalogResult) {
+            completionOrder.append(repository.id)
+            switch result {
+            case .success:
+                successfulRepositories.append(repository.id)
+            case .failure:
+                failedRepositories.append(repository.id)
+            }
+        }
+    }
+
+    @MainActor
+    private static func checkRepositories() async throws {
+        let regionCatalog = "https://raw.githubusercontent.com/Thompson818/trailmap-region-packs/main/catalog.json"
+        let thruHikeCatalog = "https://raw.githubusercontent.com/Thompson818/trailmap-thruhike-packs/main/catalog.json"
+        let ultralightCatalog = "https://raw.githubusercontent.com/Thompson818/trailmap-ultralight-packs/main/catalog.json"
+        let versionedEntries: [Any] = [
+            ["name": "TrailMap Official", "catalogURL": regionCatalog],
+            ["name": "TrailMap Thru-Hike", "catalogURL": thruHikeCatalog],
+            ["name": "TrailMap Ultralight", "catalogURL": ultralightCatalog],
+            ["name": "Duplicate Thru-Hike",
+             "catalogURL": "HTTPS://RAW.GITHUBUSERCONTENT.COM:443/Thompson818/trailmap-thruhike-packs/main/catalog.json"],
+            ["name": "Plain HTTP", "catalogURL": "http://example.com/catalog.json"],
+            ["catalogURL": "https://example.com/missing-name.json"],
+            "not a repository dictionary"
+        ]
+        let definitions = OnlinePackCatalogSource.repositoryDefinitions(
+            repositoriesValue: versionedEntries,
+            versionValue: OnlinePackCatalogSource.supportedRepositoriesVersion,
+            legacyCatalogURLValue: "https://example.com/legacy.json")
+        require(definitions.count == 5, "versioned repository parser dropped malformed entries but preserved invalid URL candidates")
+        let configured = OnlinePackCatalogSource.makeOfficialRepositories(from: definitions)
+        require(configured.map(\.name) == ["TrailMap Official", "TrailMap Thru-Hike", "TrailMap Ultralight"],
+                "versioned built-in repository names and order")
+        require(configured.map(\.id) == [regionCatalog, thruHikeCatalog, ultralightCatalog],
+                "versioned built-in repository URLs, normalization, and first-wins dedupe")
+        require(configured.allSatisfy(\.isOfficial), "versioned built-ins are marked official")
+
+        let legacyDefinitions = OnlinePackCatalogSource.repositoryDefinitions(
+            repositoriesValue: versionedEntries, versionValue: 2,
+            legacyCatalogURLValue: "HTTPS://EXAMPLE.COM:443/Legacy.json")
+        let legacyRepositories = OnlinePackCatalogSource.makeOfficialRepositories(from: legacyDefinitions)
+        require(legacyRepositories.count == 1 &&
+                legacyRepositories[0].name == OnlinePackCatalogSource.defaultOfficialRepositoryName &&
+                legacyRepositories[0].id == "https://example.com/Legacy.json",
+                "unsupported repository array version falls back to normalized legacy single key")
+        let malformedArrayDefinitions = OnlinePackCatalogSource.repositoryDefinitions(
+            repositoriesValue: "not an array", versionValue: OnlinePackCatalogSource.supportedRepositoriesVersion,
+            legacyCatalogURLValue: "https://example.com/malformed-array-legacy.json")
+        require(malformedArrayDefinitions.count == 1 &&
+                malformedArrayDefinitions[0].catalogURL == "https://example.com/malformed-array-legacy.json",
+                "malformed repository array falls back to legacy single key")
+        require(OnlinePackCatalogSource.repositoryDefinitions(
+            repositoriesValue: [Any](), versionValue: OnlinePackCatalogSource.supportedRepositoriesVersion,
+            legacyCatalogURLValue: "https://example.com/ignored-legacy.json").isEmpty,
+                "empty versioned repository array is authoritative")
+
         let suite = "TrailMap.MapPackSourceSmoke.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -305,9 +390,101 @@ struct MapPackSourceSmoke {
         require(MapRepositoryPreferences(defaults: defaults, officialURL: officialURL).repositories == [official],
                 "custom removal persisted")
 
+        let multiSuite = "TrailMap.MapPackSourceSmoke.Multi.\(UUID().uuidString)"
+        let multiDefaults = UserDefaults(suiteName: multiSuite)!
+        defer { multiDefaults.removePersistentDomain(forName: multiSuite) }
+        let regionOfficial = try MapRepository(name: "TrailMap Official",
+                                               url: "HTTPS://EXAMPLE.COM:443/official.json",
+                                               isOfficial: true)
+        let thruHikeOfficial = try MapRepository(name: "TrailMap Thru-Hike",
+                                                 url: "https://example.com/thruhike.json",
+                                                 isOfficial: true)
+        let duplicateThruHike = try MapRepository(name: "Duplicate Thru-Hike",
+                                                  url: "HTTPS://EXAMPLE.COM:443/thruhike.json",
+                                                  isOfficial: true)
+        let ultralightOfficial = try MapRepository(name: "TrailMap Ultralight",
+                                                   url: "https://example.com/ultralight.json",
+                                                   isOfficial: true)
+        let multiPreferences = MapRepositoryPreferences(
+            defaults: multiDefaults,
+            officialRepositories: [regionOfficial, thruHikeOfficial, duplicateThruHike, ultralightOfficial])
+        require(multiPreferences.officials == [regionOfficial, thruHikeOfficial, ultralightOfficial],
+                "multiple built-ins preserve configured order and drop normalized duplicates")
+        require(multiPreferences.official == regionOfficial,
+                "first built-in remains the backwards-compatible default official repository")
+        try multiPreferences.add(name: "Multi Custom", url: "https://example.com/multi-custom.json")
+        let multiCustom = multiPreferences.custom[0]
+        require(multiPreferences.repositories == [regionOfficial, thruHikeOfficial, ultralightOfficial, multiCustom],
+                "repository aggregation orders all built-ins before custom repositories")
+        guard let persistedCustomData = multiDefaults.data(forKey: "TrailMapCustomMapRepositories") else {
+            fail("missing custom repository defaults payload")
+        }
+        let persistedCustom = try JSONDecoder().decode([MapRepository].self, from: persistedCustomData)
+        require(persistedCustom == [multiCustom] && persistedCustom.allSatisfy { !$0.isOfficial },
+                "only custom repositories are persisted; built-ins are not written as custom rows")
+        for duplicate in ["HTTPS://EXAMPLE.COM:443/official.json",
+                          "https://example.com:443/thruhike.json",
+                          "https://example.com/ultralight.json"] {
+            do {
+                try multiPreferences.add(name: "Duplicate built-in", url: duplicate)
+                fail("duplicate built-in repository URL accepted: \(duplicate)")
+            } catch MapRepositoryError.duplicate {}
+        }
+        for builtIn in multiPreferences.officials {
+            multiPreferences.remove(builtIn)
+        }
+        require(multiPreferences.officials == [regionOfficial, thruHikeOfficial, ultralightOfficial],
+                "no built-in repository can be removed")
+        let multiReopened = MapRepositoryPreferences(
+            defaults: multiDefaults,
+            officialRepositories: [regionOfficial, thruHikeOfficial, duplicateThruHike, ultralightOfficial])
+        require(multiReopened.repositories == multiPreferences.repositories,
+                "multiple built-in ordering and custom persistence survive reopening")
+
+        let persistedOfficial = try MapRepository(name: "Persisted Official",
+                                                  url: "https://example.com/persisted-official.json",
+                                                  isOfficial: true)
+        let disguisedBuiltIn = try MapRepository(name: "Disguised built-in", url: thruHikeOfficial.id)
+        let laterCustom = try MapRepository(name: "Later Custom", url: "https://example.com/later-custom.json")
+        multiDefaults.set(try JSONEncoder().encode([persistedOfficial, disguisedBuiltIn, laterCustom]),
+                          forKey: "TrailMapCustomMapRepositories")
+        let filtered = MapRepositoryPreferences(
+            defaults: multiDefaults,
+            officialRepositories: [regionOfficial, thruHikeOfficial, ultralightOfficial])
+        require(filtered.custom == [laterCustom],
+                "persistence filters official-marked rows and custom rows duplicating a built-in URL")
+
         let pack = OnlineRegionPack(regionID: "qa-pack", name: "State", revision: "r2",
                                     replaces: ["r1"], bytes: 22, sha256: String(repeating: "b", count: 64),
                                     downloadURL: URL(string: "https://example.com/state.trailmappack")!)
+
+        // Aggregated loading publishes independent per-repository results. The
+        // deliberately slow success must not prevent either the fast success or
+        // the missing-future-catalog failure from being published first.
+        let slowRepository = try MapRepository(name: "Slow", url: "https://slow.example.com/catalog.json")
+        let missingRepository = try MapRepository(name: "Missing future", url: "https://missing.example.com/catalog.json")
+        let fastRepository = try MapRepository(name: "Fast", url: "https://fast.example.com/catalog.json")
+        let loadedCatalog = OnlineRegionPackCatalog(schemaVersion: 1, packs: [pack])
+        let recorder = RepositoryCatalogRecorder()
+        await MapRepositoryCatalogAggregator.load(
+            repositories: [slowRepository, missingRepository, fastRepository],
+            fetch: { url in
+                if url.host == "missing.example.com" { throw OnlinePackCatalogError.unavailable }
+                if url.host == "slow.example.com" { try await Task.sleep(nanoseconds: 100_000_000) }
+                return loadedCatalog
+            },
+            update: { repository, result in
+                recorder.record(repository, result)
+            }
+        )
+        require(recorder.completionOrder.count == 3, "aggregated catalog load did not publish every repository result")
+        require(recorder.completionOrder.first != slowRepository.id,
+                "slow first repository serialized independent catalog results")
+        require(recorder.failedRepositories == [missingRepository.id],
+                "missing future catalog failed as its own unavailable repository")
+        require(Set(recorder.successfulRepositories) == Set([slowRepository.id, fastRepository.id]),
+                "one repository failure prevented successful catalogs from loading")
+
         let other = try MapRepository(name: "Other", url: "https://example.com/other.json")
         require(pack.installState(effectiveRevision: nil, catalogSourceID: nil, repository: custom) == .download,
                 "custom can install new regions")

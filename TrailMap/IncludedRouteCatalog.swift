@@ -44,7 +44,7 @@ enum IncludedRouteCatalogLoader {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let stamp = "\(attributes?[.size] as? Int ?? 0)-\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
-        let key = url.standardizedFileURL.path + "|" + regionID + "|" + stamp
+        let key = url.standardizedFileURL.path + "|" + regionID + "|" + (revision ?? "") + "|" + stamp
         if let cached = cache[key], case .success(let catalog) = cached { return catalog }
         do {
             let catalog = try load(regionID: regionID, revision: revision, url: url)
@@ -61,34 +61,37 @@ enum IncludedRouteCatalogLoader {
     /// Decode geometry-only route shells for exploration. Profile and warning
     /// payloads remain part of the committed-route detail path so browsing a
     /// catalog does not pay elevation decode cost.
-    static func geometryRoutes(for summaries: [IncludedRouteSummary]) -> [String: TrailRoute] {
+    static func geometryRoutes(for summaries: [IncludedRouteSummary], isCancelled: () -> Bool = { false }) -> [String: TrailRoute] {
         var output: [String: TrailRoute] = [:]
+        guard !isCancelled() else { return [:] }
         for group in Dictionary(grouping: summaries, by: { $0.databaseURL.standardizedFileURL.path }).values {
+            if isCancelled() { return [:] }
             guard let url = group.first?.databaseURL, let db = try? open(url) else { continue }
-            var statement: OpaquePointer?
-            let sql = "SELECT route_id,geometry_encoding,geometry_blob FROM route_details"
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                sqlite3_close(db)
-                continue
-            }
             let wanted = Dictionary(uniqueKeysWithValues: group.map { ($0.routeID, $0) })
             var geometries: [String: [[Double]]] = [:]
-            while sqlite3_step(statement) == SQLITE_ROW {
-                guard let rawID = sqlite3_column_text(statement, 0) else { continue }
-                let routeID = String(cString: rawID)
-                guard wanted[routeID] != nil else { continue }
-                func blob(_ index: Int32) -> Data {
-                    guard let raw = sqlite3_column_blob(statement, index) else { return Data() }
-                    return Data(bytes: raw, count: Int(sqlite3_column_bytes(statement, index)))
+            do {
+                defer { sqlite3_close(db) }
+                var statement: OpaquePointer?
+                let sql = "SELECT route_id,geometry_encoding,geometry_blob FROM route_details"
+                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { continue }
+                defer { sqlite3_finalize(statement) }
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    if isCancelled() { return [:] }
+                    guard let rawID = sqlite3_column_text(statement, 0) else { continue }
+                    let routeID = String(cString: rawID)
+                    guard wanted[routeID] != nil else { continue }
+                    func blob(_ index: Int32) -> Data {
+                        guard let raw = sqlite3_column_blob(statement, index) else { return Data() }
+                        return Data(bytes: raw, count: Int(sqlite3_column_bytes(statement, index)))
+                    }
+                    let encoding = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? ""
+                    guard let data = try? decodedJSONData(encoding: encoding, blob: blob(2)),
+                          let geometry = try? JSONDecoder().decode([[Double]].self, from: data),
+                          geometry.count > 1 else { continue }
+                    geometries[routeID] = geometry
                 }
-                let encoding = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? ""
-                guard let data = try? decodedJSONData(encoding: encoding, blob: blob(2)),
-                      let geometry = try? JSONDecoder().decode([[Double]].self, from: data),
-                      geometry.count > 1 else { continue }
-                geometries[routeID] = geometry
             }
-            sqlite3_finalize(statement)
-            sqlite3_close(db)
+            if isCancelled() { return [:] }
             for (routeID, geometry) in geometries {
                 guard let summary = wanted[routeID] else { continue }
                 let endpoints = [geometry.first, geometry.last].compactMap { $0 }.enumerated().map { index, coordinates in

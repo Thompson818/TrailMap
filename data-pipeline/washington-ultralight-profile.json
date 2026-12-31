@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "id": "washington-ultralight",
+  "packKind": "ultralight",
+  "purpose": "Feature simplification, zoom, and byte-budget profile for the Washington ultralight offline map pilot. This file is data-only so the budget can be tuned without editing the builder.",
+  "coverage": {
+    "bounds": [-124.848975, 45.54354, -116.91607, 49.00244],
+    "boundsOrder": "west,south,east,north",
+    "boundary": "boundary-sources/washington-ultralight-state-census-2026.geojson",
+    "boundaryType": "US Census TIGERweb January 2026 state polygon, WGS84 GeoJSON",
+    "note": "The rectangle is only the acquisition/framing envelope. The exact polygon is the usable footprint and the extraction/mask input."
+  },
+  "zooms": {
+    "base": {
+      "min": 5,
+      "max": 13,
+      "overzoomNote": "Clients may overzoom z13 vector tiles; no z14+ tiles are generated in the first ultralight pilot."
+    },
+    "terrain": {
+      "min": 0,
+      "detailMinZoom": 8,
+      "max": 11,
+      "tileSize": 512,
+      "encoding": "terrarium-lossless-webp",
+      "overzoomNote": "Extract the complete z0-z11 subpyramid because partial-minzoom PMTiles extracts are much less efficient; detailed state coverage effectively begins at z8. Mapterhorn z11 512px tiles are roughly comparable in ground sampling to z12 256px tiles; overzoom above z11."
+    },
+    "contours": {
+      "min": 11,
+      "max": 13,
+      "minorMinzoom": 13,
+      "indexMinzoom": 11,
+      "intervalMeters": 50,
+      "indexIntervalMeters": 250
+    }
+  },
+  "tileBudgets": {
+    "baseMaximumTileBytes": 300000,
+    "contourMaximumTileBytes": 250000,
+    "baseSimplification": 2.0,
+    "contourSimplification": 2.0,
+    "rationale": "Standard regional builders use 500000-byte tile limits. Ultralight lowers the ceiling and relies on per-feature minzooms so dense urban tiles do not force retention of minor detail."
+  },
+  "artifactBudgetsMB": {
+    "base": 130,
+    "terrain": 170,
+    "contours": 55,
+    "places": 15,
+    "coverageManifestIcon": 3,
+    "targetTotal": 330,
+    "hardCeilingTotal": 380,
+    "estimateBasis": "California ultralight has a separate 400 MB product ceiling. Washington is smaller, so this pilot targets about 330 MB with 50 MB headroom; terrain is the dominant artifact. Measured artifacts replace these planning budgets after the first build."
+  },
+  "terrainSizeModel": {
+    "assumedBytesPerTile": {
+      "z0": 121656,
+      "z1": 100100,
+      "z2": 104504,
+      "z3": 216028,
+      "z4": 194712,
+      "z5": 192712,
+      "z6": 225142,
+      "z7": 215542,
+      "z8": 195096,
+      "z9": 155111,
+      "z10": 118888,
+      "z11": 86849
+    },
+    "sampleNote": "Values are current Mapterhorn planet.pmtiles Washington mean tile payload bytes measured from remote PMTiles directory metadata (1,604 exact state-intersecting z0-z11 tiles, 159,950,916 unique payload bytes after run-length deduplication, zero missing tiles). This is not a bulk tile download; final output also has small archive metadata/directory overhead and can change when Mapterhorn republishes."
+  },
+  "layers": {
+    "transportation": {
+      "keepHighways": [
+        "path", "footway", "bridleway", "track", "steps", "cycleway", "pedestrian",
+        "service", "residential", "unclassified", "living_street", "tertiary", "secondary", "primary", "trunk", "motorway", "road",
+        "tertiary_link", "secondary_link", "primary_link", "trunk_link", "motorway_link"
+      ],
+      "dropWhen": [
+        "footway is sidewalk, crossing, access_aisle, or traffic_island",
+        "service is parking_aisle or driveway and the way is unnamed",
+        "access/foot is private or no unless a foot=yes/designated/permissive override exists",
+        "construction is present"
+      ],
+      "keepProperties": ["highway", "name", "ref", "surface", "sac_scale", "trail_visibility", "access", "foot", "bridge", "tunnel"],
+      "minzoomRules": {
+        "motorwayOrTrunk": 5,
+        "primary": 6,
+        "secondary": 8,
+        "tertiary": 9,
+        "linkRoad": "base road zoom plus two, capped at z12",
+        "namedTrail": 10,
+        "residentialOrUnclassifiedOrTrackOrUnnamedTrail": 11,
+        "serviceOrPedestrianOrSteps": 12
+      }
+    },
+    "water": {
+      "keepWaterways": ["river", "stream", "canal"],
+      "dropWaterways": ["ditch", "drain"],
+      "keepAreas": ["natural=water/bay/strait", "waterway=riverbank/dock/basin", "water=lake/reservoir/river/canal/pond/basin/lagoon/bay/oxbow/sea/ocean/strait/sound/channel/inlet"],
+      "keepProperties": ["waterway", "natural", "water", "name", "intermittent", "salt"],
+      "minzoomRules": {
+        "river": 7,
+        "canal": 9,
+        "perennialStream": 11,
+        "intermittentStream": 12,
+        "largeWaterPolygonOver0.01SquareDegrees": 5,
+        "mediumWaterPolygonOver0.001SquareDegrees": 7,
+        "smallWaterPolygonOver0.0002SquareDegrees": 9,
+        "tinyWaterPolygonOver0.00002SquareDegrees": 11,
+        "smallerNamedWaterPolygon": 12,
+        "smallerUnnamedWaterPolygon": "drop"
+      }
+    },
+    "landcover": {
+      "keep": ["natural=wood", "landuse=forest", "natural=glacier", "natural=bare_rock", "natural=wetland", "natural=scree", "natural=talus"],
+      "drop": ["scrub/grassland/heath/moor/beach/sand and most urban or agricultural landuse in the first pilot"],
+      "keepProperties": ["natural", "landuse", "name"],
+      "minzoomRules": {
+        "glacier": 8,
+        "largeForest": 9,
+        "otherRetainedLandcover": 11
+      }
+    },
+    "place": {
+      "keepPoiClasses": [
+        "peak", "trailhead", "campsite", "lodge", "shelter", "visitor_center", "ranger_station",
+        "toilets", "drinking_water", "parking", "outdoor_shop", "viewpoint", "picnic_site",
+        "spring", "waterfall", "taco_bell"
+      ],
+      "keepSettlements": ["city", "town", "village", "hamlet", "locality"],
+      "volcanoRule": "natural=volcano is classified as peak because Cascade volcanic high points are often not tagged natural=peak.",
+      "tacoBellRule": "amenity fast_food/restaurant/food_court with brand or name Taco Bell, or brand:wikidata=Q752941, is classified as poi_class=taco_bell.",
+      "keepProperties": ["name", "kind", "poi_class", "ele", "place", "amenity", "tourism", "brand", "brand:wikidata", "cuisine"],
+      "minzoomRules": {
+        "city": 5,
+        "town": 7,
+        "villageOrHamlet": 9,
+        "peak": 10,
+        "trailheadOrCampsite": 11,
+        "parkingViewpointWaterfallOrTacoBell": 12,
+        "otherFacilities": 13
+      }
+    },
+    "omitted": [
+      "routing graph and route catalog (ultralight packKind does not support route creation/loading)",
+      "elevation.sqlite sidecar (the terrain PMTiles is the single elevation artifact)",
+      "buildings, addresses, transit, shops other than outdoor/Taco Bell exceptions, street furniture, offices, lanes, turn restrictions, and multilingual name variants"
+    ]
+  },
+  "search": {
+    "artifact": "places.sqlite",
+    "compatibility": "First five columns remain the existing schema: id, name, normalized, lon, lat. Optional kind/alias metadata is stored in side tables so current clients can read the database unchanged.",
+    "dedupe": "Ordinary point POIs dedupe by normalized name plus approximately 100 m coordinate quantization; linear trails/streams dedupe by normalized name and kind; Taco Bell uses approximately 10 m coordinate quantization so distinct nearby branches are preserved as separate rows.",
+    "include": ["settlement names", "trail and road names", "rivers/streams/water bodies", "peaks including volcanos", "hiking/service POIs", "every Taco Bell branch extracted from OSM"]
+  }
+}

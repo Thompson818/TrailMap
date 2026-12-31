@@ -10,6 +10,11 @@ const manifest = JSON.parse(fs.readFileSync(path.join(pack, 'manifest.json')));
 const catalog = JSON.parse(fs.readFileSync(path.join(pack, 'catalog.json')));
 const coverage = JSON.parse(fs.readFileSync(path.join(pack, 'coverage.json')));
 const swift = fs.readFileSync(path.join(root, 'TrailMap/TileMapSurface.swift'), 'utf8');
+const iosApp = fs.readFileSync(path.join(root, 'TrailMap/TrailMapApp.swift'), 'utf8');
+const librarySwift = fs.readFileSync(path.join(root, 'TrailMap/Library.swift'), 'utf8');
+const offlinePacksSwift = fs.readFileSync(path.join(root, 'TrailMap/OfflinePacks.swift'), 'utf8');
+const infoPlist = fs.readFileSync(path.join(root, 'TrailMap/Info.plist'), 'utf8');
+const routeBundleSwift = fs.readFileSync(path.join(root, 'TrailMap/RouteBundle.swift'), 'utf8');
 const navigationSwift = fs.readFileSync(path.join(root, 'TrailMap/NavigationTerrainView.swift'), 'utf8');
 const navigationTerrainJS = fs.readFileSync(path.join(root, 'TrailMap/navigation-terrain.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'web/app.js'), 'utf8');
@@ -43,6 +48,66 @@ test('optional contour PMTiles agrees with pack manifest and catalog', () => {
   assert.deepEqual(manifestCoverage, coverage.bounds);
   assert.deepEqual(catalog.regions[0].bounds, coverage.bounds);
   assert.ok(coverage.components.includes('contours'));
+});
+
+test('multiple built-in map pack repositories are versioned, ordered, and backwards compatible', () => {
+  const expected = [
+    ['TrailMap Official', 'https://raw.githubusercontent.com/Thompson818/trailmap-region-packs/main/catalog.json'],
+    ['TrailMap Thru-Hike', 'https://raw.githubusercontent.com/Thompson818/trailmap-thruhike-packs/main/catalog.json'],
+    ['TrailMap Ultralight', 'https://raw.githubusercontent.com/Thompson818/trailmap-ultralight-packs/main/catalog.json']
+  ];
+  assert.match(infoPlist, /<key>TrailMapPackCatalogRepositoriesVersion<\/key>\s*<integer>1<\/integer>/,
+    'Info.plist declares version 1 of the multi-repository array');
+  const array = infoPlist.match(/<key>TrailMapPackCatalogRepositories<\/key>\s*<array>([\s\S]*?)<\/array>/);
+  assert.ok(array, 'Info.plist declares the ordered repository array');
+  const entries = [...array[1].matchAll(
+    /<key>name<\/key>\s*<string>([^<]+)<\/string>\s*<key>catalogURL<\/key>\s*<string>([^<]+)<\/string>/g
+  )].map(match => [match[1], match[2]]);
+  assert.deepEqual(entries, expected, 'built-in repository names and catalog URLs keep shipping priority order');
+  const legacy = infoPlist.match(/<key>TrailMapPackCatalogURL<\/key>\s*<string>([^<]+)<\/string>/);
+  assert.ok(legacy, 'legacy single-catalog key remains present');
+  assert.equal(legacy[1], expected[0][1], 'legacy single-catalog key remains the first/default official catalog');
+
+  for (const snippet of [
+    'repositoriesInfoDictionaryKey = "TrailMapPackCatalogRepositories"',
+    'repositoriesVersionInfoDictionaryKey = "TrailMapPackCatalogRepositoriesVersion"',
+    'integerValue(versionValue) == supportedRepositoriesVersion',
+    'legacyCatalogURLValue: Bundle.main.object(forInfoDictionaryKey: infoDictionaryKey)',
+    'seen.insert(repository.id).inserted',
+    'var repositories: [MapRepository] { officials + custom }',
+    'guard !record.isOfficial',
+    '!officials.contains(where: { $0.id == repository.id })',
+    'JSONEncoder().encode(custom)'
+  ]) assert.ok(offlinePacksSwift.includes(snippet), `multi-repository implementation includes ${snippet}`);
+});
+
+test('online catalog UI loads repositories independently and reports per-source failures', () => {
+  for (const snippet of [
+    'await withTaskGroup(of: Completion.self)',
+    'result = .failure(error)',
+    'for await completion in group',
+    'await update(completion.repository, completion.result)',
+    'catalogResults[repository.id] = result',
+    'catalogRows(for: repository)',
+    'ForEach(preferences.repositories) { repository in',
+    'One section per source keeps a missing future catalog visibly'
+  ]) assert.ok(offlinePacksSwift.includes(snippet), `independent catalog loading includes ${snippet}`);
+  assert.ok(!offlinePacksSwift.includes('selectedRepositoryID'),
+    'the offline installer no longer serializes catalog discovery behind one selected repository');
+});
+
+test('installed pack refresh owns built-in registry rebuild ordering', () => {
+  const refresh = extractSwiftFunction(offlinePacksSwift, 'func refreshRegisteredSources()');
+  assert.ok(refresh, 'refreshRegisteredSources source exists');
+  assert.ok(refresh.includes('rebuildRegisteredSourcesFromCurrentState()'),
+    'public refresh centralizes the complete registry rebuild');
+  const rebuild = extractSwiftFunction(offlinePacksSwift, 'private func rebuildRegisteredSourcesFromCurrentState()');
+  assert.ok(rebuild, 'registry rebuild source exists');
+  assert.ok(rebuild.indexOf('RegionMapRegistry.registerBuiltIns()') >= 0 &&
+    rebuild.indexOf('RegionMapRegistry.registerBuiltIns()') < rebuild.indexOf('for pack in packs'),
+    'built-in discovery is always followed by installed pack re-registration');
+  assert.ok(!iosApp.includes('RegionMapRegistry.registerBuiltIns()'),
+    'app call sites cannot re-register built-ins without the owned installed-pack follow-up');
 });
 
 test('iOS renders local names and distinct index and minor contours', () => {
@@ -115,7 +180,7 @@ test('iOS elevation units seed the style and update only the three text expressi
     'the shared native elevation expression owns the display-unit suffix');
   assert.match(swift, /static func json\([\s\S]*?elevationUnit: DisplayElevationUnit = \.feet/,
     'style construction accepts the independent elevation unit');
-  assert.match(swift, /TileMapStyle\.json\([\s\S]*?elevationUnit: elevationUnit\),\s*pitchPolicy: pitchPolicy, elevationUnit: elevationUnit\)/,
+  assert.match(swift, /TileMapStyle\.json\([\s\S]*?elevationUnit: elevationUnit[\s\S]{0,160}\),\s*pitchPolicy: pitchPolicy, elevationUnit: elevationUnit\)/,
     'the initial native style and view are seeded with the same unit');
   assert.match(swift, /if view\.elevationUnit != elevationUnit \{ view\.elevationUnit = elevationUnit \}/,
     'coordinator updates diff the elevation unit like the pitch policy');
@@ -134,6 +199,33 @@ test('iOS elevation units seed the style and update only the three text expressi
     'runtime updates cannot reload the style, refetch tiles, or reset the camera');
   assert.match(swift, /applyElevationUnit\(\)\s*\n\s*applyOverlay\(\)/,
     'freshly loaded styles receive the current unit before overlays');
+});
+
+test('iOS native fallback identity invalidates the renderer for same-region pack replacement', () => {
+  const identity = swift.match(/static func identity\(for source: RegionMapSource\) -> String \{[\s\S]*?\n    \}/);
+  assert.ok(identity, 'TileMapSurface exposes a pack-renderer identity');
+  for (const token of ['source.regionID', 'source.revision', 'source.pmtilesURL', 'source.terrainURL',
+                       'source.contoursURL', 'source.cartographyURL']) {
+    assert.ok(identity[0].includes(token), `native fallback identity includes ${token}`);
+  }
+  assert.ok(iosApp.includes('.id(TileMapSurface.identity(for: source))'),
+    'ActiveMap keys the native fallback by that pack identity');
+});
+
+test('iOS route editor suppresses no-op undo entries', () => {
+  assert.ok(iosApp.includes('if matches.contains(where: { $0.coordinates != coordinate }) { rememberEdit() }'),
+    'move-point-to-center records history only when a coordinate changes');
+  assert.ok(iosApp.includes('if draftPins[index].coordinates != coordinate { rememberEdit() }'),
+    'move-pin-to-center records history only when a coordinate changes');
+  assert.ok(iosApp.includes('parsedCoordinate(latitude: currentFields.lat, longitude: currentFields.lon) == coordinate'),
+    'point editor compares parsed coordinates rather than text');
+});
+
+test('custom route packages reserve the included-route ID namespace', () => {
+  assert.ok(librarySwift.includes('!package.route.id.hasPrefix("included:")'),
+    'v1 route package validation rejects the reserved included: prefix');
+  assert.ok(routeBundleSwift.includes('!route.id.hasPrefix("included:")'),
+    'v2 route bundle validation rejects the reserved included: prefix');
 });
 
 test('web displays separate index and minor contour ramps from the optional tile source', () => {
@@ -172,6 +264,23 @@ test('web displays separate index and minor contour ramps from the optional tile
   assert.match(app, /fonts\/\{fontstack\}\/\{range\}\.pbf/);
   assert.match(html, /id="labels-layer-toggle"/);
   assert.match(html, /id="contours-layer-toggle"/);
+});
+
+test('web hydro water rendering does not coerce missing ranks into universal low-zoom fill', () => {
+  const source = fs.readFileSync(path.join(root, 'web/src/services/cartography.js'), 'utf8');
+  const layers = JSON.parse(vm.runInNewContext(`${source}
+    JSON.stringify(TrailMapCartography.layers('glacier'))`));
+  const major = layers.find(layer => layer.id === 'water-fill');
+  const detail = layers.find(layer => layer.id === 'water-fill-detail');
+  assert.ok(major && detail, 'hydro style emits major and detail water fills');
+  assert.ok(!layers.some(layer => layer.id === 'water-fill-medium' || layer.id === 'water-fill-tiny'),
+    'hydro style does not emit Tahoe rank-band fills');
+  const serialized = JSON.stringify(major.filter);
+  for (const token of ['strait', 'sound', 'bay', 'natural', 'NHD:FCode']) {
+    assert.ok(serialized.includes(token), `major hydro water filter recognizes ${token}`);
+  }
+  assert.equal(major.minzoom, 5.7);
+  assert.equal(detail.minzoom, 8.7);
 });
 
 test('small open font glyph bundle is included identically in web and iOS', () => {
@@ -237,7 +346,8 @@ test('iOS Glacier registry connects packaged terrain and contour archives to ren
 });
 
 async function loadTerrainStyle({region = 'tahoe', contours = false, useSharedCartography = false,
-                                 cartographyModule = null, cartographyAssets = null, elevationUnit = 'ft'} = {}) {
+                                 cartographyModule = null, cartographyAssets = null, elevationUnit = 'ft',
+                                 terrainTileSize = 256} = {}) {
   const terrainSource = fs.readFileSync(path.join(root, 'TrailMap/navigation-terrain.js'), 'utf8');
   let createdMap;
   class StubMap {
@@ -279,11 +389,26 @@ async function loadTerrainStyle({region = 'tahoe', contours = false, useSharedCa
   vm.runInContext(terrainSource, context);
   await context.window.navigationTerrain.start({
     bounds: {west: -10, south: -10, east: 10, north: 10},
-    region, contours, cartography: Boolean(cartographyAssets), elevationUnit
+    region, contours, cartography: Boolean(cartographyAssets), elevationUnit, terrainTileSize
   });
   assert.ok(createdMap, 'offline terrain map is constructed');
   return createdMap.options.style;
 }
+
+test('terrain renderer honors manifest terrain tile sizes and rejects invalid values', async () => {
+  const cartographyModule = {
+    mask: () => ({}),
+    loadIcons: async () => {},
+    layerGroups: {},
+    layers: () => []
+  };
+  const large = await loadTerrainStyle({terrainTileSize: 512, cartographyModule});
+  assert.equal(large.sources['region-terrain'].tileSize, 512);
+  assert.equal(large.sources['region-terrain-mesh'].tileSize, 512);
+  const invalid = await loadTerrainStyle({terrainTileSize: 384, cartographyModule});
+  assert.equal(invalid.sources['region-terrain'].tileSize, 256);
+  assert.equal(invalid.sources['region-terrain-mesh'].tileSize, 256);
+});
 
 test('terrain renderer recomposes route ink between linework and geographic labels', async () => {
   const cartographyModule = {
@@ -423,11 +548,27 @@ test('terrain treatment controller is diagnostic-only, ordered, and instrumentat
   ]) assert.ok(navigationSwift.includes(snippet), `metrics forwarding includes ${snippet}`);
 });
 
+// Extract a Swift function from its signature line up to the function's own
+// closing line at matching four-space indentation, without assuming the
+// enclosing type also ends there. Tolerates CRLF line endings.
+function extractSwiftFunction(source, signature) {
+  const start = source.indexOf(signature);
+  if (start < 0) return null;
+  const lines = source.slice(start).split('\n');
+  const out = [lines[0]];
+  for (const line of lines.slice(1)) {
+    out.push(line);
+    if (line.replace(/\r$/, '') === '    }') break;
+  }
+  return out.join('\n');
+}
+
 test('iOS route composition, ranked cartography images, and flat pitch policy are explicit', () => {
-  const overlay = swift.match(/private static func overlayLayers\(\)[\s\S]*?\n    \}\n\}/);
+  const overlay = extractSwiftFunction(swift, 'private static func overlayLayers()');
   assert.ok(overlay, 'overlayLayers source exists');
+  assert.ok(overlay.replace(/\r/g, '').endsWith('    }'), 'overlayLayers extraction reached the function closing line');
   const overlayIDs = ['route-lines', 'route-direct-lines', 'route-direction-arrows', 'route-points', 'pin-points', 'cursor-point'];
-  const positions = overlayIDs.map(id => overlay[0].indexOf(`"id": "${id}"`));
+  const positions = overlayIDs.map(id => overlay.indexOf(`"id": "${id}"`));
   assert.ok(positions.every(position => position >= 0), 'overlay layer IDs exist');
   assert.deepEqual([...positions].sort((a, b) => a - b), positions,
     'route strokes and direction arrows precede edit points, pins and cursor');
@@ -458,29 +599,21 @@ test('iOS route composition, ranked cartography images, and flat pitch policy ar
   ]) assert.ok(swift.includes(snippet), `flat pitch policy includes ${snippet}`);
 });
 
-test('route explorer renderer contracts use separate static sources and local shimmer', () => {
+test('route explorer renderer contracts use separate static sources without animated shimmer', () => {
   for (const snippet of [
     '"explorer-routes": ["type": "geojson", "data": empty]',
-    '"explorer-glints": ["type": "geojson", "data": empty]',
     '"explorer-badges": ["type": "geojson", "data": empty]',
     'private static func explorerLayers()',
     'cartographyAndMask.insert(contentsOf: explorerInk + routeInk, at: insertionIndex)',
     'style["layers"] = cartographyAndMask + explorerMarkers + markers',
-    'syncExplorerShimmerTimer()',
-    'updateExplorerShimmer(advance: false)',
-    'Self.explorerGlintsGeoJSON(explorerGlintLines, shimmerPhase: explorerShimmerPhase)',
-    'phase: shimmerPhase, totalMeters: item.length',
     'onExplorerTap?(explorer)'
   ]) assert.ok(swift.includes(snippet), `native explorer contract includes ${snippet}`);
 
   for (const snippet of [
     "'explorer-routes': {type: 'geojson', data: empty}",
-    "'explorer-glints': {type: 'geojson', data: empty}",
     "'explorer-badges': {type: 'geojson', data: empty}",
     "id: 'explorer-route-casing'",
     "id: 'explorer-start-badge-circles'",
-    'syncExplorerShimmerClock()',
-    'setInterval(updateExplorerShimmer, 100)',
     "operation: 'explorerTap'",
     'badgeRouteIDs: badges[0].badge.routeIDs'
   ]) assert.ok(navigationTerrainJS.includes(snippet), `terrain explorer contract includes ${snippet}`);
@@ -490,4 +623,39 @@ test('route explorer renderer contracts use separate static sources and local sh
     'if operation == "explorerTap"',
     'callbacks?.explorerTap?(RouteExplorerTap'
   ]) assert.ok(navigationSwift.includes(snippet), `terrain bridge contract includes ${snippet}`);
+
+  const explorerSwift = fs.readFileSync(path.join(root, 'TrailMap/RouteExplorer.swift'), 'utf8');
+  const canvasSwift = fs.readFileSync(path.join(root, 'TrailMap/MapCanvas.swift'), 'utf8');
+  for (const [name, source] of [['RouteExplorer', explorerSwift], ['TileMapSurface', swift],
+                                ['MapCanvas', canvasSwift], ['navigation-terrain', navigationTerrainJS]]) {
+    assert.ok(!/shimmer|glint/i.test(source), `${name} carries no shimmer or glint machinery`);
+  }
+  assert.ok(!explorerSwift.includes('reduceMotion'),
+    'the explorer render model no longer carries a motion parameter without an animated effect');
+});
+
+test('native UI batch contracts hold for explorer control, preview panel, search routes, and control cluster', () => {
+  assert.ok(!iosApp.includes('Toggle("Route Explorer"'),
+    'Route Explorer is a dedicated map control, not a layers-menu toggle');
+  for (const snippet of [
+    'private var routeExplorerControl: some View',
+    '.accessibilityIdentifier("mapControl.routeExplorer")',
+    'if !isPreview { items.append(AnyView(routeExplorerControl)) }',
+    'Button("Select", action: onSelect)',
+    '.accessibilityIdentifier("routeExplorer.elevationDisclosure")',
+    '.accessibilityIdentifier("routeExplorer.elevationProfile")',
+    'elevationRouteFor: explorerElevationRoute',
+    'private func presentSearchedRoute(_ choice: NavigationRouteChoice)',
+    'routes: isPreview ? [] : navigationRouteChoices',
+    '.accessibilityIdentifier("search.route.\\(route.id)")',
+    'private struct ControlClusterGlass: ViewModifier',
+    '.controlClusterGlass()'
+  ]) assert.ok(iosApp.includes(snippet), `native UI contract includes ${snippet}`);
+  assert.ok(!iosApp.includes('Use This Route'), 'the preview CTA reads Select');
+  assert.ok(!iosApp.includes('no route catalog yet'),
+    'catalog-less maps never surface an explorer empty-state notification');
+  assert.ok(!iosApp.includes('routeExplorer.emptyState'),
+    'the explorer empty-state surface is removed entirely');
+  assert.match(iosApp, /HStack\(spacing: 12\) \{\r?\n\s+mapKindIcon\(map\)/,
+    'the library row keeps clear spacing between the type icon and the map name');
 });

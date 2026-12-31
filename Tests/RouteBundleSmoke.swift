@@ -49,6 +49,13 @@ import Foundation
         precondition(secondDocument.route.totals.distanceMeters == document.route.totals.distanceMeters)
         precondition(secondDocument.route.segments[1].legs?.first?.parts.first?.kind == document.route.segments[1].legs?.first?.parts.first?.kind)
 
+        var reservedID = route
+        reservedID.id = "included:qa-region:custom-copy"
+        do {
+            _ = try RouteBundleCodec.archiveData(for: reservedID)
+            preconditionFailure("included-route namespace was accepted for a custom route")
+        } catch RouteBundleError.invalidJSON {}
+
         var mixed = TrailSegment(id: "mixed", name: "Mixed", color: "#CE5F32", points: points)
         mixed.draftLegModes = [TrailSegment.legKey(points[1], points[2]): .line]
         let draft = TrailRoute(id: "draft", name: "Unfinished", segments: [mixed], pins: [])

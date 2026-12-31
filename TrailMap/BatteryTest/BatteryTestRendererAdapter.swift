@@ -372,6 +372,7 @@ enum BatteryTestPackResolver {
                                      name: "Yosemite National Park",
                                      pmtilesURL: base,
                                      terrainURL: terrain,
+                                     terrainTileSize: 256,
                                      contoursURL: FileManager.default.fileExists(atPath: contours.path) ? contours : nil,
                                      coverageBounds: (-119.99, 37.29, -119.09, 38.29),
                                      routesCatalogURL: nil,

@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "id": "washington-ultralight",
+  "name": "Washington Ultralight",
+  "profileVersion": 1,
+  "packKind": "ultralight",
+  "featureProfile": "washington-ultralight-profile.json",
+  "footprint": {
+    "bounds": [-124.848975, 45.54354, -116.91607, 49.00244],
+    "note": "Outward-rounded rectangular envelope of the exact Census TIGERweb Washington polygon. Vector/contour outputs are clipped to boundary-sources/washington-ultralight-state-census-2026.geojson, not just this rectangle.",
+    "boundary": "boundary-sources/washington-ultralight-state-census-2026.geojson",
+    "bufferKm": 0
+  },
+  "gatewayFixtures": [
+    {"name": "Seattle", "lon": -122.3321, "lat": 47.6062},
+    {"name": "Olympia", "lon": -122.9007, "lat": 47.0379},
+    {"name": "Spokane", "lon": -117.4260, "lat": 47.6588},
+    {"name": "Mount Rainier / Paradise", "lon": -121.7400, "lat": 46.7860},
+    {"name": "Hurricane Ridge", "lon": -123.4970, "lat": 47.9700},
+    {"name": "North Cascades / Diablo Lake", "lon": -121.1180, "lat": 48.7140},
+    {"name": "Columbia River Gorge / Stevenson", "lon": -121.8850, "lat": 45.6910}
+  ],
+  "zooms": {
+    "base": {"min": 5, "max": 13},
+    "terrain": {"min": 0, "detailMinZoom": 8, "max": 11, "tileSize": 512},
+    "contours": {"min": 11, "max": 13}
+  },
+  "standardComponents": ["base", "terrain", "contours", "places"],
+  "capabilities": {
+    "routing": false,
+    "routeCreation": false,
+    "routeLoading": false,
+    "temporaryPins": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": false
+  },
+  "sources": {
+    "osm": {
+      "type": "geofabrik-pbf",
+      "url": "https://download.geofabrik.de/north-america/us/washington-latest.osm.pbf",
+      "expectedApproximateBytes": 351000000,
+      "attribution": "Map data © OpenStreetMap contributors",
+      "license": "ODbL-1.0",
+      "stagingPath": "build/washington-ultralight/sources/washington-latest.osm.pbf",
+      "updatePolicy": "Pin or record the Geofabrik Last-Modified/checksum for publication; do not use the full United States extract."
+    },
+    "elevation": {
+      "type": "mapterhorn-pmtiles",
+      "url": "https://download.mapterhorn.com/planet.pmtiles",
+      "encoding": "terrarium-lossless-webp",
+      "tileSize": 512,
+      "attribution": "Elevation data © USGS 3DEP / Copernicus / Mapterhorn sources",
+      "updatePolicy": "Extract once with pmtiles extract --region; record the remote PMTiles revision/ETag and Mapterhorn attribution.json before publication."
+    },
+    "boundary": {
+      "type": "census-tigerweb-geojson",
+      "path": "boundary-sources/washington-ultralight-state-census-2026.geojson",
+      "attribution": "U.S. Census Bureau",
+      "note": "January 2026 TIGERweb state polygon; exact statewide mask and manifest footprint."
+    }
+  },
+  "ultralight": {
+    "artifactBudgetsMB": {
+      "base": 130,
+      "terrain": 170,
+      "contours": 55,
+      "places": 15,
+      "coverageManifestIcon": 3,
+      "targetTotal": 330,
+      "hardCeilingTotal": 380
+    },
+    "omittedArtifacts": ["graph.sqlite", "routes.sqlite", "routeIndex", "elevation.sqlite", "cartography"],
+    "rationale": "Ultralight keeps searchable places, terrain hillshade, and coarse contours while omitting route data and detailed urban/base-cartography layers. Washington is a pilot for validating the state-scale ultralight build before California."
+  },
+  "pipeline": {
+    "plan": {
+      "script": "build_washington_ultralight.py",
+      "args": [
+        "plan",
+        "--report", "{build}/{regionId}/{regionId}-plan.json"
+      ],
+      "artifact": "{build}/{regionId}/{regionId}-plan.json",
+      "notes": "Offline-safe tile/byte estimate; this is the only nonoptional component so a default build does not unexpectedly download hundreds of MB."
+    },
+    "extract-osm": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "extract-osm",
+        "--osm", "{build}/{regionId}/sources/washington-latest.osm.pbf",
+        "--output", "{build}/{regionId}"
+      ],
+      "artifact": "{build}/{regionId}/{regionId}-extract-report.json",
+      "notes": "Requires the roughly 351 MB Geofabrik Washington PBF to be staged first. Uses a sparse file-backed node cache and exact state clipping."
+    },
+    "places": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "places",
+        "--output", "{build}/{regionId}",
+        "--places", "{build}/{regionId}/places.sqlite"
+      ],
+      "artifact": "{build}/{regionId}/places.sqlite"
+    },
+    "tile-base": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "tile-base",
+        "--output", "{build}/{regionId}"
+      ],
+      "artifacts": [
+        "{build}/{regionId}/{regionId}-base.mbtiles",
+        "{build}/{regionId}/{regionId}-base.pmtiles"
+      ]
+    },
+    "terrain": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "terrain",
+        "--output", "{build}/{regionId}/{regionId}-terrain.pmtiles",
+        "--download-threads", "4",
+        "--execute",
+        "--force"
+      ],
+      "artifact": "{build}/{regionId}/{regionId}-terrain.pmtiles",
+      "notes": "Downloads Mapterhorn tiles intersecting the exact state region as a complete z0-z11 subpyramid; detailed regional coverage effectively begins at z8. Run plan --measure-remote-terrain or the terrain command with --dry-run first for exact transfer size."
+    },
+    "contours": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "contours",
+        "--source-pmtiles", "{build}/{regionId}/{regionId}-terrain.pmtiles",
+        "--output", "{build}/{regionId}/{regionId}-contours.pmtiles",
+        "--workers", "8"
+      ],
+      "artifact": "{build}/{regionId}/{regionId}-contours.pmtiles",
+      "notes": "Reads raster WebP PMTiles directly. Do not use tile-join here: tile-join is vector-only and cannot convert Mapterhorn raster tiles."
+    },
+    "assemble": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "assemble",
+        "--staging", "{build}/{regionId}",
+        "--pack", "{build}/{regionId}/pack",
+        "--force"
+      ],
+      "artifacts": [
+        "{build}/{regionId}/pack/manifest.json",
+        "{build}/{regionId}/pack/coverage.json",
+        "{build}/{regionId}/pack/mapterhorn-attribution.json",
+        "{build}/{regionId}/washington-ultralight-pack-catalog.json"
+      ]
+    },
+    "archive": {
+      "script": "build_washington_ultralight.py",
+      "optional": true,
+      "args": [
+        "archive",
+        "--pack", "{build}/{regionId}/pack",
+        "--output", "{build}/{regionId}/{regionId}.trailmappack"
+      ],
+      "artifact": "{build}/{regionId}/{regionId}.trailmappack"
+    }
+  }
+}

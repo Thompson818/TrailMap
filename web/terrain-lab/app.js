@@ -1,7 +1,12 @@
 /* TrailMap Terrain Lab fork: experimental hillshade and 3D preview. */
+const labCompareMode = new URLSearchParams(location.search).get('compare') === '1'
+  && window.parent !== window && location.origin !== 'null';
+if (labCompareMode) document.body.classList.add('lab-compare-embed');
 const regions = [
   {id:'tahoe',name:'Tahoe / Desolation',detail:'Sierra Nevada · Forest & Wilderness',icon:'◈',center:[-120.18,38.93],zoom:11.4,bbox:[38.71,-120.455,39.15,-119.915]},
-  {id:'glacier',name:'Glacier National Park',detail:'Montana · National Park',icon:'❄️',center:[-113.44,48.75],zoom:10.2,bbox:[48.40,-114.25,49.02,-113.12]}
+  {id:'glacier',name:'Glacier National Park',detail:'Montana · National Park',icon:'❄️',center:[-113.44,48.75],zoom:10.2,bbox:[48.40,-114.25,49.02,-113.12]},
+  {id:'santa-cruz',name:'Santa Cruz Mountains Redwoods',detail:'California · Dense forest stress case',icon:'◈',center:[-122.15,37.15],zoom:10.5,bbox:[36.964,-122.406,37.328,-121.978]},
+  {id:'yosemite',name:'Yosemite National Park',detail:'California · National Park',icon:'◈',center:[-119.54,37.79],zoom:10.5,bbox:[37.29,-119.99,38.29,-119.09]}
 ];
 // Advertised coverage footprints per the map architecture coverage contract
 // (Plans/TrailMap-Map-Architecture-and-Label-Handoff.md §Coverage contract):
@@ -9,7 +14,9 @@ const regions = [
 // web/coverage-fixtures.json — keep both in sync when footprints change.
 const COVERAGE_FOOTPRINTS={
   tahoe:[-120.455,38.710,-119.915,39.150],
-  glacier:[-114.25,48.40,-113.12,49.02]
+  glacier:[-114.25,48.40,-113.12,49.02],
+  'santa-cruz':[-122.406,36.964,-121.978,37.328],
+  yosemite:[-119.99,37.29,-119.09,38.29]
 };
 function footprintRing([west,south,east,north]){
   // Counterclockwise rectangle; reverse it when used as a hole.
@@ -40,14 +47,30 @@ function ensureCoverageLayers(){
       'line-opacity':['interpolate',['linear'],['zoom'],5,.35,9,.55]}});
 }
 let pmtilesProtocol=null;
+// Mixes a flat hex color toward white by `fraction`, preserving hue so
+// per-class label distinctions (water, roads, places, trails) survive a
+// uniform brightness lift. Non-hex input passes through untouched.
+function liftHexColor(color, fraction) {
+  if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)) return color;
+  const channel = i => {
+    const value = parseInt(color.slice(1 + i * 2, 3 + i * 2), 16);
+    return Math.round(value + (255 - value) * fraction);
+  };
+  return `#${[0, 1, 2].map(i => channel(i).toString(16).padStart(2, '0')).join('')}`;
+}
+
+const compareLabelMinZooms = new Map();
+const compareLabelPaint = new Map();
 if(window.pmtiles&&window.maplibregl?.addProtocol){pmtilesProtocol=new pmtiles.Protocol();maplibregl.addProtocol('pmtiles',pmtilesProtocol.tile);}
-const map=new maplibregl.Map({container:'map',style:{version:8,glyphs:new URL('../fonts/',location.href).href+'{fontstack}/{range}.pbf',sources:{},layers:[{id:'empty-background',type:'background',paint:{'background-color':'#20242a'}}],transition:{duration:350,delay:0}},center:regions[0].center,zoom:regions[0].zoom,pitch:0,maxPitch:0,dragRotate:false,touchPitch:false,hash:false,attributionControl:true});
+const map=new maplibregl.Map({container:'map',style:{version:8,glyphs:new URL('../fonts/',location.href).href+'{fontstack}/{range}.pbf',sources:{},layers:[{id:'empty-background',type:'background',paint:{'background-color':'#20242a'}}],transition:{duration:350,delay:0}},center:regions[0].center,zoom:regions[0].zoom,pitch:0,maxPitch:labCompareMode?TrailMapAB.LIMITS.maxPitch:0,trackResize:!labCompareMode,dragRotate:false,touchPitch:false,hash:false,attributionControl:true});
 map.addControl(new maplibregl.NavigationControl({showCompass:false,showZoom:false}),'top-right');
 map.touchZoomRotate.disableRotation();
-map.doubleClickZoom.disable();
+if (!labCompareMode) map.doubleClickZoom.disable();
 const LAB_TERRAIN = {
   tahoe: {source: 'tahoe-terrain', hillshade: 'tahoe-hillshade', fadeFrom: 13, fadeTo: 16},
-  glacier: {source: 'glacier-terrain', hillshade: 'glacier-hillshade', fadeFrom: 12, fadeTo: 15}
+  glacier: {source: 'glacier-terrain', hillshade: 'glacier-hillshade', fadeFrom: 12, fadeTo: 15},
+  'santa-cruz': {source: 'santa-cruz-terrain', hillshade: 'santa-cruz-hillshade', fadeFrom: 12, fadeTo: 15},
+  yosemite: {source: 'yosemite-terrain', hillshade: 'yosemite-hillshade', fadeFrom: 12, fadeTo: 15}
 };
 const labFadeToggle = document.querySelector('#terrain-fade-toggle');
 const lab3DToggle = document.querySelector('#terrain-3d-toggle');
@@ -56,6 +79,14 @@ const labPitch = document.querySelector('#terrain-pitch');
 const labMaxPitch = Number(labPitch.max);
 
 const labReliefStyle = document.querySelector('#terrain-relief-style');
+let compareHillshadeIntensity = null;
+let compareHillshadeHighlight;
+let compareHillshadeShadow;
+let compareArtifactSet;
+function regionalArtifactURL(file) {
+  const prefix = labCompareMode && compareArtifactSet === 'candidate' ? 'compare-pack' : 'pack';
+  return `pmtiles://${location.origin}/${prefix}/${file}`;
+}
 function applyLabHillshade() {
   const mitigate = labFadeToggle.checked;
   const style = labReliefStyle.value;
@@ -66,8 +97,9 @@ function applyLabHillshade() {
     const intensity = !mitigate ? 0.45 : style === 'contours'
       ? ramp(fadeFrom + 2, 0.45, 0) : ramp(fadeTo, 0.45, style === 'soft' ? 0.20 : 0.07);
     const highlight = mitigate && style === 'soft' ? ramp(fadeTo, '#f4efe4', '#898780') : '#f4efe4';
-    map.setPaintProperty(hillshade, 'hillshade-exaggeration', intensity);
-    map.setPaintProperty(hillshade, 'hillshade-highlight-color', highlight);
+    map.setPaintProperty(hillshade, 'hillshade-exaggeration', compareHillshadeIntensity ?? intensity);
+    map.setPaintProperty(hillshade, 'hillshade-highlight-color', compareHillshadeHighlight === 'muted' ? '#b1aa9c' : highlight);
+    if (labCompareMode) map.setPaintProperty(hillshade, 'hillshade-shadow-color', compareHillshadeShadow === 'lifted' ? '#343b42' : '#1c2126');
   }
 }
 
@@ -83,8 +115,10 @@ function exitLab3D() {
   map.setTerrain(null);
   routeMarkers.forEach(marker => marker.setDraggable(true));
   map.removeSource(terrain.source);
-  map.jumpTo({pitch: 0});
-  map.setMaxPitch(0);
+  if (!labCompareMode) {
+    map.jumpTo({pitch: 0});
+    map.setMaxPitch(0);
+  }
 }
 
 function syncLab3DAvailability() {
@@ -114,7 +148,7 @@ lab3DToggle.onchange = () => {
   map.dragRotate.enable();
   map.touchZoomRotate.enableRotation();
   labPitchControl.hidden = false;
-  map.jumpTo({pitch: 45});
+  if (!labCompareMode) map.jumpTo({pitch: 45});
 };
 labPitch.oninput = () => { if (map.getTerrain()) map.setPitch(Number(labPitch.value)); };
 map.on('pitch', () => { labPitch.value = String(Math.round(map.getPitch())); });
@@ -303,7 +337,181 @@ function renumberPointOrders(){const unique=new Map();for(const route of routes)
 renumberPointOrders();
 regions.forEach((r,i)=>{const button=document.createElement('button');button.className='region-card';button.innerHTML=`<span class="region-thumb">${r.icon}</span><span class="region-info"><b>${r.name}</b><small>${r.detail}</small></span><span class="region-arrow">›</span>`;button.addEventListener('click',()=>selectRegion(r,button));regionList.append(button);if(i===0)button.classList.add('active');});
 document.getElementById('frame-glacier').onclick=()=>{const r=regions.find(x=>x.id==='glacier');if(r)selectRegion(r,null);};
-function selectRegion(region,button){exitLab3D();selectedRegion=region;syncLab3DAvailability();syncLayerMenu();document.querySelectorAll('.region-card').forEach(x=>x.classList.remove('active'));button?.classList.add('active');document.querySelector('#area-name').textContent=region.name;map.flyTo({center:region.center,zoom:region.zoom,duration:950});setPlacement(null);loadPilotNetwork(region);loadPilotBoundaries(region);updateTahoeVector();updateGlacierVector();}
+function selectRegion(region,button){
+  exitLab3D();selectedRegion=region;syncLab3DAvailability();syncLayerMenu();
+  document.querySelectorAll('.region-card').forEach(x=>x.classList.remove('active'));
+  button?.classList.add('active');document.querySelector('#area-name').textContent=region.name;
+  if (!labCompareMode) {
+    map.flyTo({center:region.center,zoom:region.zoom,duration:950});
+    setPlacement(null);loadPilotNetwork(region);loadPilotBoundaries(region);
+  }
+  updateTahoeVector();updateAllHydroVectors();
+}
+function reloadComparisonRegion(settings, previous) {
+  exitLab3D(); // The terrain mesh references a separate copy of the outgoing DEM source.
+  const prefix = `${previous.region}-`;
+  const {layers, sources} = map.getStyle();
+  for (const {id} of layers) if (id.startsWith(prefix)) map.removeLayer(id);
+  for (const id of Object.keys(sources)) if (id.startsWith(prefix)) map.removeSource(id);
+  compareArtifactSet = settings.artifactSet;
+  if (settings.region === 'tahoe') ensureTahoeVector();
+  else ensureHydroVector(settings.region);
+  // Keep the original coverage overlay above the rebuilt regional layers.
+  map.moveLayer('coverage-outside-dim');
+  map.moveLayer('coverage-outline-line');
+  selectRegion(regions.find(region => region.id === settings.region), null);
+}
+function connectLabComparison() {
+  TrailMapAB.connectLab({
+    host: window, map,
+    initialSettings: {region: selectedRegion.id, terrain: false, hillshadeIntensity: null},
+    applySettings(settings, previous) {
+      const reload = settings.region !== previous.region || settings.artifactSet !== previous.artifactSet
+        || settings.mapStyle !== previous.mapStyle;
+      if (reload) reloadComparisonRegion(settings, previous);
+      if (reload || settings.hillshadeIntensity !== previous.hillshadeIntensity
+          || settings.hillshadeHighlight !== previous.hillshadeHighlight
+          || settings.hillshadeShadow !== previous.hillshadeShadow) {
+        compareHillshadeIntensity = settings.hillshadeIntensity;
+        compareHillshadeHighlight = settings.hillshadeHighlight;
+        compareHillshadeShadow = settings.hillshadeShadow;
+        applyLabHillshade();
+      }
+      if (reload || settings.trailDetail !== previous.trailDetail || settings.trackDetail !== previous.trackDetail) {
+        // Compare-only trail clutter probe. Tracks live on their own layer pair
+        // (${region}-tracks/-track-casing), so every treatment is a pure
+        // zoom-driven interpolation that fades smoothly instead of stepping.
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          for (const [suffix, baseline] of [['tracks', 0.96], ['track-casing', 0.55]]) {
+            const id = `${region}-${suffix}`;
+            if (!map.getLayer(id)) continue;
+            map.setPaintProperty(id, 'line-opacity', settings.trackDetail === 'quiet'
+              ? baseline * 0.4
+              : settings.trackDetail === 'zoomfade'
+                ? ['interpolate', ['linear'], ['zoom'], 10, baseline * 0.35, 11.5, baseline * 0.7, 12.5, baseline]
+              : settings.trackDetail === 'zoomfade-fast'
+                ? ['interpolate', ['linear'], ['zoom'], 10, baseline * 0.4, 11, baseline * 0.75, 12, baseline]
+                : baseline);
+          }
+          for (const [suffix, baseline] of [['trails', 0.96], ['trail-casing', 0.55]]) {
+            const id = `${region}-${suffix}`;
+            if (!map.getLayer(id)) continue;
+            map.setPaintProperty(id, 'line-opacity', settings.trailDetail === 'quiet'
+              ? ['interpolate', ['linear'], ['zoom'], 10, baseline * 0.45, 12, baseline * 0.65, 14, baseline]
+              : baseline);
+          }
+        }
+      }
+      if (reload || settings.roadDetail !== previous.roadDetail) {
+        // Compare-only visual clutter probe: minor roads sit on their own layer
+        // (${region}-roads-minor); major roads always stay at full opacity.
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          const id = `${region}-roads-minor`;
+          if (!map.getLayer(id)) continue;
+          map.setPaintProperty(id, 'line-opacity', settings.roadDetail === 'quiet'
+            ? 0.28
+            : settings.roadDetail === 'zoomfade'
+              ? ['interpolate', ['linear'], ['zoom'], 10, 0.25, 11.5, 0.55, 12.5, 0.96]
+            : settings.roadDetail === 'zoomfade-fast'
+              ? ['interpolate', ['linear'], ['zoom'], 10, 0.3, 11, 0.65, 12, 0.96]
+              : 0.96);
+        }
+      }
+      if (reload || settings.roadColor !== previous.roadColor || settings.roadTone !== previous.roadTone) {
+        // Compare-only line-identity probe: roads shift to a cooler steel tone
+        // so they cannot be mistaken for the warm brown trail network.
+        const roadColor = settings.roadColor === 'steel' ? '#8ea3b5' : (settings.roadTone === 'muted' ? '#9aa4ad' : '#cbd3d8');
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          for (const suffix of ['roads', 'roads-minor']) {
+            const id = `${region}-${suffix}`;
+            if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', roadColor);
+          }
+        }
+      }
+      if (reload || settings.trailLine !== previous.trailLine) {
+        // Compare-only line-type probe: trails and tracks become dashed so the
+        // trail network reads differently from solid road lines at a glance.
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          for (const suffix of ['trails', 'tracks']) {
+            const id = `${region}-${suffix}`;
+            if (!map.getLayer(id)) continue;
+            if (settings.trailLine === 'dashed') {
+              map.setPaintProperty(id, 'line-dasharray', [1.6, 1.1]);
+            } else {
+              map.setPaintProperty(id, 'line-dasharray', ['literal', [1, 0]]);
+            }
+          }
+        }
+      }
+      if (reload || settings.labelFade !== previous.labelFade) {
+        // Compare-only label-timing probe: defer shifts every label layer's
+        // zoom range one level later so labels appear closer-in instead of
+        // crowding overview zooms. Contour labels stay untouched. Authored
+        // min zooms are captured once before any shift so toggling the probe
+        // restores the exact original range.
+        const labelIds = [];
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          for (const suffix of ['towns', 'peaks', 'park-labels', 'trails-labels', 'roads-labels', 'roads-minor-labels']) {
+            labelIds.push(`${region}-${suffix}`);
+          }
+        }
+        labelIds.push('tahoe-place-labels-major', 'tahoe-place-labels-minor', 'tahoe-poi-labels', 'tahoe-lake-labels', 'tahoe-pilot-place-labels');
+        for (const id of labelIds) {
+          const layer = map.getLayer(id);
+          if (!layer) continue;
+          if (!compareLabelMinZooms.has(id)) {
+            compareLabelMinZooms.set(id, typeof layer.minzoom === 'number' ? layer.minzoom : 0);
+          }
+          const authored = compareLabelMinZooms.get(id);
+          map.setLayerZoomRange(id, authored + (settings.labelFade === 'defer' ? 1 : 0), 24);
+        }
+      }
+      if (reload || settings.labelColor !== previous.labelColor || settings.labelCrisp !== previous.labelCrisp) {
+        // Compare-only label-proposal probes. cool-white moves every base-map
+        // label to a neutral cool white that cannot be confused with the warm
+        // trail color; strong gives halos a wider, sharper edge for crispness.
+        // Contour labels are excluded. Authored paint values are captured once
+        // per layer so toggling probes restores the exact original style.
+        for (const layer of map.getStyle().layers) {
+          if (layer.type !== 'symbol' || !layer.source || !String(layer.source).endsWith('-base')) continue;
+          if (layer.id.includes('contour')) continue;
+          if (!compareLabelPaint.has(layer.id)) {
+            const paint = layer.paint || {};
+            compareLabelPaint.set(layer.id, {
+              color: paint['text-color'], haloWidth: paint['text-halo-width'], haloBlur: paint['text-halo-blur']
+            });
+          }
+          const authored = compareLabelPaint.get(layer.id);
+          let recolor = authored.color;
+          if (settings.labelColor === 'cool-white') recolor = '#eef2f4';
+          else if (settings.labelColor === 'warm-white') recolor = '#faf5ea';
+          else if (settings.labelColor === 'lift') recolor = liftHexColor(authored.color, 0.35);
+          map.setPaintProperty(layer.id, 'text-color', recolor);
+          map.setPaintProperty(layer.id, 'text-halo-width', settings.labelCrisp === 'strong' ? 1.8 : authored.haloWidth);
+          map.setPaintProperty(layer.id, 'text-halo-blur', settings.labelCrisp === 'strong' ? 0.1 : authored.haloBlur);
+        }
+      }
+      if (reload || settings.roadTone !== previous.roadTone) {
+        // Compare-only road color probe: the default light gray reads as too
+        // bright at detail zooms; the muted tone lowers brightness without
+        // changing opacity behavior.
+        const tone = settings.roadTone === 'muted' ? '#9aa4ad' : '#cbd3d8';
+        for (const region of ['tahoe', ...Object.keys(HYDRO_PACKS)]) {
+          for (const suffix of ['roads', 'roads-minor']) {
+            const id = `${region}-${suffix}`;
+            if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', tone);
+          }
+        }
+      }
+      if (settings.terrain !== Boolean(map.getTerrain())) {
+        lab3DToggle.checked = settings.terrain;
+        lab3DToggle.onchange();
+      }
+      // Theme application runs last so it wins over every legacy probe override.
+      if (settings.mapStyle) applyCompareStyle(map, settings.region, settings.mapStyle);
+    }
+  });
+}
 map.on('load',()=>{
   map.addSource('pilot-network',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
   map.addLayer({id:'pilot-roads',type:'line',source:'pilot-network',filter:['in',['get','highway'],['literal',['residential','unclassified','service','tertiary','secondary','primary','track','road','living_street']]],paint:{'line-color':'#cbd3d8','line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7],'line-opacity':.96}});
@@ -312,12 +520,16 @@ map.on('load',()=>{
   map.addLayer({id:'pilot-boundary-fill',type:'fill',source:'pilot-boundaries',paint:{'fill-color':['match',['get','agency'],'National Park','#c47769','National Forest','#698c76','State Park','#d39b58','BLM','#9c83ba','#9a9b96'],'fill-opacity':.10}});
   map.addLayer({id:'pilot-boundaries-line',type:'line',source:'pilot-boundaries',paint:{'line-color':['match',['get','agency'],'National Park','#c47769','National Forest','#698c76','State Park','#d39b58','BLM','#9c83ba','#9a9b96'],'line-width':1.5,'line-dasharray':[3,2],'line-opacity':.9}});
   ensureTahoeVector();
-  ensureGlacierVector();
+  if (!labCompareMode) for(const hydroId of Object.keys(HYDRO_PACKS))ensureHydroVector(hydroId);
   ensureCoverageLayers();
   selectedRegion=regions[0];
   applyLabHillshade();
   syncLab3DAvailability();
-  updateTahoeVector();updateGlacierVector();syncLayerMenu();
+  updateTahoeVector();updateAllHydroVectors();syncLayerMenu();
+  if (labCompareMode) {
+    connectLabComparison();
+    return; // No route/pin overlays, routing, or live pilot boundaries in a comparison.
+  }
   renderRouteList();renderWaypointList();renderSelectedPointEditor();syncWaypointMarkers();renderPins();updateUndoState();recomputeAllRoutes();if(selectedRegion){loadPilotNetwork(selectedRegion);loadPilotBoundaries(selectedRegion)}
 });
 function showBoundaryPopup(e){const p=e.features?.[0]?.properties;if(!p)return;const content=document.createElement('div'),title=document.createElement('strong'),details=document.createElement('small');title.textContent=p.name||'Protected area';details.textContent=`${p.agency} · ${p.designation||p.Mang_Name||'Management area'} · PAD-US ${p.source_date||'current service'}`;content.append(title,document.createElement('br'),details);new maplibregl.Popup({closeButton:false}).setLngLat(e.lngLat).setDOMContent(content).addTo(map)}
@@ -349,19 +561,40 @@ async function loadPilotBoundaries(region){if(!map.getSource('pilot-boundaries')
 const TAHOE_BASE_LAYERS=['tahoe-landcover-fill','tahoe-water-fill','tahoe-water-line-river','tahoe-water-line-stream','tahoe-water-line-intermittent','tahoe-hillshade'];
 const TAHOE_LABEL_LAYERS=['tahoe-service-labels-overnight','tahoe-service-labels-facilities','tahoe-place-labels-towns','tahoe-place-labels-peaks','tahoe-place-labels-peaks-ele','tahoe-place-labels-landforms','tahoe-place-labels-trailheads','tahoe-place-labels-sources','tahoe-water-area-labels','tahoe-water-area-labels-minor','tahoe-water-line-labels','tahoe-transportation-labels-trails-major','tahoe-transportation-labels-trails','tahoe-transportation-labels-trails-ref','tahoe-transportation-labels-refs','tahoe-transportation-labels-roads-major','tahoe-transportation-labels-roads-minor'];
 const TAHOE_CONTOUR_LAYERS=['tahoe-contours-minor','tahoe-contours-index','tahoe-contour-labels'];
-const GLACIER_CONTOUR_LAYERS=['glacier-contours-minor','glacier-contours-index','glacier-contour-labels'];
-const mapLayerPrefs={labels:localStorage.getItem('trailmap.terrainLab.layer.labels')!=='false',contours:localStorage.getItem('trailmap.terrainLab.layer.contours')!=='false'};
-const TAHOE_TRAIL_LAYERS=['tahoe-roads','tahoe-trail-casing','tahoe-trails','tahoe-places'];
+const HYDRO_PACKS = {
+  glacier: {
+    base: 'glacier-national-park-base.pmtiles',
+    terrain: 'glacier-terrain.pmtiles',
+    contours: 'glacier-contours.pmtiles',
+    majorTrails: ['Pacific Crest Trail','Icefield Parkway','Going-to-the-Sun Road','Highline Trail','Grinnell Glacier Trail','Iceberg Lake Trail','Hidden Lake Trail','Avalanche Lake Trail','Cracker Lake Trail','Siyeh Pass Trail']
+  },
+  'santa-cruz': {
+    base: 'santa-cruz-mountains-base.pmtiles',
+    terrain: 'santa-cruz-mountains-terrain.pmtiles',
+    contours: 'santa-cruz-mountains-contours.pmtiles',
+    majorTrails: ['Skyline To The Sea Trail','Skyline-to-the-Sea Trail','Berry Creek Falls Trail','Sunset Trail','Saratoga Gap Trail','Ridge Trail']
+  },
+  yosemite: {
+    base: 'yosemite-national-park-base.pmtiles',
+    terrain: 'yosemite-terrain.pmtiles',
+    contours: 'yosemite-contours.pmtiles',
+    majorTrails: ['John Muir Trail','Mist Trail','Yosemite Falls Trail','Four Mile Trail','Panorama Trail','Half Dome Trail','Clouds Rest Trail']
+  }
+};
+const HYDRO_BASE_SUFFIXES=['water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
+const HYDRO_LABEL_SUFFIXES=['service-labels-overnight','service-labels-facilities','place-labels','water-area-labels','water-line-labels','transportation-labels-trails-major','transportation-labels-trails','transportation-labels-trails-ref','transportation-labels-refs','transportation-labels-roads-major','transportation-labels-roads-minor'];
+const HYDRO_TRAIL_SUFFIXES=['roads','roads-minor','trail-casing','track-casing','trails','tracks','places'];
+const HYDRO_CONTOUR_SUFFIXES=['contours-minor','contours-index','contour-labels'];
+function hydroLayers(id,suffixes){return suffixes.map(suffix=>`${id}-${suffix}`)}
+const mapLayerPrefs={labels:labCompareMode||localStorage.getItem('trailmap.terrainLab.layer.labels')!=='false',contours:labCompareMode||localStorage.getItem('trailmap.terrainLab.layer.contours')!=='false'};
+const TAHOE_TRAIL_LAYERS=['tahoe-roads','tahoe-roads-minor','tahoe-trail-casing','tahoe-track-casing','tahoe-trails','tahoe-tracks','tahoe-places'];
 const TAHOE_BOUNDARY_LAYERS=['tahoe-boundary-fill','tahoe-boundary-line'];
-const GLACIER_BASE_LAYERS=['glacier-water-fill','glacier-water-line-river','glacier-water-line-stream','glacier-water-line-intermittent','glacier-hillshade','glacier-terrain-mask'];
-const GLACIER_LABEL_LAYERS=['glacier-service-labels-overnight','glacier-service-labels-facilities','glacier-place-labels','glacier-water-area-labels','glacier-water-line-labels','glacier-transportation-labels-trails-major','glacier-transportation-labels-trails','glacier-transportation-labels-trails-ref','glacier-transportation-labels-refs','glacier-transportation-labels-roads-major','glacier-transportation-labels-roads-minor'];
-const GLACIER_TRAIL_LAYERS=['glacier-roads','glacier-trail-casing','glacier-trails','glacier-places'];
 function ensureTahoeVector(){
   if(map.getSource('tahoe-base'))return;
   map.addLayer({id:'tahoe-background',type:'background',paint:{'background-color':'#20242a'}});
-  map.addSource('tahoe-base',{type:'vector',url:`pmtiles://${location.origin}/pack/base.pmtiles`,attribution:'Map data © OpenStreetMap contributors · Boundaries © USGS PAD-US'});
-  map.addSource('tahoe-terrain',{type:'raster-dem',url:`pmtiles://${location.origin}/pack/terrain.pmtiles`,encoding:'terrarium',tileSize:256,attribution:'Elevation © USGS 3DEP'});
-  map.addSource('tahoe-contours',{type:'vector',url:`pmtiles://${location.origin}/pack/contours.pmtiles`,attribution:'Elevation © USGS 3DEP'});
+  map.addSource('tahoe-base',{type:'vector',url:regionalArtifactURL('base.pmtiles'),attribution:'Map data © OpenStreetMap contributors · Boundaries © USGS PAD-US'});
+  map.addSource('tahoe-terrain',{type:'raster-dem',url:regionalArtifactURL('terrain.pmtiles'),encoding:'terrarium',tileSize:256,attribution:'Elevation © USGS 3DEP'});
+  map.addSource('tahoe-contours',{type:'vector',url:regionalArtifactURL('contours.pmtiles'),attribution:'Elevation © USGS 3DEP'});
   map.addLayer({id:'tahoe-landcover-fill',type:'fill',source:'tahoe-base','source-layer':'landcover',paint:{'fill-color':'#3a4a3a','fill-opacity':.16}});
   map.addLayer({id:'tahoe-hillshade',type:'hillshade',source:'tahoe-terrain',paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
   map.addLayer({id:'tahoe-water-fill',type:'fill',source:'tahoe-base','source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.45,9,.65]}});
@@ -375,9 +608,12 @@ function ensureTahoeVector(){
   map.addLayer({id:'tahoe-contour-labels',type:'symbol',source:'tahoe-contours','source-layer':'contour',filter:['==',['get','index'],true],layout:{'symbol-placement':'line','text-field':['concat',['to-string',['round',['*',['get','elevation_m'],3.28084]]],' ft'],'text-font':['Noto Sans Regular'],'text-size':9,'symbol-spacing':400,'text-max-angle':30,'text-optional':true},paint:{'text-color':'#d8cdb4','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],7,0,9,.3,11,.62]}});
   map.addLayer({id:'tahoe-service-labels-overnight',type:'symbol',source:'tahoe-base','source-layer':'place',minzoom:10,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['campsite','lodge','shelter']]],['in',['get','tourism'],['literal',['camp_site','camp_pitch','alpine_hut','wilderness_hut','chalet','hotel','motel','guest_house','hostel']]],['in',['get','building'],['literal',['lodge','hut','chalet','chateau','hotel','cabin','guest_house']]]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,9.5,14,12],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'campsite',14,'lodge',15,'shelter',16,30],'text-optional':true},paint:{'text-color':'#efc791','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11,.9]}});
   map.addLayer({id:'tahoe-service-labels-facilities',type:'symbol',source:'tahoe-base','source-layer':'place',minzoom:12,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['visitor_center','ranger_station','toilets','drinking_water','parking','outdoor_shop']]],['in',['get','amenity'],['literal',['visitor_centre','ranger_station','toilets','drinking_water','parking','restaurant','cafe','convenience']]],['in',['get','shop'],['literal',['outdoor','sports']]],['==',['get','tourism'],'information']]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,8.5,15,10.5],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'visitor_center',18,'ranger_station',19,'outdoor_shop',20,28],'text-optional':true},paint:{'text-color':'#d5d9dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],12,0,13,.85]}});
-  map.addLayer({id:'tahoe-roads',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['living_street','service','residential','unclassified','tertiary','secondary','primary','road']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
-  map.addLayer({id:'tahoe-trail-casing',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':.55}});
-  map.addLayer({id:'tahoe-trails',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':.96}});
+  map.addLayer({id:'tahoe-roads',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['tertiary','secondary','primary']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
+  map.addLayer({id:'tahoe-roads-minor',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['living_street','service','residential','unclassified','road']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
+  map.addLayer({id:'tahoe-trail-casing',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':.55}});
+  map.addLayer({id:'tahoe-track-casing',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['==',['get','highway'],'track'],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':.55}});
+  map.addLayer({id:'tahoe-trails',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':.96}});
+  map.addLayer({id:'tahoe-tracks',type:'line',source:'tahoe-base','source-layer':'transportation',filter:['==',['get','highway'],'track'],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':.96}});
   map.addLayer({id:'tahoe-places',type:'circle',source:'tahoe-base','source-layer':'place',minzoom:12,paint:{'circle-radius':3,'circle-color':'#e8e4d8','circle-stroke-color':'#20242a','circle-stroke-width':1,'circle-opacity':.85}});
   map.addLayer({id:'tahoe-place-labels-towns',type:'symbol',source:'tahoe-base','source-layer':'place',minzoom:7,filter:['all',['has','name'],['==',['get','kind'],'place']],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],8,11,14,14],'text-offset':[0,.9],'text-anchor':'top','text-letter-spacing':.08,'symbol-sort-key':6,'text-optional':true},paint:{'text-color':'#f5efdf','text-halo-color':'#20242a','text-halo-width':1.5,'text-halo-blur':.4,'text-opacity':['interpolate',['linear'],['zoom'],7,0,8.5,.95]}});
   map.addLayer({id:'tahoe-place-labels-peaks',type:'symbol',source:'tahoe-base','source-layer':'place',minzoom:9.5,maxzoom:11.5,filter:['all',['has','name'],['==',['get','kind'],'peak']],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,11,14,14],'text-offset':[0,.9],'text-anchor':'top','symbol-sort-key':15,'text-optional':true},paint:{'text-color':'#f0eadb','text-halo-color':'#20242a','text-halo-width':1.5,'text-halo-blur':.4,'text-opacity':['interpolate',['linear'],['zoom'],9.5,0,11,.95]}});
@@ -396,39 +632,43 @@ function ensureTahoeVector(){
   map.addLayer({id:'tahoe-transportation-labels-roads-minor',type:'symbol',source:'tahoe-base','source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['unclassified','residential','service','living_street']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],13,9,15,10.5],'symbol-spacing':420,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':48,'text-optional':true},paint:{'text-color':'#aba69c','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],13.5,0,14.5,.75]}});
   for(const id of [...TAHOE_BASE_LAYERS,...TAHOE_TRAIL_LAYERS,...TAHOE_BOUNDARY_LAYERS,...TAHOE_LABEL_LAYERS,...TAHOE_CONTOUR_LAYERS])if(map.getLayer(id))map.setLayoutProperty(id,'visibility','none');
 }
-function ensureGlacierVector(){
-  if(map.getSource('glacier-base'))return;
-  map.addLayer({id:'glacier-background',type:'background',paint:{'background-color':'#20242a'}});
-  map.addSource('glacier-base',{type:'vector',url:`pmtiles://${location.origin}/pack/glacier-national-park-base.pmtiles`,attribution:'Map data © OpenStreetMap contributors'});
-  map.addSource('glacier-terrain',{type:'raster-dem',url:`pmtiles://${location.origin}/pack/glacier-terrain.pmtiles`,encoding:'terrarium',tileSize:256,attribution:'Elevation © USGS 3DEP'});
-  map.addSource('glacier-contours',{type:'vector',url:`pmtiles://${location.origin}/pack/glacier-contours.pmtiles`,attribution:'Elevation © USGS 3DEP'});
-  map.addLayer({id:'glacier-hillshade',type:'hillshade',source:'glacier-terrain',paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
+function ensureHydroVector(id){
+  const files = HYDRO_PACKS[id];
+  if(map.getSource(`${id}-base`))return;
+  map.addLayer({id:`${id}-background`,type:'background',paint:{'background-color':'#20242a'}});
+  map.addSource(`${id}-base`,{type:'vector',url:regionalArtifactURL(files.base),attribution:'Map data © OpenStreetMap contributors'});
+  map.addSource(`${id}-terrain`,{type:'raster-dem',url:regionalArtifactURL(files.terrain),encoding:'terrarium',tileSize:files.terrainTileSize||256,attribution:'Elevation © USGS 3DEP'});
+  map.addSource(`${id}-contours`,{type:'vector',url:regionalArtifactURL(files.contours),attribution:'Elevation © USGS 3DEP'});
+  map.addLayer({id:`${id}-hillshade`,type:'hillshade',source:`${id}-terrain`,paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
   // DEM bounds limit tile requests, not the pixels in intersecting tiles.
-  map.addSource('glacier-terrain-mask',{type:'geojson',data:inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS.glacier])});
-  map.addLayer({id:'glacier-terrain-mask',type:'fill',source:'glacier-terrain-mask',paint:{'fill-color':'#20242a','fill-antialias':false}});
-  map.addLayer({id:'glacier-water-fill',type:'fill',source:'glacier-base','source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
-  map.addLayer({id:'glacier-water-line-river',type:'line',source:'glacier-base','source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
-  map.addLayer({id:'glacier-water-line-stream',type:'line',source:'glacier-base','source-layer':'water',minzoom:11,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],11,.6,13,1.1,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],11,0,12.5,.6]}});
-  map.addLayer({id:'glacier-water-line-intermittent',type:'line',source:'glacier-base','source-layer':'water',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['any',['==',['get','intermittent'],'yes'],['==',['get','waterway'],'canal']],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#55788f','line-width':['interpolate',['linear'],['zoom'],12.5,.6,15,1.4],'line-dasharray':[3,2],'line-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.45]}});
-  map.addLayer({id:'glacier-contours-minor',type:'line',source:'glacier-contours','source-layer':'contour',filter:['!',['==',['get','index'],true]],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],12,.35,15,.55],'line-opacity':['interpolate',['linear'],['zoom'],12,0,13.5,.32,15,.45]}});
-  map.addLayer({id:'glacier-contours-index',type:'line',source:'glacier-contours','source-layer':'contour',filter:['==',['get','index'],true],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],10,.8,13,1.15,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,.4,13.5,.6]}});
-  map.addLayer({id:'glacier-contour-labels',type:'symbol',source:'glacier-contours','source-layer':'contour',filter:['==',['get','index'],true],layout:{'symbol-placement':'line','text-field':['concat',['to-string',['round',['*',['get','elevation_m'],3.28084]]],' ft'],'text-font':['Noto Sans Regular'],'text-size':9,'symbol-spacing':400,'text-max-angle':30,'text-optional':true},paint:{'text-color':'#d8cdb4','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],7,0,9,.3,11,.62]}});
-  map.addLayer({id:'glacier-service-labels-overnight',type:'symbol',source:'glacier-base','source-layer':'place',minzoom:10,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['campsite','lodge','shelter']]],['in',['get','tourism'],['literal',['camp_site','camp_pitch','alpine_hut','wilderness_hut','chalet','hotel','motel','guest_house','hostel']]],['in',['get','building'],['literal',['lodge','hut','chalet','chateau','hotel','cabin','guest_house']]]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,9.5,14,12],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'campsite',14,'lodge',15,'shelter',16,30],'text-optional':true},paint:{'text-color':'#efc791','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11,.9]}});
-  map.addLayer({id:'glacier-service-labels-facilities',type:'symbol',source:'glacier-base','source-layer':'place',minzoom:12,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['visitor_center','ranger_station','toilets','drinking_water','parking','outdoor_shop']]],['in',['get','amenity'],['literal',['visitor_centre','ranger_station','toilets','drinking_water','parking','restaurant','cafe','convenience']]],['in',['get','shop'],['literal',['outdoor','sports']]],['==',['get','tourism'],'information']]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,8.5,15,10.5],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'visitor_center',18,'ranger_station',19,'outdoor_shop',20,28],'text-optional':true},paint:{'text-color':'#d5d9dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],12,0,13,.85]}});
-  map.addLayer({id:'glacier-roads',type:'line',source:'glacier-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['living_street','service','residential','unclassified','tertiary','secondary','primary','road']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
-  map.addLayer({id:'glacier-trail-casing',type:'line',source:'glacier-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':0.55}});
-  map.addLayer({id:'glacier-trails',type:'line',source:'glacier-base','source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':0.96}});
-  map.addLayer({id:'glacier-places',type:'circle',source:'glacier-base','source-layer':'place',minzoom:12,paint:{'circle-radius':3,'circle-color':'#e8e4d8','circle-stroke-color':'#20242a','circle-stroke-width':1,'circle-opacity':0.85}});
-  map.addLayer({id:'glacier-place-labels',type:'symbol',source:'glacier-base','source-layer':'place',minzoom:8,filter:['all',['has','name'],['in',['get','kind'],['literal',['peak','saddle','place','valley','ridge','basin','flat','range']]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-offset':[0,0.9],'text-anchor':'top','text-optional':true},paint:{'text-color':'#f0eadb','text-halo-color':'#20242a','text-halo-width':1.5,'text-halo-blur':0.4,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,.85,13,1]}});
-  map.addLayer({id:'glacier-water-area-labels',type:'symbol',source:'glacier-base','source-layer':'water',minzoom:5,filter:['all',['has','name'],['==',['geometry-type'],'Polygon']],layout:{'symbol-placement':'point','symbol-sort-key':['coalesce',['get','label_rank'],999999],'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-optional':true},paint:{'text-color':'#9fc8dc','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,1]}});
-  map.addLayer({id:'glacier-water-line-labels',type:'symbol',source:'glacier-base','source-layer':'water',minzoom:9,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['!=',['coalesce',['get','source'],''],'USGS GNIS'],['any',['==',['get','waterway'],'river'],['all',['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],11,9,14,12],'symbol-spacing':380,'text-max-angle':35,'text-keep-upright':true,'text-optional':true},paint:{'text-color':'#8ec2dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],9,0,10.5,.9]}});
-  map.addLayer({id:'glacier-transportation-labels-trails-major',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:10,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['in',['get','name'],['literal',['Pacific Crest Trail','Icefield Parkway','Going-to-the-Sun Road','Highline Trail','Grinnell Glacier Trail','Iceberg Lake Trail','Hidden Lake Trail','Avalanche Lake Trail','Cracker Lake Trail','Siyeh Pass Trail']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,12,14,15],'symbol-spacing':450,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':11,'text-optional':true},paint:{'text-color':'#ecd8b2','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,1]}});
-  map.addLayer({id:'glacier-transportation-labels-trails',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:11.5,maxzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,10,15,12.5],'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':30,'symbol-sort-key':22,'text-optional':true},paint:{'text-color':'#e4d4b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],11.5,0,13,.92]}});
-  map.addLayer({id:'glacier-transportation-labels-trails-ref',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]]],layout:{'symbol-placement':'line','text-field':['case',['has','ref'],['concat',['get','name'],' · ',['get','ref']],['get','name']],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,10,15,12.5],'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':30,'symbol-sort-key':22,'text-optional':true},paint:{'text-color':'#e4d4b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],11.5,0,13,.92]}});
-  map.addLayer({id:'glacier-transportation-labels-refs',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['!', ['has','name']],['has','ref']],layout:{'symbol-placement':'line','text-field':['get','ref'],'text-font':['Noto Sans Regular'],'text-size':9.5,'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':32,'text-optional':true},paint:{'text-color':'#d8c8a8','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.85]}});
-  map.addLayer({id:'glacier-transportation-labels-roads-major',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:10.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['primary','secondary','tertiary','road','trunk','motorway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':10,'symbol-spacing':400,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':24,'text-optional':true},paint:{'text-color':'#c8c3b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],10.5,0,12,.85]}});
-  map.addLayer({id:'glacier-transportation-labels-roads-minor',type:'symbol',source:'glacier-base','source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['unclassified','residential','service','living_street']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],13,9,15,10.5],'symbol-spacing':420,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':48,'text-optional':true},paint:{'text-color':'#aba69c','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],13.5,0,14.5,.75]}});
-  for(const id of [...GLACIER_BASE_LAYERS,...GLACIER_TRAIL_LAYERS,...GLACIER_LABEL_LAYERS,...GLACIER_CONTOUR_LAYERS])if(map.getLayer(id))map.setLayoutProperty(id,'visibility','none');
+  map.addSource(`${id}-terrain-mask`,{type:'geojson',data:inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS[id]])});
+  map.addLayer({id:`${id}-terrain-mask`,type:'fill',source:`${id}-terrain-mask`,paint:{'fill-color':'#20242a','fill-antialias':false}});
+  map.addLayer({id:`${id}-water-fill`,type:'fill',source:`${id}-base`,'source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
+  map.addLayer({id:`${id}-water-line-river`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
+  map.addLayer({id:`${id}-water-line-stream`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:11,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],11,.6,13,1.1,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],11,0,12.5,.6]}});
+  map.addLayer({id:`${id}-water-line-intermittent`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['any',['==',['get','intermittent'],'yes'],['==',['get','waterway'],'canal']],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#55788f','line-width':['interpolate',['linear'],['zoom'],12.5,.6,15,1.4],'line-dasharray':[3,2],'line-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.45]}});
+  map.addLayer({id:`${id}-contours-minor`,type:'line',source:`${id}-contours`,'source-layer':'contour',filter:['!',['==',['get','index'],true]],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],12,.35,15,.55],'line-opacity':['interpolate',['linear'],['zoom'],12,0,13.5,.32,15,.45]}});
+  map.addLayer({id:`${id}-contours-index`,type:'line',source:`${id}-contours`,'source-layer':'contour',filter:['==',['get','index'],true],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],10,.8,13,1.15,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,.4,13.5,.6]}});
+  map.addLayer({id:`${id}-contour-labels`,type:'symbol',source:`${id}-contours`,'source-layer':'contour',filter:['==',['get','index'],true],layout:{'symbol-placement':'line','text-field':['concat',['to-string',['round',['*',['get','elevation_m'],3.28084]]],' ft'],'text-font':['Noto Sans Regular'],'text-size':9,'symbol-spacing':400,'text-max-angle':30,'text-optional':true},paint:{'text-color':'#d8cdb4','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],7,0,9,.3,11,.62]}});
+  map.addLayer({id:`${id}-roads`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['tertiary','secondary','primary']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
+  map.addLayer({id:`${id}-roads-minor`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['living_street','service','residential','unclassified','road']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
+  map.addLayer({id:`${id}-trail-casing`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':0.55}});
+  map.addLayer({id:`${id}-track-casing`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['==',['get','highway'],'track'],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':0.55}});
+  map.addLayer({id:`${id}-trails`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':0.96}});
+  map.addLayer({id:`${id}-tracks`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['==',['get','highway'],'track'],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,1.1,12,1.8,15,3],'line-opacity':0.96}});
+  map.addLayer({id:`${id}-service-labels-overnight`,type:'symbol',source:`${id}-base`,'source-layer':'place',minzoom:10,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['campsite','lodge','shelter']]],['in',['get','tourism'],['literal',['camp_site','camp_pitch','alpine_hut','wilderness_hut','chalet','hotel','motel','guest_house','hostel']]],['in',['get','building'],['literal',['lodge','hut','chalet','chateau','hotel','cabin','guest_house']]]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,9.5,14,12],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'campsite',14,'lodge',15,'shelter',16,30],'text-optional':true},paint:{'text-color':'#efc791','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11,.9]}});
+  map.addLayer({id:`${id}-service-labels-facilities`,type:'symbol',source:`${id}-base`,'source-layer':'place',minzoom:12,filter:['all',['has','name'],['any',['in',['get','poi_class'],['literal',['visitor_center','ranger_station','toilets','drinking_water','parking','outdoor_shop']]],['in',['get','amenity'],['literal',['visitor_centre','ranger_station','toilets','drinking_water','parking','restaurant','cafe','convenience']]],['in',['get','shop'],['literal',['outdoor','sports']]],['==',['get','tourism'],'information']]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,8.5,15,10.5],'text-offset':[0,.8],'text-anchor':'top','symbol-sort-key':['match',['get','poi_class'],'visitor_center',18,'ranger_station',19,'outdoor_shop',20,28],'text-optional':true},paint:{'text-color':'#d5d9dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],12,0,13,.85]}});
+  map.addLayer({id:`${id}-places`,type:'circle',source:`${id}-base`,'source-layer':'place',minzoom:12,paint:{'circle-radius':3,'circle-color':'#e8e4d8','circle-stroke-color':'#20242a','circle-stroke-width':1,'circle-opacity':0.85}});
+  map.addLayer({id:`${id}-place-labels`,type:'symbol',source:`${id}-base`,'source-layer':'place',minzoom:8,filter:['all',['has','name'],['in',['get','kind'],['literal',['peak','saddle','place','valley','ridge','basin','flat','range']]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-offset':[0,0.9],'text-anchor':'top','text-optional':true},paint:{'text-color':'#f0eadb','text-halo-color':'#20242a','text-halo-width':1.5,'text-halo-blur':0.4,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,.85,13,1]}});
+  map.addLayer({id:`${id}-water-area-labels`,type:'symbol',source:`${id}-base`,'source-layer':'water',minzoom:5,filter:['all',['has','name'],['==',['geometry-type'],'Polygon']],layout:{'symbol-placement':'point','symbol-sort-key':['coalesce',['get','label_rank'],999999],'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-optional':true},paint:{'text-color':'#9fc8dc','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,1]}});
+  map.addLayer({id:`${id}-water-line-labels`,type:'symbol',source:`${id}-base`,'source-layer':'water',minzoom:9,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['!=',['coalesce',['get','source'],''],'USGS GNIS'],['any',['==',['get','waterway'],'river'],['all',['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],11,9,14,12],'symbol-spacing':380,'text-max-angle':35,'text-keep-upright':true,'text-optional':true},paint:{'text-color':'#8ec2dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],9,0,10.5,.9]}});
+  map.addLayer({id:`${id}-transportation-labels-trails-major`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:10,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['in',['get','name'],['literal',files.majorTrails]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,12,14,15],'symbol-spacing':450,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':11,'text-optional':true},paint:{'text-color':'#ecd8b2','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,1]}});
+  map.addLayer({id:`${id}-transportation-labels-trails`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:11.5,maxzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,10,15,12.5],'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':30,'symbol-sort-key':22,'text-optional':true},paint:{'text-color':'#e4d4b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],11.5,0,13,.92]}});
+  map.addLayer({id:`${id}-transportation-labels-trails-ref`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]]],layout:{'symbol-placement':'line','text-field':['case',['has','ref'],['concat',['get','name'],' · ',['get','ref']],['get','name']],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,10,15,12.5],'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':30,'symbol-sort-key':22,'text-optional':true},paint:{'text-color':'#e4d4b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],11.5,0,13,.92]}});
+  map.addLayer({id:`${id}-transportation-labels-refs`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['!', ['has','name']],['has','ref']],layout:{'symbol-placement':'line','text-field':['get','ref'],'text-font':['Noto Sans Regular'],'text-size':9.5,'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':32,'text-optional':true},paint:{'text-color':'#d8c8a8','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.85]}});
+  map.addLayer({id:`${id}-transportation-labels-roads-major`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:10.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['primary','secondary','tertiary','road','trunk','motorway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':10,'symbol-spacing':400,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':24,'text-optional':true},paint:{'text-color':'#c8c3b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],10.5,0,12,.85]}});
+  map.addLayer({id:`${id}-transportation-labels-roads-minor`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['unclassified','residential','service','living_street']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],13,9,15,10.5],'symbol-spacing':420,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':48,'text-optional':true},paint:{'text-color':'#aba69c','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],13.5,0,14.5,.75]}});
+  for(const lid of [...hydroLayers(id,HYDRO_BASE_SUFFIXES),...hydroLayers(id,HYDRO_TRAIL_SUFFIXES),...hydroLayers(id,HYDRO_LABEL_SUFFIXES),...hydroLayers(id,HYDRO_CONTOUR_SUFFIXES)])if(map.getLayer(lid))map.setLayoutProperty(lid,'visibility','none');
 }
 function setTahoeLayerVisibility(ids,on){for(const id of ids)if(map.getLayer(id))map.setLayoutProperty(id,'visibility',on?'visible':'none')}
 function updateTahoeVector(){
@@ -444,28 +684,29 @@ function updateTahoeVector(){
   setTahoeLayerVisibility(TAHOE_LABEL_LAYERS,on&&mapLayerPrefs.labels);
   setTahoeLayerVisibility(TAHOE_CONTOUR_LAYERS,on&&mapLayerPrefs.contours);
 }
-function updateGlacierVector(){
-  const on=selectedRegion?.id==='glacier';
-  if(map.getLayer('glacier-background'))map.setLayoutProperty('glacier-background','visibility',on?'visible':'none');
-  setGlacierLayerVisibility(GLACIER_BASE_LAYERS,on);
-  setGlacierLayerVisibility(GLACIER_TRAIL_LAYERS,on);
-  setGlacierLayerVisibility(GLACIER_LABEL_LAYERS,on&&mapLayerPrefs.labels);
-  setGlacierLayerVisibility(GLACIER_CONTOUR_LAYERS,on&&mapLayerPrefs.contours);
+function updateHydroVector(id){
+  const on=selectedRegion?.id===id;
+  if(map.getLayer(`${id}-background`))map.setLayoutProperty(`${id}-background`,'visibility',on?'visible':'none');
+  setHydroLayerVisibility(hydroLayers(id,HYDRO_BASE_SUFFIXES),on);
+  setHydroLayerVisibility(hydroLayers(id,HYDRO_TRAIL_SUFFIXES),on);
+  setHydroLayerVisibility(hydroLayers(id,HYDRO_LABEL_SUFFIXES),on&&mapLayerPrefs.labels);
+  setHydroLayerVisibility(hydroLayers(id,HYDRO_CONTOUR_SUFFIXES),on&&mapLayerPrefs.contours);
 }
-function setGlacierLayerVisibility(ids,on){for(const id of ids)if(map.getLayer(id))map.setLayoutProperty(id,'visibility',on?'visible':'none')}
+function updateAllHydroVectors(){for(const id of Object.keys(HYDRO_PACKS))updateHydroVector(id)}
+function setHydroLayerVisibility(ids,on){for(const id of ids)if(map.getLayer(id))map.setLayoutProperty(id,'visibility',on?'visible':'none')}
 const layerMenu=document.querySelector('#map-layer-menu'),layerMenuButton=document.querySelector('#layer-menu-button'),labelToggle=document.querySelector('#labels-layer-toggle'),contourToggle=document.querySelector('#contours-layer-toggle');
 labelToggle.checked=mapLayerPrefs.labels;contourToggle.checked=mapLayerPrefs.contours;
-function syncLayerMenu(){const hasLocal=selectedRegion?.id==='tahoe'||selectedRegion?.id==='glacier';for(const toggle of [labelToggle,contourToggle])toggle.disabled=!hasLocal;document.querySelector('#layer-menu-footnote').textContent=hasLocal?'Offline vector layers':'Select a built map region to manage its layers';}
+function syncLayerMenu(){const hasLocal=selectedRegion?.id==='tahoe'||Object.keys(HYDRO_PACKS).includes(selectedRegion?.id);for(const toggle of [labelToggle,contourToggle])toggle.disabled=!hasLocal;document.querySelector('#layer-menu-footnote').textContent=hasLocal?'Offline vector layers':'Select a built map region to manage its layers';}
 function setLayerMenu(open){layerMenu.classList.toggle('hidden',!open);layerMenuButton.setAttribute('aria-expanded',String(open));if(open)syncLayerMenu()}
 layerMenuButton.onclick=()=>setLayerMenu(layerMenu.classList.contains('hidden'));document.querySelector('#close-layer-menu').onclick=()=>setLayerMenu(false);
-labelToggle.onchange=()=>{mapLayerPrefs.labels=labelToggle.checked;localStorage.setItem('trailmap.terrainLab.layer.labels',String(labelToggle.checked));updateTahoeVector();updateGlacierVector()};
-contourToggle.onchange=()=>{mapLayerPrefs.contours=contourToggle.checked;localStorage.setItem('trailmap.terrainLab.layer.contours',String(contourToggle.checked));updateTahoeVector();updateGlacierVector()};
+labelToggle.onchange=()=>{mapLayerPrefs.labels=labelToggle.checked;localStorage.setItem('trailmap.terrainLab.layer.labels',String(labelToggle.checked));updateTahoeVector();updateAllHydroVectors()};
+contourToggle.onchange=()=>{mapLayerPrefs.contours=contourToggle.checked;localStorage.setItem('trailmap.terrainLab.layer.contours',String(contourToggle.checked));updateTahoeVector();updateAllHydroVectors()};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')setLayerMenu(false)});
 function filterAgencies(){if(!map.getLayer('pilot-boundaries-line'))return;if(!document.querySelector('[data-agency]'))return;const selected=[...document.querySelectorAll('[data-agency]:checked')].map(x=>x.dataset.agency);const filter=['in',['get','agency'],['literal',selected]];['pilot-boundaries-line','pilot-boundary-fill','tahoe-boundary-line','tahoe-boundary-fill'].forEach(id=>{if(map.getLayer(id))map.setFilter(id,filter)})}
 
 let touchStart = null, previousTap = null, lastTouchPlacement = -Infinity;
 function placeOnMap(event) {
-  if (!document.querySelector('#print-overlay').classList.contains('hidden') || probeMode || map.getTerrain()) return false;
+  if (labCompareMode || !document.querySelector('#print-overlay').classList.contains('hidden') || probeMode || map.getTerrain()) return false;
   const coordinates = [event.lngLat.lng, event.lngLat.lat];
   if (placementMode === 'pin') placePin(coordinates);
   else if (placementMode === 'move') moveRoutePoint(movingPointId, coordinates);

@@ -352,12 +352,15 @@ final class TrailMapUITests: XCTestCase {
         let toggle = app.buttons["planner.elevationProfile.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 8))
         XCTAssertEqual(toggle.label, "Elevation profile")
+        waitForValue("Collapsed", element: toggle, timeout: 3)
+
+        toggle.tap()
         waitForValue("Expanded", element: toggle, timeout: 3)
         let placeholder = app.descendants(matching: .any)["planner.profilePlaceholder"]
         XCTAssertTrue(placeholder.waitForExistence(timeout: 5))
 
         var railFrames: [CGRect] = []
-        for name in ["Undo", "Add point", "Add pin", "Routing mode: Magnet"] {
+        for name in ["More Options", "Routing mode: Magnet", "Add pin", "Add point"] {
             let control = app.buttons[name]
             XCTAssertTrue(control.waitForExistence(timeout: 5), "Missing Create rail control \(name)")
             XCTAssertEqual(control.frame.height, 44, accuracy: 1.5, "\(name) must remain at least a 44-point target")
@@ -366,15 +369,26 @@ final class TrailMapUITests: XCTestCase {
         if let firstRail = railFrames.first {
             XCTAssertTrue(railFrames.allSatisfy { abs($0.minY - firstRail.minY) < 2 },
                           "Create editing controls must share one bottom row")
+            for pair in zip(railFrames, railFrames.dropFirst()) {
+                XCTAssertLessThan(pair.0.minX, pair.1.minX,
+                                  "Create rail order must be More Options, routing mode, pin, point")
+            }
             XCTAssertGreaterThan(firstRail.minY, placeholder.frame.maxY - 2,
                                  "Create editing controls must sit below the full-width elevation plot")
+            for identifier in ["planner.undo", "planner.redo"] {
+                let history = app.buttons[identifier]
+                XCTAssertTrue(history.waitForExistence(timeout: 5), "Missing Create history control \(identifier)")
+                XCTAssertEqual(history.frame.height, 44, accuracy: 1.5, "\(identifier) must remain a 44-point target")
+                XCTAssertLessThan(history.frame.maxY, firstRail.minY + 2,
+                                  "\(identifier) must sit in the row above the editing rail")
+            }
         }
 
         toggle.tap()
         waitForValue("Collapsed", element: toggle, timeout: 3)
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 3),
                       "Closing the Create elevation disclosure must hide the plot placeholder")
-        for name in ["Undo", "Add point", "Add pin", "Routing mode: Magnet"] {
+        for name in ["More Options", "Routing mode: Magnet", "Add pin", "Add point"] {
             XCTAssertTrue(app.buttons[name].exists,
                           "\(name) must remain reachable while the elevation plot is closed")
         }
@@ -522,7 +536,11 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 10))
         let scale = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map scale")).firstMatch
         XCTAssertTrue(scale.waitForExistence(timeout: 8), "Camera feedback should arrive before tapping the pinned start")
-        Thread.sleep(forTimeInterval: 2.0)
+        let readiness = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", "explorer hit testing ready"),
+            object: summary)
+        XCTAssertEqual(XCTWaiter.wait(for: [readiness], timeout: 10), .completed,
+                       "Explorer hit testing must become ready before tapping the pinned fixture center")
         attach("Route Explorer clustered trailhead")
 
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -549,9 +567,9 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 5),
                       "Clearing the active route should restore the remembered explorer layer")
 
-        app.buttons["Map layers"].tap()
-        XCTAssertTrue(app.buttons["Route Explorer"].waitForExistence(timeout: 3))
-        app.buttons["Route Explorer"].tap()
+        let explorerControl = app.buttons["mapControl.routeExplorer"]
+        XCTAssertTrue(explorerControl.waitForExistence(timeout: 3))
+        explorerControl.tap()
         XCTAssertTrue(summary.waitForNonExistence(timeout: 5),
                       "Turning off the persisted explorer layer should remove discovery affordances")
     }
@@ -834,6 +852,7 @@ final class TrailMapUITests: XCTestCase {
 
         add("38.878143,-120.088872")
         add("38.875320,-120.102946")
+        expandCreateElevationIfNeeded()
         XCTAssertTrue(app.descendants(matching: .any)["planner.liveProfile"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Accept direct legs"].exists)
         assertCreateControlsDoNotOverlap()
@@ -870,6 +889,7 @@ final class TrailMapUITests: XCTestCase {
         app.staticTexts["Untitled Route"].tap()
         XCTAssertTrue(app.buttons["Edit route"].waitForExistence(timeout: 5))
         app.buttons["Edit route"].tap()
+        expandCreateElevationIfNeeded()
         XCTAssertTrue(app.descendants(matching: .any)["planner.liveProfile"].firstMatch.waitForExistence(timeout: 10))
         // Reopening a persisted route must show the saved status dot.
         waitForValue("Saved", element: saveStatus(), timeout: 5)
@@ -1485,7 +1505,21 @@ final class TrailMapUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed)
     }
 
+    /// The Create elevation graph starts collapsed; helpers that assert plot
+    /// content or full-layout geometry expand it first, mirroring the user.
+    private func expandCreateElevationIfNeeded() {
+        let profile = app.descendants(matching: .any)["planner.liveProfile"].firstMatch
+        guard !profile.exists else { return }
+        let toggle = app.buttons["planner.elevationProfile.toggle"]
+        guard toggle.waitForExistence(timeout: 5), toggle.isEnabled else { return }
+        if (toggle.value as? String) == "Collapsed" {
+            toggle.tap()
+            waitForValue("Expanded", element: toggle, timeout: 3)
+        }
+    }
+
     private func assertStraightLeg() {
+        expandCreateElevationIfNeeded()
         let profile = app.descendants(matching: .any)["planner.liveProfile"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 5))
         let value = profile.value as? String ?? ""
@@ -1504,6 +1538,7 @@ final class TrailMapUITests: XCTestCase {
     /// catches regressions where the top controls collide or the right rail
     /// covers the graph or native tab bar on phone-sized layouts.
     private func assertCreateControlsDoNotOverlap() {
+        expandCreateElevationIfNeeded()
         let close = app.buttons["Close route editor"]
         let save = app.buttons["Save route"]
         let picker = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Current map:")).firstMatch

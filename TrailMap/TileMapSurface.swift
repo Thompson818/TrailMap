@@ -132,7 +132,8 @@ private enum TileMapStyle {
         cartography: TileMapCartography? = nil,
         coverageBounds: (west: Double, south: Double, east: Double, north: Double)? = nil,
         footprint: RegionFootprint? = nil,
-        elevationUnit: DisplayElevationUnit = .feet
+        elevationUnit: DisplayElevationUnit = .feet,
+        terrainTileSize: Int = 256
     ) -> String {
         let tileSchemaProfile = tileSchema ?? (variant == "glacier" || variant == "yosemite" ? "hydro-v1" : "ranked-v1")
         let reliefProfile = relief ?? (variant == "glacier" ? "soft" : variant == "yosemite" ? "high-detail" : "balanced")
@@ -160,7 +161,6 @@ private enum TileMapStyle {
                 "pins": ["type": "geojson", "data": empty],
                 "directions": ["type": "geojson", "data": empty],
                 "explorer-routes": ["type": "geojson", "data": empty],
-                "explorer-glints": ["type": "geojson", "data": empty],
                 "explorer-badges": ["type": "geojson", "data": empty]
             ]
         ]
@@ -193,7 +193,7 @@ private enum TileMapStyle {
                 "type": "raster-dem",
                 "url": "pmtiles://" + terrainURL.absoluteString,
                 "encoding": "terrarium",
-                "tileSize": 256
+                "tileSize": terrainTileSize
             ]
             var hillshadePaint: [String: Any] = [
                 "hillshade-exaggeration": regionalCartography ? z(6.2, 0, 7.2, 0.34, 10, 0.32, 12, 0.28, 14, 0.20, 16, 0.16) as Any : 0.45,
@@ -220,6 +220,13 @@ private enum TileMapStyle {
                     "hillshade-illumination-anchor": "map"
                 ]
             }
+            #if DEBUG
+            if let snapshot = DebugVisualizationSnapshot.loaded,
+               let region = RegionMapRegistry.all.first(where: { $0.pmtilesURL == pmtilesURL }),
+               let intensity = snapshot.matching(packID: region.regionID)?.variant.hillshadeIntensity {
+                hillshadePaint["hillshade-exaggeration"] = intensity
+            }
+            #endif
             relief = [[
                 "id": "terrain-hillshade",
                 "type": "hillshade",
@@ -314,7 +321,7 @@ private enum TileMapStyle {
         // relative band without changing label collision semantics.
         let overlay = overlayLayers()
         let explorer = explorerLayers()
-        let explorerInkIDs: Set<String> = ["explorer-route-casing", "explorer-route-core", "explorer-route-glints"]
+        let explorerInkIDs: Set<String> = ["explorer-route-casing", "explorer-route-core"]
         let explorerInk = explorer.filter { explorerInkIDs.contains($0["id"] as? String ?? "") }
         let explorerMarkers = explorer.filter { !explorerInkIDs.contains($0["id"] as? String ?? "") }
         let inkIDs: Set<String> = ["route-lines", "route-direct-lines", "route-direction-arrows"]
@@ -397,7 +404,8 @@ private enum TileMapStyle {
         let waterNamed = glacier ? any(named, nonempty("NHD:GNIS_Name")) : named
         // NHD lake/reservoir classes need no Tahoe label rank. Use an
         // established class for early Glacier water and defer small/unknown polygons.
-        let largeLake = any(inside(get("water"), ["lake", "reservoir"]),
+        let largeLake = any(inside(get("water"), ["lake", "reservoir", "sea", "ocean", "strait", "sound", "bay", "channel", "inlet"]),
+                            inside(get("natural"), ["bay", "strait"]),
                             inside(["to-string", get("NHD:FCode")], ["39009", "43600"]))
         let broadLake = all(not(eq(get("water"), "pond")), largeLake)
         let rank: [Any] = ["to-number", get("label_rank"), 0]
@@ -1262,9 +1270,6 @@ private enum TileMapStyle {
              "layout": ["line-cap": "round", "line-join": "round"],
              "paint": ["line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "emphasized"], true], 3.2, 2.1],
                        "line-opacity": ["get", "opacity"]]],
-            ["id": "explorer-route-glints", "type": "line", "source": "explorer-glints",
-             "layout": ["line-cap": "round", "line-join": "round"],
-             "paint": ["line-color": "#f7f2e5", "line-width": 3.1, "line-opacity": 0.72]],
             ["id": "explorer-start-badge-circles", "type": "circle", "source": "explorer-badges",
              "paint": ["circle-radius": ["case", [">", ["get", "count"], 1], 15, 12],
                        "circle-color": "#313438", "circle-stroke-color": "#f2f2ef",
@@ -1397,12 +1402,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     private var lastOverlayData: Data?
     private var lastDirectionData: Data?
     private var lastExplorerRouteData: Data?
-    private var lastExplorerGlintData: Data?
     private var lastExplorerBadgeData: Data?
-    private var explorerShimmerTimer: Timer?
-    private var explorerShimmerPhase = 0.0
-    private var explorerGlintLines: [(routeID: String, line: [[Double]], length: Double)] = []
-    private var lastExplorerCameraActivity = Date.distantPast
     private var onMapTap: (([Double]) -> Void)?
     var onMarkerTap: (([Double]) -> Void)?
     var onMarkerMove: (([Double], [Double]) -> Void)?
@@ -1423,6 +1423,9 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     var pitchPolicy: TileMapPitchPolicy = .unrestricted {
         didSet { applyPitchPolicy() }
     }
+    #if DEBUG
+    var debugABCamera: DebugVisualizationSnapshot.Camera?
+    #endif
     /// Presentation-only unit for elevation labels. The style is built in this
     /// unit; updates mutate only the three text expressions below in place.
     var elevationUnit: DisplayElevationUnit = .feet {
@@ -1516,8 +1519,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { explorerShimmerTimer?.invalidate() }
-
     private func applyPitchPolicy() {
         let flat = pitchPolicy == .flat
         isPitchEnabled = !flat
@@ -1609,23 +1610,7 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     func setExplorerOverlay(_ overlay: RouteExplorerRenderModel, onTap: ((RouteExplorerTap) -> Void)?) {
         explorerOverlay = overlay
         onExplorerTap = onTap
-        rebuildExplorerGlintLines()
         applyExplorerOverlay()
-        syncExplorerShimmerTimer()
-    }
-
-    private func rebuildExplorerGlintLines() {
-        var longest: [String: (line: [[Double]], length: Double)] = [:]
-        for line in explorerOverlay.lines where explorerOverlay.shimmerRouteIDs.contains(line.routeID) {
-            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
-            if length > (longest[line.routeID]?.length ?? 0) {
-                longest[line.routeID] = (line.coordinates, length)
-            }
-        }
-        explorerGlintLines = explorerOverlay.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap {
-            guard let match = longest[$0] else { return nil }
-            return ($0, match.line, match.length)
-        }
     }
 
     func setSelection(point: [Double]?, pin: [Double]?) {
@@ -2035,19 +2020,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         return (collection(routes), collection(badges))
     }
 
-    private static func explorerGlintsGeoJSON(_ lines: [(routeID: String, line: [[Double]], length: Double)],
-                                              shimmerPhase: Double) -> Data? {
-        let glints = lines.compactMap { item -> [String: Any]? in
-            let coordinates = RouteExplorerEngine.glint(for: item.line, routeID: item.routeID,
-                                                        phase: shimmerPhase, totalMeters: item.length)
-            guard coordinates.count > 1 else { return nil }
-            return ["type": "Feature",
-                    "properties": ["routeID": item.routeID],
-                    "geometry": ["type": "LineString", "coordinates": coordinates]] as [String: Any]
-        }
-        return try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": glints], options: [.sortedKeys])
-    }
-
     private func applyExplorerOverlay() {
         guard let style else { return }
         let data = Self.explorerGeoJSON(explorerOverlay)
@@ -2060,32 +2032,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
            let shape = try? MLNShape(data: badges, encoding: String.Encoding.utf8.rawValue) {
             (style.source(withIdentifier: "explorer-badges") as? MLNShapeSource)?.shape = shape
             lastExplorerBadgeData = badges
-        }
-    }
-
-    private func syncExplorerShimmerTimer() {
-        let active = !explorerOverlay.shimmerRouteIDs.isEmpty
-        if active, explorerShimmerTimer == nil {
-            explorerShimmerTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                self?.updateExplorerShimmer()
-            }
-        } else if !active {
-            explorerShimmerTimer?.invalidate()
-            explorerShimmerTimer = nil
-        }
-        updateExplorerShimmer(advance: false)
-    }
-
-    private func updateExplorerShimmer(advance: Bool = true) {
-        guard let style else { return }
-        if advance, window != nil, Date().timeIntervalSince(lastExplorerCameraActivity) > 0.35 {
-            explorerShimmerPhase = (explorerShimmerPhase + 0.0125).truncatingRemainder(dividingBy: 1)
-        }
-        let glints = Self.explorerGlintsGeoJSON(explorerGlintLines, shimmerPhase: explorerShimmerPhase)
-        if let glints, glints != lastExplorerGlintData,
-           let shape = try? MLNShape(data: glints, encoding: String.Encoding.utf8.rawValue) {
-            (style.source(withIdentifier: "explorer-glints") as? MLNShapeSource)?.shape = shape
-            lastExplorerGlintData = glints
         }
     }
 
@@ -2272,7 +2218,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         lastOverlayData = nil
         lastDirectionData = nil
         lastExplorerRouteData = nil
-        lastExplorerGlintData = nil
         lastExplorerBadgeData = nil
         applyElevationUnit()
         applyOverlay()
@@ -2308,6 +2253,13 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
         guard !didFitRegion else { return }
         didFitRegion = true
         #if DEBUG
+        if let camera = debugABCamera {
+            let center = CLLocationCoordinate2D(latitude: camera.center[1], longitude: camera.center[0])
+            let zoom = max(minimumZoomLevel, min(maximumZoomLevel, camera.zoom))
+            setCenter(center, zoomLevel: zoom, animated: false)
+            setDirection(camera.bearing, animated: false)
+            return
+        }
         // Debug/screenshot harness: `-debug-camera <lon> <lat> <zoom>` pins the
         // initial camera so simctl-driven runs land on a fixed view.
         let args = ProcessInfo.processInfo.arguments
@@ -2325,7 +2277,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
     }
 
     func mapView(_: MLNMapView, regionIsChangingWith _: MLNCameraChangeReason) {
-        lastExplorerCameraActivity = Date()
         updateSelectionCircle()
 #if DEBUG
         if qaProbeEnabled {
@@ -2541,6 +2492,16 @@ struct TileMapSurface: UIViewRepresentable {
     var explorerOverlay: RouteExplorerRenderModel = .empty
     var onExplorerTap: ((RouteExplorerTap) -> Void)? = nil
 
+    /// Identity of the pack bytes and sidecar set used to construct the native
+    /// style. UIViewRepresentable reuses the view when these inputs change, so
+    /// callers use this as the SwiftUI identity to force a fresh style after a
+    /// same-region pack replacement (mirroring the terrain renderer contract).
+    static func identity(for source: RegionMapSource) -> String {
+        let artifactPaths = [source.pmtilesURL, source.terrainURL, source.contoursURL, source.cartographyURL]
+            .compactMap { $0?.path }
+        return ([source.regionID, source.revision ?? ""] + artifactPaths).joined(separator: "|")
+    }
+
     func makeUIView(context: Context) -> UIView {
         let variant = styleVariant ?? RegionMapRegistry.styleVariant(forPMTiles: pmtilesURL)
         let region = RegionMapRegistry.all.first { $0.pmtilesURL == pmtilesURL }
@@ -2554,8 +2515,12 @@ struct TileMapSurface: UIViewRepresentable {
                                                            regionalCartography: region != nil,
                                                            cartography: data, coverageBounds: regionBounds ?? region?.coverageBounds,
                                                            footprint: region?.footprint,
-                                                           elevationUnit: elevationUnit),
+                                                           elevationUnit: elevationUnit,
+                                                           terrainTileSize: region?.terrainTileSize ?? 256),
                                pitchPolicy: pitchPolicy, elevationUnit: elevationUnit)
+        #if DEBUG
+        view.debugABCamera = DebugVisualizationSnapshot.loaded?.matching(packID: region?.regionID)?.camera
+        #endif
         view.regionalCartography = data
         view.onMarkerTap = onMarkerTap
         view.onMarkerMove = onMarkerMove

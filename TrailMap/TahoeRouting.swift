@@ -38,6 +38,14 @@ enum TahoeResources {
         return (try? JSONDecoder().decode([Place].self, from: data)) ?? []
     }
 
+    private static func sqliteTableExists(_ db: OpaquePointer, _ table: String) -> Bool {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, table, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
     private static func places(fromSQLite url: URL) -> [Place] {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = handle else {
@@ -45,13 +53,43 @@ enum TahoeResources {
             return []
         }
         defer { sqlite3_close(db) }
+
+        let hasCategories = sqliteTableExists(db, "place_categories")
+        let hasAliases = sqliteTableExists(db, "place_aliases")
+        var aliasesByID: [Int64: [String]] = [:]
+        if hasAliases {
+            var aliasQuery: OpaquePointer?
+            if sqlite3_prepare_v2(db, "SELECT place_id, alias FROM place_aliases ORDER BY place_id, alias", -1, &aliasQuery, nil) == SQLITE_OK {
+                while sqlite3_step(aliasQuery) == SQLITE_ROW {
+                    let placeID = sqlite3_column_int64(aliasQuery, 0)
+                    if let raw = sqlite3_column_text(aliasQuery, 1) {
+                        aliasesByID[placeID, default: []].append(String(cString: raw))
+                    }
+                }
+            }
+            sqlite3_finalize(aliasQuery)
+        }
+
         var query: OpaquePointer?
         defer { sqlite3_finalize(query) }
-        guard sqlite3_prepare_v2(db, "SELECT name, lon, lat FROM places ORDER BY normalized, name", -1, &query, nil) == SQLITE_OK else { return [] }
+        let sql = hasCategories
+            ? "SELECT places.id, places.name, places.lon, places.lat, place_categories.kind FROM places LEFT JOIN place_categories ON place_categories.place_id=places.id ORDER BY places.normalized, places.name"
+            : "SELECT id, name, lon, lat, NULL FROM places ORDER BY normalized, name"
+        guard sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK else { return [] }
         var result: [Place] = []
         while sqlite3_step(query) == SQLITE_ROW {
-            let name = sqlite3_column_text(query, 0).map { String(cString: $0) } ?? ""
-            result.append(Place(name: name, coordinate: [sqlite3_column_double(query, 1), sqlite3_column_double(query, 2)]))
+            let placeID = sqlite3_column_int64(query, 0)
+            let name = sqlite3_column_text(query, 1).map { String(cString: $0) } ?? ""
+            let kind: String?
+            if sqlite3_column_type(query, 4) == SQLITE_NULL {
+                kind = nil
+            } else {
+                kind = sqlite3_column_text(query, 4).map { String(cString: $0) }
+            }
+            result.append(Place(name: name,
+                                coordinate: [sqlite3_column_double(query, 2), sqlite3_column_double(query, 3)],
+                                kind: kind,
+                                aliases: aliasesByID[placeID]))
         }
         return result
     }
@@ -175,14 +213,27 @@ private final class TahoeRoutingRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var instances: [String: TahoeRouting] = [:]
 
+    private func key(for directory: URL?) -> String {
+        guard let directory else { return "none" }
+        var path = directory.standardizedFileURL.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
     func instance(for directory: URL?) -> TahoeRouting {
         lock.lock()
         defer { lock.unlock() }
-        let key = directory?.path ?? "none"
+        let key = key(for: directory)
         if let existing = instances[key] { return existing }
         let created = TahoeRouting(directory: directory)
         instances[key] = created
         return created
+    }
+
+    func invalidate(for directory: URL?) {
+        lock.lock()
+        defer { lock.unlock() }
+        instances.removeValue(forKey: key(for: directory))
     }
 }
 
@@ -195,6 +246,13 @@ actor TahoeRouting {
     /// straight-line legs instead of throwing.
     static func forRegion(_ regionID: String?) -> TahoeRouting {
         TahoeRoutingRegistry.shared.instance(for: RegionResources.directory(for: regionID))
+    }
+
+    /// Drop the cached router for a pack directory after its bytes are replaced.
+    /// The next `forRegion` call reparses graph/DEM sidecars and starts with an
+    /// empty leg cache; any in-flight route keeps its private old instance.
+    static func invalidate(for directory: URL?) {
+        TahoeRoutingRegistry.shared.invalidate(for: directory)
     }
 
     private struct Edge {

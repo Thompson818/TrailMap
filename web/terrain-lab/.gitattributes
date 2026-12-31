@@ -1,0 +1,2 @@
+# The route editor regression searches app.js for an exact LF-delimited snippet.
+app.js text eol=lf

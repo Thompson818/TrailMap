@@ -1,0 +1,8 @@
+# Python dependencies for build_washington_ultralight.py.
+# The heavyweight geospatial inputs are downloaded separately; installing this
+# file does not download map data.
+numpy==2.6.0
+osmium==4.4.0
+pillow==13.0.0
+contourpy==1.4.0
+shapely==2.2.0

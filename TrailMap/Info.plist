@@ -96,5 +96,33 @@
 	</array>
 	<key>TrailMapPackCatalogURL</key>
 	<string>https://raw.githubusercontent.com/Thompson818/trailmap-region-packs/main/catalog.json</string>
+	<!-- Version-1 multi-repository contract: the array below is authoritative
+	     for multi-repository-aware builds and is ordered by presentation priority.
+	     Each dictionary has non-empty string `name` and `catalogURL` values; unknown
+	     entry fields may be ignored by older clients. TrailMapPackCatalogURL remains
+	     equal to the first catalogURL for pre-multi-repository builds and fallback use. -->
+	<key>TrailMapPackCatalogRepositoriesVersion</key>
+	<integer>1</integer>
+	<key>TrailMapPackCatalogRepositories</key>
+	<array>
+		<dict>
+			<key>name</key>
+			<string>TrailMap Official</string>
+			<key>catalogURL</key>
+			<string>https://raw.githubusercontent.com/Thompson818/trailmap-region-packs/main/catalog.json</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>TrailMap Thru-Hike</string>
+			<key>catalogURL</key>
+			<string>https://raw.githubusercontent.com/Thompson818/trailmap-thruhike-packs/main/catalog.json</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>TrailMap Ultralight</string>
+			<key>catalogURL</key>
+			<string>https://raw.githubusercontent.com/Thompson818/trailmap-ultralight-packs/main/catalog.json</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -136,7 +136,7 @@ def cmd_build_region(args):
     for tool in (args.tippecanoe, args.pmtiles_cli):
         tool_path = Path(tool)
         if tool_path.parent.is_dir():
-            env['PATH'] = f"{tool_path.parent}:{env['PATH']}"
+            env['PATH'] = f"{tool_path.parent}{os.pathsep}{env['PATH']}"
 
     log_path = build_root / f'{region_id}-build.log'
     print(f'[build-region] region={region_id} log={log_path}', flush=True)

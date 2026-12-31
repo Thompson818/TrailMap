@@ -83,6 +83,7 @@ def fast(artifacts, cache, requested_checks=None):
         ("tahoe-routing", "Tests/TahoeRoutingSmoke.swift", ["TrailMap/TahoeDevelopment", str(artifacts)], "common"),
         ("included-routes", "Tests/IncludedRouteCatalogSmoke.swift", included_route_arguments, "common"),
         ("route-explorer", "Tests/RouteExplorerSmoke.swift", ["TestFixtures/routes.sqlite"], "common"),
+        ("route-editing", "Tests/RouteEditingSmoke.swift", [], "common"),
         ("route-direction", "Tests/RouteDirectionSmoke.swift", [], "direction"),
         ("production-direction", "Tests/ProductionRouteDirectionSmoke.swift", [], "direction"),
         ("battery-core", "Tests/BatteryTestCoreSmoke.swift", [], "battery"),

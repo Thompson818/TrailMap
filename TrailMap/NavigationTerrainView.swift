@@ -1,7 +1,147 @@
 import CoreFoundation
 import CoreLocation
+import Foundation
 import SwiftUI
 import WebKit
+
+#if DEBUG
+/// Browser Terrain Lab A/B export. Only scalar visualization settings cross
+/// this seam; pack selection and resource resolution stay with the app.
+struct DebugVisualizationSnapshot: Decodable {
+    struct Viewport: Decodable {
+        let width: Int
+        let height: Int
+
+        var isValid: Bool { (240...1600).contains(width) && (240...1600).contains(height) }
+    }
+
+    struct Camera: Decodable {
+        let center: [Double]
+        let zoom: Double
+        let bearing: Double
+        let pitch: Double
+
+        var isValid: Bool {
+            center.count == 2 &&
+                DebugVisualizationSnapshot.inRange(center[0], -180...180) &&
+                DebugVisualizationSnapshot.inRange(center[1], -85.051129...85.051129) &&
+                DebugVisualizationSnapshot.inRange(zoom, -2...22) &&
+                DebugVisualizationSnapshot.inRange(bearing, -180...180) &&
+                DebugVisualizationSnapshot.inRange(pitch, 0...55)
+        }
+    }
+
+    struct Variant: Decodable {
+        enum Region: String, Decodable {
+            case tahoe, glacier
+
+            var packID: String {
+                switch self {
+                case .tahoe: return "tahoe-desolation"
+                case .glacier: return "glacier-national-park"
+                }
+            }
+        }
+
+        let region: Region
+        let terrain: Bool
+        let hillshadeIntensity: Double?
+
+        private enum CodingKeys: String, CodingKey { case region, terrain, hillshadeIntensity }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            region = try values.decode(Region.self, forKey: .region)
+            terrain = try values.decode(Bool.self, forKey: .terrain)
+            if try values.decodeNil(forKey: .hillshadeIntensity) {
+                hillshadeIntensity = nil
+            } else {
+                hillshadeIntensity = try values.decode(Double.self, forKey: .hillshadeIntensity)
+            }
+        }
+
+        var isValid: Bool {
+            hillshadeIntensity.map { DebugVisualizationSnapshot.inRange($0, 0...1) } ?? true
+        }
+    }
+
+    struct Variants: Decodable {
+        let a: Variant
+        let b: Variant
+    }
+
+    struct Selection {
+        let camera: Camera
+        let variant: Variant
+
+        func matching(packID: String?) -> Selection? {
+            variant.region.packID == packID ? self : nil
+        }
+    }
+
+    struct WebOptions: Encodable {
+        let bearing: Double
+        let pitch: Double
+        let terrain: Bool
+        let hillshadeIntensity: Double?
+    }
+
+    let schemaVersion: Int
+    let viewport: Viewport
+    let camera: Camera
+    let variants: Variants
+
+    static let loaded: Selection? = load(arguments: ProcessInfo.processInfo.arguments)
+
+    private static func inRange(_ value: Double, _ range: ClosedRange<Double>) -> Bool {
+        value.isFinite && range.contains(value)
+    }
+
+    private static func load(arguments: [String]) -> Selection? {
+        let snapshotFlags = arguments.indices.filter { arguments[$0] == "-debug-ab-snapshot" }
+        let variantFlags = arguments.indices.filter { arguments[$0] == "-debug-ab-variant" }
+        guard !snapshotFlags.isEmpty || !variantFlags.isEmpty else { return nil }
+        guard snapshotFlags.count == 1, variantFlags.count == 1,
+              let snapshotIndex = snapshotFlags.first, let variantIndex = variantFlags.first,
+              arguments.indices.contains(snapshotIndex + 1), arguments.indices.contains(variantIndex + 1),
+              let url = snapshotURL(arguments[snapshotIndex + 1]),
+              ["a", "b"].contains(arguments[variantIndex + 1]) else {
+            NSLog("TrailMap A/B: expected -debug-ab-snapshot <path> and -debug-ab-variant a|b.")
+            return nil
+        }
+        let sizeLimit = 64 * 1024
+        guard let file = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              file.isRegularFile == true, let size = file.fileSize, (1...sizeLimit).contains(size),
+              let data = try? Data(contentsOf: url), data.count <= sizeLimit,
+              let snapshot = try? JSONDecoder().decode(Self.self, from: data),
+              snapshot.schemaVersion == 1, snapshot.viewport.isValid, snapshot.camera.isValid,
+              snapshot.variants.a.isValid, snapshot.variants.b.isValid else {
+            NSLog("TrailMap A/B: snapshot unavailable or invalid (expected a v1 JSON export, at most 64 KiB).")
+            return nil
+        }
+        let arm = arguments[variantIndex + 1]
+        let variant = arm == "a" ? snapshot.variants.a : snapshot.variants.b
+        NSLog("TrailMap A/B: loaded variant %@; applies only to %@.", arm, variant.region.packID)
+        return Selection(camera: snapshot.camera, variant: variant)
+    }
+
+    private static func snapshotURL(_ path: String) -> URL? {
+        guard !path.isEmpty, !path.hasPrefix("-"), !path.contains("\0") else { return nil }
+        #if targetEnvironment(simulator)
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        }
+        #endif
+        guard path != ".", path != "..", !path.contains("/"), !path.contains("\\"), !path.contains(":"),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        else { return nil }
+        let directory = documents.resolvingSymlinksInPath()
+        let file = directory.appendingPathComponent(path, isDirectory: false).resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent().path == directory.path else { return nil }
+        return file
+    }
+}
+#endif
 
 /// Terrain rendering is data-driven: the resolved pack supplies the vector
 /// schema, relief profile, cartography sidecar, and attribution for any
@@ -13,6 +153,7 @@ struct NavigationTerrainPack {
     let relief: String
     let attribution: String
     let revision: String?
+    let terrainTileSize: Int
     let bounds: Bounds
     let footprint: RegionFootprint?
     let files: [String: File]
@@ -20,7 +161,7 @@ struct NavigationTerrainPack {
     /// Renderer identity includes the resolved file set and revision so a pack
     /// replacement cannot reuse a WebView whose PMTiles ranges are stale.
     var identity: String {
-        ([region, revision ?? ""] + ["base", "dem", "contours", "cartography"].compactMap { files[$0]?.url.path }).joined(separator: "|")
+        ([region, revision ?? "", String(terrainTileSize)] + ["base", "dem", "contours", "cartography"].compactMap { files[$0]?.url.path }).joined(separator: "|")
     }
 
     struct Bounds: Encodable {
@@ -63,6 +204,7 @@ struct NavigationTerrainPack {
         return Self(region: source.regionID, name: source.name,
                     tileSchema: source.resolvedTileSchema, relief: source.resolvedRelief,
                     attribution: source.resolvedAttribution, revision: source.revision,
+                    terrainTileSize: source.terrainTileSize,
                     bounds: .init(west: coverage.west, south: coverage.south,
                                   east: coverage.east, north: coverage.north),
                     footprint: source.footprint, files: files)
@@ -395,6 +537,7 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
             let relief: String
             let attribution: String
             let revision: String?
+            let terrainTileSize: Int
             let bounds: NavigationTerrainPack.Bounds
             let footprint: RegionFootprint?
             let footprintMask: RegionFootprint?
@@ -405,6 +548,9 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
             let editing: Bool
             let center: [Double]?
             let zoom: Double?
+            #if DEBUG
+            var debugAB: DebugVisualizationSnapshot.WebOptions?
+            #endif
         }
         guard isActive(webView), !started else { return }
         started = true
@@ -414,22 +560,37 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
         var debugZoom: Double?
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if let flag = arguments.firstIndex(of: "-debug-camera"), arguments.indices.contains(flag + 3),
+        let snapshot = DebugVisualizationSnapshot.loaded?.matching(packID: pack.region)
+        if let snapshot {
+            debugCenter = snapshot.camera.center
+            debugZoom = snapshot.camera.zoom
+        } else if let flag = arguments.firstIndex(of: "-debug-camera"), arguments.indices.contains(flag + 3),
            let longitude = Double(arguments[flag + 1]), let latitude = Double(arguments[flag + 2]),
            let zoom = Double(arguments[flag + 3]), (-180...180).contains(longitude), (-85...85).contains(latitude) {
             debugCenter = [longitude, latitude]
             debugZoom = zoom
         }
         #endif
-        let options = Options(region: pack.region, name: pack.name, tileSchema: pack.tileSchema,
-                              relief: pack.relief, attribution: pack.attribution, revision: pack.revision,
-                              bounds: pack.bounds, footprint: pack.footprint,
-                              footprintMask: pack.footprint?.inverse, contours: pack.hasContours,
-                              cartography: pack.files["cartography"] != nil,
-                              elevationUnit: seededUnit == .meters ? "m" : "ft",
-                              instrumentation: treatmentController != nil,
-                              editing: overlays?.editPoints != nil,
-                              center: debugCenter, zoom: debugZoom)
+        let baseOptions = Options(region: pack.region, name: pack.name, tileSchema: pack.tileSchema,
+                                  relief: pack.relief, attribution: pack.attribution, revision: pack.revision,
+                                  terrainTileSize: pack.terrainTileSize,
+                                  bounds: pack.bounds, footprint: pack.footprint,
+                                  footprintMask: pack.footprint?.inverse, contours: pack.hasContours,
+                                  cartography: pack.files["cartography"] != nil,
+                                  elevationUnit: seededUnit == .meters ? "m" : "ft",
+                                  instrumentation: treatmentController != nil,
+                                  editing: overlays?.editPoints != nil,
+                                  center: debugCenter, zoom: debugZoom)
+        #if DEBUG
+        var options = baseOptions
+        if let snapshot {
+            options.debugAB = .init(bearing: snapshot.camera.bearing, pitch: snapshot.camera.pitch,
+                                    terrain: snapshot.variant.terrain,
+                                    hillshadeIntensity: snapshot.variant.hillshadeIntensity)
+        }
+        #else
+        let options = baseOptions
+        #endif
         guard let payload = Self.json(options) else { fail(webView); return }
         recordBridgeCall(script: "await window.navigationTerrain.start(JSON.parse(payload))", payload: payload)
         Task { @MainActor [weak self, weak webView] in

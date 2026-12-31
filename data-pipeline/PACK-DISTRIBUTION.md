@@ -26,6 +26,9 @@ publishing policy are owned separately.
       "name": "Glacier National Park",
       "revision": "2026-12-29.1",
       "replaces": ["2026-06-01.3"],
+      "generationDate": "2026-12-29T18:30:00Z",
+      "packKind": "standard",
+      "routeIndex": {"url": "https://example.org/glacier-route-index.json", "schemaVersion": 1},
       "bytes": 41234567,
       "sha256": "<64 lowercase-or-uppercase hex chars>",
       "downloadURL": "https://github.com/OWNER/trailmap-region-packs/releases/download/TAG/file.trailmappack"
@@ -42,9 +45,72 @@ Client-side validation rejects the whole catalog when any entry has:
 - a `sha256` that is not exactly 64 hex characters
 - a `downloadURL` that is not HTTPS
 
-`replaces` is an ordered, explicit list of source revisions the new revision
-supersedes. Entries are opaque strings matched literally — never compared
-lexicographically. `id` on the client mirrors `regionID`.
+`regionID` is the stable pack ID across revisions and display-name changes;
+`id` on the client mirrors it. `revision` identifies the pack contents and is
+an opaque string matched literally, never sorted or interpreted as a date.
+`replaces` is an ordered, explicit list of revisions of that region superseded
+by the new revision. An update requires a literal match in this list and obeys
+repository pinning; neither a different revision nor a later generation date
+implies replacement. `schemaVersion` indicates wire-format compatibility, not
+content age: catalogs and archive manifests remain at version 1, and a new
+content revision does not require a schema bump.
+
+### Optional pack metadata
+
+Both the archive manifest and the catalog entry may carry `generationDate`
+(an RFC 3339 UTC timestamp string, e.g. `2026-12-29T18:30:00Z`) and `packKind`.
+The generation date describes when the pack was generated; it is not used to
+order revisions or decide upgrades. Legacy manifests and catalog entries may
+omit either field: the generation date is then unknown and the effective kind
+is `standard`.
+
+| `packKind` | Supports routes |
+| --- | --- |
+| `standard` | Yes |
+| `ultralight` | No |
+| `thru-hike` | Yes |
+
+Route capability does not guarantee that routes are included or indexed. An
+explicit unknown kind is a decode error, not a fallback to `standard` that
+could enable routes for an unsupported kind. GeoPDF remains a separate import
+type, not a pack kind.
+
+### Optional remote route index (schemaVersion 1)
+
+An entry's optional `routeIndex` descriptor contains an HTTPS `url` and the
+`schemaVersion` of the separate index document. The index lists only routes
+distributed with that pack revision; it must never include private custom
+routes or other user data. It contains route IDs and display names, not
+geometry:
+
+```json
+{
+  "schemaVersion": 1,
+  "regionID": "glacier-national-park",
+  "revision": "2026-12-29.1",
+  "routes": [{"id": "highline-trail", "name": "Highline Trail"}]
+}
+```
+
+Keep route IDs unique within a pack and stable across revisions for the same
+route, including when its display name changes. Do not reuse an ID for a
+different route. Fetch the index only from a descriptor in the selected
+repository's trusted catalog. Apply the repository's HTTPS trust rules
+(absolute HTTPS URL without credentials or fragments; HTTP 200 on an HTTPS
+final URL). A descriptor is not authorization to add or change a repository.
+Before using the index, require a supported schema version matching the
+descriptor and an exact `(regionID, revision)` match with that catalog entry.
+Scope the result to that repository and pack tuple; do not apply it to another
+source or revision.
+
+A missing descriptor means the pack is unindexed, not that it has no routes.
+An unavailable, invalid, or mismatched index also cannot confirm that a pack
+has no routes. Only a validated index with an empty `routes` array confirms an
+empty index for that pack revision.
+
+Phase 1 implements manifest decoding only. The catalog and index examples
+describe the contract for later integration; no production catalogs, archives,
+endpoints, or publishing settings change.
 
 ## Download and install flow
 

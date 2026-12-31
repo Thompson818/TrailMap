@@ -219,6 +219,16 @@ function layers(regionId, {yosemiteTerrain = false, rankedPeaks = false, elevati
   // label_rank is inverse water bbox area; these bands mirror the tile builder's z6/8/10/12/13 water tiers.
   const waterRank = ['coalesce', ['to-number', ['get', 'label_rank']], 0];
   const waterPolygon = ['==', ['geometry-type'], 'Polygon'];
+  // Hydro-schema tiles do not carry Tahoe label_rank. Treat established large
+  // water classes (including Puget Sound's natural=strait multipolygon) as
+  // early water and defer unknown/small polygons instead of letting a missing
+  // rank coerce every polygon into the lowest rank band.
+  const largeLake = ['any',
+    ['in', ['get', 'water'], ['literal', ['lake', 'reservoir', 'sea', 'ocean', 'strait', 'sound', 'bay', 'channel', 'inlet']]],
+    ['in', ['get', 'natural'], ['literal', ['bay', 'strait']]],
+    ['in', ['to-string', ['get', 'NHD:FCode']], ['literal', ['39009', '43600']]]
+  ];
+  const broadLake = ['all', ['!=', ['get', 'water'], 'pond'], largeLake];
   const waterRankBelow = max => ['<', waterRank, max];
   const waterRankBetween = (min, max) => ['all', ['>=', waterRank, min], ['<', waterRank, max]];
   const waterRankAtLeast = min => ['>=', waterRank, min];
@@ -231,11 +241,16 @@ function layers(regionId, {yosemiteTerrain = false, rankedPeaks = false, elevati
       filter: ['all', waterPolygon, rankFilter],
       paint: waterFillPaint(fadeStart)});
   };
-  addWaterFill('water-fill', waterRankBelow(100), 6, 5.7);
-  addWaterFill('water-fill-medium', waterRankBetween(100, 1000), 8, 7.7);
-  addWaterFill('water-fill-minor', waterRankBetween(1000, 10000), 10, 9.7);
-  addWaterFill('water-fill-detail', waterRankBetween(10000, 50000), 12, 11.7);
-  addWaterFill('water-fill-tiny', waterRankAtLeast(50000), 13, 12.7);
+  if (glacier) {
+    addWaterFill('water-fill', largeLake, 6, 5.7);
+    addWaterFill('water-fill-detail', ['!', largeLake], 9, 8.7);
+  } else {
+    addWaterFill('water-fill', waterRankBelow(100), 6, 5.7);
+    addWaterFill('water-fill-medium', waterRankBetween(100, 1000), 8, 7.7);
+    addWaterFill('water-fill-minor', waterRankBetween(1000, 10000), 10, 9.7);
+    addWaterFill('water-fill-detail', waterRankBetween(10000, 50000), 12, 11.7);
+    addWaterFill('water-fill-tiny', waterRankAtLeast(50000), 13, 12.7);
+  }
   addManagedLayer({id: 'contours-minor', type: 'line', source: 'region-contours', 'source-layer': 'contour', minzoom: 11,
     filter: ['!', ['==', ['get', 'index'], true]],
     paint: {'line-color': '#b6aa8d', 'line-width': z(11, .3, 12, .4, 13.5, .52, 15, .62),
@@ -357,13 +372,6 @@ function layers(regionId, {yosemiteTerrain = false, rankedPeaks = false, elevati
     const waterDisplayNamed = ['any',
       ['all', ['has', 'name'], ['!=', ['get', 'name'], '']],
       ['all', ['has', 'NHD:GNIS_Name'], ['!=', ['get', 'NHD:GNIS_Name'], '']]
-    ];
-    const broadLake = ['all',
-      ['!=', ['get', 'water'], 'pond'],
-      ['any',
-        ['in', ['get', 'water'], ['literal', ['lake', 'reservoir']]],
-        ['in', ['to-string', ['get', 'NHD:FCode']], ['literal', ['39009', '43600']]]
-      ]
     ];
     const glacierLayout = {...waterLabelLayout(z(8, 11, 10, 12.8, 14, 14.5)),
       'text-field': waterDisplayName, 'text-padding': 6};

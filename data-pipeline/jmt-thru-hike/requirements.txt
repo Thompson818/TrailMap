@@ -1,0 +1,8 @@
+# Python dependencies for the JMT corridor pilot scripts.
+# Tippecanoe and the PMTiles CLI are separate executables, not Python packages.
+shapely>=2.0
+pyproj>=3.5
+numpy>=1.24
+Pillow>=10.0
+contourpy>=1.1
+pmtiles>=3.0

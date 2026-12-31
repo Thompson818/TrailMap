@@ -329,6 +329,7 @@ enum RouteBundleCodec {
         let route = document.route
         guard document.format == "trailmap-route", document.version == 2,
               !route.id.isEmpty, route.id.count <= 128,
+              !route.id.hasPrefix("included:"),
               !route.name.isEmpty, route.name.count <= 160,
               route.revision > 0,
               validTimestamp(route.createdAt), validTimestamp(route.updatedAt),

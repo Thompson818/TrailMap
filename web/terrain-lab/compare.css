@@ -1,0 +1,41 @@
+:root { color-scheme: dark; background: #1b1f23; color: #f2f2ef; font: 16px/1.5 system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { padding: clamp(12px, 3vw, 32px); }
+a { color: #ffc1a9; }
+h1 { margin: .25rem 0; line-height: 1.1; }
+h2 { font-size: 1.05rem; }
+button, select, input, textarea { font: inherit; accent-color: #ffc1a9; }
+button, select, input[type="number"] { min-height: 36px; }
+input[type="number"] { width: 6rem; }
+:focus-visible { outline: 2px solid #ffc1a9; outline-offset: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; }
+fieldset { display: flex; flex-wrap: wrap; align-items: center; min-inline-size: 0; gap: 8px 14px; border: 1px solid #575f67; border-radius: 6px; }
+legend { font-weight: 700; }
+label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.panels { display: flex; align-items: start; gap: 12px; overflow: auto; padding: 0 3px 8px; }
+.panels section { flex: none; }
+.panels h2 { margin: 0 0 5px; }
+iframe { display: block; width: var(--map-width, 460px); height: var(--map-height, 420px); border: 0; background: #20242a; }
+.snapshot { max-width: 60rem; }
+textarea { display: block; width: 100%; margin: 5px 0 10px; resize: vertical; font-family: ui-monospace, monospace; }
+#panel-status, #action-status { color: #ffc1a9; }
+
+[hidden] { display: none !important; }
+.guided { margin: 10px 0 14px; }
+.guided h2 { margin: 0 0 4px; }
+#guided-progress { margin: 0 0 4px; color: #ffc1a9; font-weight: 700; }
+#guided-prompt { margin: 0 0 10px; font-weight: 600; }
+.vote-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.vote-row button { min-height: 56px; min-width: 110px; padding: 8px 22px; font-size: 1.25rem; font-weight: 700; border: 1px solid #575f67; border-radius: 8px; background: #262b31; color: inherit; cursor: pointer; }
+.vote-row button:disabled { opacity: .45; cursor: default; }
+.vote-row button:focus-visible { outline: 2px solid #ffc1a9; outline-offset: 2px; }
+.guided-results { max-width: 60rem; margin: 10px 0 14px; }
+#restart { margin-top: 4px; }
+details#manual-controls { margin-top: 18px; }
+details#manual-controls > summary { cursor: pointer; font-weight: 700; min-height: 36px; }
+
+details#guided-note { margin-top: 10px; }
+details#guided-note > summary { cursor: pointer; }
+details#guided-note[open] textarea { width: min(100%, 34rem); margin: 6px 0; }
+details#guided-note label { display: block; margin-top: 6px; }

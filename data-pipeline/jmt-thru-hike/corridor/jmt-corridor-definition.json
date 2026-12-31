@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 1,
+  "id": "jmt-thru-hike",
+  "name": "John Muir Trail",
+  "packKind": "thru-hike",
+  "status": "design-scaffold-not-a-published-coverage-contract",
+  "sourceTrail": {
+    "type": "gpx-derived-from-osm-route-relation",
+    "file": "../source-pin/john-muir-osm-rel1244828.gpx",
+    "sha256": "3a5f9f0d6990aa33f79f4beb7231ea61fc34ca94850ad20354dab9f7f60b60a5",
+    "bytes": 303694,
+    "recordFile": "../source-pin/john-muir-trail-record.toml",
+    "osmRelation": 1244828,
+    "license": "ODbL-1.0",
+    "attribution": "OpenStreetMap contributors",
+    "measuredKm": 329.0,
+    "recordMeasuredKm": 335.8,
+    "publishedKm": 340,
+    "validation": {
+      "trackPointCount": 6874,
+      "trackSegmentCount": 94,
+      "connectedComponentCount": 1,
+      "degreeOneEndpointCount": 2,
+      "note": "The pinned GPX is a connected set of OSM way fragments. It is not serialized in hiking order; chain and orient fragments before using it as an included route. Buffering does not require that ordering. Independent measurement of the pinned GPX itself is about 329.0 km, whereas the upstream trail record reports 335.8 km for the OSM relation; resolve whether the GPX was simplified before approving a production included route."
+    },
+    "unbufferedTrackBounds": {
+      "west": -119.558578,
+      "south": 36.558875,
+      "east": -118.291482,
+      "north": 37.872098
+    },
+    "endpoints": {
+      "yosemiteValleyHappyIsles": {
+        "lon": -119.557779,
+        "lat": 37.732821
+      },
+      "mountWhitneySummit": {
+        "lon": -118.292138,
+        "lat": 36.57859
+      }
+    }
+  },
+  "corridorModel": {
+    "defaultHalfWidthKm": 8,
+    "candidateHalfWidthsKm": [
+      6,
+      8,
+      10
+    ],
+    "processingBufferKm": 2,
+    "geometryRule": "Buffer the union of all JMT way fragments in a local azimuthal-equidistant projection, then union approved access/resupply approach geometry before buffering. The advertised footprint is the resulting polygon. The rectangular coverage object is only its envelope/index hint.",
+    "bufferStyle": {
+      "cap": "round",
+      "join": "round",
+      "quadSegs": 16,
+      "simplifyInitialMeters": 25,
+      "maxManifestRingVertices": 12000
+    },
+    "tileRule": "PMTiles/MBTiles remain rectangular tile matrices. Adaptive size comes from (a) clipping vector features to the polygon before tiling and (b) emitting only raster tiles intersecting the polygon. Header bounds remain the coverage envelope. Clients must use the polygon inverse mask for exact display and membership."
+  },
+  "accessAndResupplyReview": {
+    "decisionRequired": true,
+    "principle": "Do not include towns as large circular blobs. Include the actual approved approach trails/roads as LineString access geometry; towns and trailheads remain validation/search fixtures.",
+    "candidates": [
+      {
+        "name": "Whitney Portal exit corridor",
+        "why": "Most southbound JMT hikers leave the summit plateau by the Whitney Portal trail rather than teleporting at the summit.",
+        "geometryStatus": "must derive from OSM/agency trail geometry before inclusion"
+      },
+      {
+        "name": "Tuolumne Meadows access/services",
+        "why": "Northern resupply and transit node on/near the trail corridor.",
+        "geometryStatus": "likely mostly inside default buffer; verify"
+      },
+      {
+        "name": "Reds Meadow / Devils Postpile / Mammoth Lakes access",
+        "why": "Major resupply and bailout access.",
+        "geometryStatus": "requires explicit approach-line decision; town itself is outside the immediate trail corridor"
+      },
+      {
+        "name": "Vermilion Valley Resort / Lake Edison access",
+        "why": "Common JMT resupply side trip.",
+        "geometryStatus": "requires explicit approach-line decision"
+      },
+      {
+        "name": "Muir Trail Ranch / Florence Lake access",
+        "why": "Common resupply side trip.",
+        "geometryStatus": "requires explicit approach-line decision"
+      },
+      {
+        "name": "Bishop Pass / South Lake access",
+        "why": "Major eastern Sierra resupply/bailout route.",
+        "geometryStatus": "requires explicit approach-line decision"
+      },
+      {
+        "name": "Kearsarge Pass / Onion Valley access",
+        "why": "Major southern resupply/bailout route.",
+        "geometryStatus": "requires explicit approach-line decision"
+      },
+      {
+        "name": "Lone Pine town",
+        "why": "Final logistics town, but not hiking coverage in the narrowest interpretation.",
+        "geometryStatus": "open product decision; do not include without user approval"
+      }
+    ]
+  },
+  "validationFixtures": [
+    {
+      "name": "Happy Isles / Yosemite Valley start",
+      "lon": -119.557779,
+      "lat": 37.732821,
+      "expected": "inside"
+    },
+    {
+      "name": "Tuolumne high point on pinned track",
+      "lon": -119.382069,
+      "lat": 37.872098,
+      "expected": "inside"
+    },
+    {
+      "name": "Mount Whitney summit finish",
+      "lon": -118.292138,
+      "lat": 36.57859,
+      "expected": "inside"
+    },
+    {
+      "name": "West-side far outside control",
+      "lon": -119.9,
+      "lat": 37.3,
+      "expected": "outside"
+    },
+    {
+      "name": "East-side far outside control",
+      "lon": -117.9,
+      "lat": 36.8,
+      "expected": "outside"
+    }
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "plannedComponents": [
+    "corridorFootprint",
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography",
+    "includedJmtRoute"
+  ],
+  "capabilities": {
+    "scopeNote": "Desired corridor capability model. The initial v1 region config deliberately sets includedRoutes false until the schema-v2 route and GPX length audit are approved.",
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true,
+    "customRoutes": true,
+    "includedRoutes": true
+  }
+}

@@ -4,6 +4,29 @@ An isolated fork of the web planner for comparing close-zoom hillshade, previewi
 
 From the workspace root, run `python3 scripts/serve-tahoe-web.py --port 4174` if the pack server is not already running, then open `http://127.0.0.1:4174/terrain-lab/` (use the actual port if different).
 
+## Browser A/B comparison
+
+1. From the workspace root, run `python3 scripts/serve-tahoe-web.py --port 4174` (or `py -3 scripts/serve-tahoe-web.py --port 4174` on Windows with the Python launcher).
+2. Open <http://127.0.0.1:4174/terrain-lab/compare.html>, or follow **Open Terrain Lab A/B comparison** from Terrain Lab. Use HTTP, not `file://`.
+3. Choose Tahoe or Glacier in A to frame both panels, then pan, zoom, or rotate either panel. Set shared pitch and per-panel CSS pixel dimensions. The mesh can be enabled independently in A and B; enable both for a 3D-to-3D comparison. A always uses the balanced hillshade fade. In B, turn off **Use Lab default hillshade** to test a constant intensity from 0 to 1. `null` in JSON means use the Lab hillshade, not zero.
+4. Use **Export JSON** to copy the schema version 1 snapshot from the text box, or paste it there and use **Import JSON**. A snapshot carries both variants (including mesh settings and B's optional `artifactSet: "candidate"` slot), one logical camera and one viewport size shared by the two iframes. Old snapshots without the slot use the shared pack. Invalid snapshots leave the comparison unchanged.
+
+Both panels use the actual Terrain Lab renderer with route editing, route/pin overlays, and layer preference controls removed; labels and topo lines are on. A tilted camera is still flat ground when the mesh is off. Selecting a different region in B does not change the shared camera; **Frame B region** moves both cameras and may leave A outside its pack coverage. Large viewports or small browser windows require horizontal scrolling rather than shrinking the map.
+
+### Optional local candidate artifacts in B
+
+Start the loopback server with `python3 scripts/serve-tahoe-web.py --port 4174 --compare-pack "<generated pack folder>"`, then set B's **Render artifacts** to **Local candidate pack**. A stays on the shared `/pack/` artifacts. The candidate folder must contain the same region's three compatible render archives: Tahoe uses `base.pmtiles`, `terrain.pmtiles`, `contours.pmtiles`; Glacier uses `glacier-national-park-base.pmtiles`, `glacier-terrain.pmtiles`, `glacier-contours.pmtiles`. Missing or incompatible candidate archives can leave B incomplete or blank; the server does not fall back to shared artifacts. Reload the comparison after rebuilding files in place.
+
+This replaces only the base, terrain (hillshade and mesh), and contour PMTiles in B; routing, catalogs, glyphs, and styles do not come from the candidate slot. The browser uses the same-origin `/compare-pack/` slot, never arbitrary web URLs. JSON records the slot label, not the folder or any artifact version.
+
+This is a **web baseline**, not a pixel reference for the iPhone app. CSS viewport dimensions do not emulate iOS device scale, fonts, GPU, gestures, or the native renderer. The Lab still uses its normal CDN dependencies. The iOS loader continues to read installed artifacts; match the generated and installed artifact versions manually before comparing web and iPhone. Snapshots reproduce settings and camera, not tiles, app/pack versions, or screenshots. No shipping styles or packs are changed.
+
+Run the comparison and route-editor regressions with:
+
+```powershell
+& 'C:\Program Files\nodejs\node.exe' --test Tests/terrain-lab-ab.cjs Tests/terrain-lab-route-editor.cjs
+```
+
 ## Route-editing prototype
 
 - Each route is one continuous route. The user-facing segment workflow is removed; the internal/exported v1 shape still contains exactly one compatibility segment. On first launch, stored Terrain Lab multi-segment routes are flattened in order, duplicate junction points are collapsed, hidden segments and deliberate gaps are not preserved as separate workflow state, and point ids formerly shared within or across routes become independent copies.

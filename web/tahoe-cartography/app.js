@@ -665,7 +665,7 @@ function installRegion(regionId, assets) {
     type: 'raster-dem',
     url: `pmtiles://${location.origin}/pack/${region.dem}`,
     encoding: 'terrarium',
-    tileSize: 256,
+    tileSize: region.terrainTileSize || 256,
     attribution: 'Elevation © USGS 3DEP'
   });
   addManagedSource('region-contours', {

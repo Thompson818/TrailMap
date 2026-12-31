@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terrain Lab A/B · TrailMap</title>
+  <link rel="stylesheet" href="./compare.css">
+  <script defer src="./compare-protocol.js"></script>
+  <script defer src="./compare.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <a href="./">← Terrain Lab</a>
+      <h1>Terrain Lab A/B comparison</h1>
+      <p>Compare the current <strong>web Terrain Lab</strong> with a variant using the same live maps and camera. This is not an iPhone rendering baseline.</p>
+    </header>
+    <section class="guided" id="guided" aria-label="Guided comparison">
+      <h2 id="guided-scene">Tahoe · Desolation overview</h2>
+      <p id="guided-progress">Test 1 of 4</p>
+      <p id="guided-prompt">Which makes ridges and valleys easier to read without obscuring trails?</p>
+      <div class="vote-row">
+        <button id="vote-a" type="button" disabled>A</button>
+        <button id="vote-b" type="button" disabled>B</button>
+        <button id="vote-none" type="button" disabled>No difference</button>
+      </div>
+      <details id="guided-note"><summary>Leave a note instead</summary><label for="round-note">What did you notice?</label><textarea id="round-note" rows="2" maxlength="1000"></textarea><button id="submit-note" type="button" disabled>Save note and continue</button></details>
+      <p class="guided-alt">Alternate guided test: <a href="./compare.html?guided=highlights">hillshade highlight tones</a> (web rendering only — not yet a native renderer setting).</p>
+    </section>
+    <section class="guided-results" id="guided-results" aria-label="Guided comparison results" hidden>
+      <h2>Guided comparison results</h2>
+      <ol id="guided-picks"></ol>
+      <label for="results-json">Picks JSON (copy to save)</label>
+      <textarea id="results-json" rows="10" readonly spellcheck="false"></textarea>
+      <button id="restart" type="button">Restart</button>
+    </section>
+    <p id="panel-status" role="status">Waiting for both Terrain Lab panels…</p>
+    <div class="panels" aria-label="Comparison maps" tabindex="0">
+      <section><h2><span id="panel-a-heading">A · Current web defaults</span></h2><iframe id="panel-a" title="A: current web Terrain Lab defaults"></iframe></section>
+      <section><h2><span id="panel-b-heading">B · Variant</span> <span id="panel-b-artifacts">(shared pack)</span></h2><iframe id="panel-b" title="B: adjustable web Terrain Lab variant"></iframe></section>
+    </div>
+    <details id="manual-controls">
+      <summary>Manual lab controls</summary>
+      <section class="controls" aria-label="Comparison controls">
+        <fieldset>
+          <legend>A · Current web defaults</legend>
+          <label>Region (sets both panels)
+            <select id="region-a"><option value="tahoe">Tahoe / Desolation</option><option value="glacier">Glacier National Park</option><option value="santa-cruz">Santa Cruz Mountains</option><option value="yosemite">Yosemite National Park</option></select>
+          </label>
+          <label><input id="terrain-a" type="checkbox"> 3D terrain mesh</label>
+          <span>Default hillshade fade · Shared pack</span>
+        </fieldset>
+        <fieldset>
+          <legend>B · Variant</legend>
+          <label>Region
+            <select id="region-b"><option value="tahoe">Tahoe / Desolation</option><option value="glacier">Glacier National Park</option><option value="santa-cruz">Santa Cruz Mountains</option><option value="yosemite">Yosemite National Park</option></select>
+          </label>
+          <button id="frame-b" type="button">Frame B region</button>
+          <label><input id="terrain-b" type="checkbox"> 3D terrain mesh</label>
+          <label>Render artifacts
+            <select id="artifact-b"><option value="">Shared pack (same as A)</option><option value="candidate">Local candidate pack</option></select>
+          </label>
+          <label><input id="default-hillshade" type="checkbox" checked> Use Lab default hillshade</label>
+          <label>Fixed intensity (0–1)
+            <input id="intensity-b" type="number" min="0" max="1" step="any" value="0.45" disabled>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Shared camera and viewport</legend>
+          <label>Map width (CSS px) <input id="width" type="number" min="240" max="1600" step="1" value="460" required></label>
+          <label>Map height (CSS px) <input id="height" type="number" min="240" max="1600" step="1" value="420" required></label>
+          <label>Pitch (0–55°) <input id="pitch" type="range" min="0" max="55" step="any" value="0"></label>
+          <output id="pitch-value" for="pitch">0°</output>
+        </fieldset>
+      </section>
+      <p>Pan, zoom, or rotate either map. To compare the same location, use the same region in both panels; different regions share a camera but may leave one map outside its coverage. Enable the mesh in both panels for a 3D comparison; pitch alone tilts a flat map.</p>
+      <p id="artifact-status" hidden>Candidate mode uses only local base, terrain, and contour files for B. Start the pack server with <code>--compare-pack</code> pointing to a build of B’s region. Missing files will not fall back to the shared pack.</p>
+      <section class="snapshot" aria-labelledby="snapshot-title">
+        <h2 id="snapshot-title">Comparison JSON</h2>
+        <p>Export to the text box to copy or save a comparison. Paste JSON into the box and import to restore it.</p>
+        <label for="snapshot-json">Schema version 1 snapshot</label>
+        <textarea id="snapshot-json" rows="8" maxlength="32768" spellcheck="false"></textarea>
+        <button id="export" type="button">Export JSON</button>
+        <button id="import" type="button">Import JSON</button>
+        <p id="action-status" role="status"></p>
+      </section>
+    </details>
+  </main>
+</body>
+</html>

@@ -42,58 +42,13 @@ private final class RouteOverlayView: UIView {
     var segments: [CanvasRouteSegment] = [] { didSet { setNeedsDisplay() } }
     var pins: [CanvasMapPin] = [] { didSet { setNeedsDisplay() } }
     var explorerModel: RouteExplorerRenderModel = .empty {
-        didSet {
-            rebuildExplorerGlintLines()
-            syncExplorerShimmerTimer()
-            setNeedsDisplay()
-        }
+        didSet { setNeedsDisplay() }
     }
-    private var explorerShimmerTimer: Timer?
-    private var explorerShimmerPhase = 0.0
-    private var explorerGlintLines: [(routeID: String, line: [[Double]], length: Double)] = []
-    private var lastExplorerCameraActivity = Date.distantPast
     var mapScale: CGFloat = 1 { didSet { setNeedsDisplay() } }
     var selectedPointCoordinate: [Double]? { didSet { setNeedsDisplay() } }
     var selectedPinCoordinate: [Double]? { didSet { setNeedsDisplay() } }
     init(reference: GeoReference) { self.reference = reference; super.init(frame: .zero); backgroundColor = .clear; isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError() }
-    deinit { explorerShimmerTimer?.invalidate() }
-
-    func noteExplorerCameraActivity() { lastExplorerCameraActivity = Date() }
-
-    private func rebuildExplorerGlintLines() {
-        var longest: [String: (line: [[Double]], length: Double)] = [:]
-        for line in explorerModel.lines where explorerModel.shimmerRouteIDs.contains(line.routeID) {
-            let length = RouteExplorerEngine.lineLengthMeters(line.coordinates)
-            if length > (longest[line.routeID]?.length ?? 0) {
-                longest[line.routeID] = (line.coordinates, length)
-            }
-        }
-        explorerGlintLines = explorerModel.shimmerRouteIDs.prefix(RouteExplorerEngine.maximumShimmeringRoutes).compactMap {
-            guard let match = longest[$0] else { return nil }
-            return ($0, match.line, match.length)
-        }
-    }
-
-    private func syncExplorerShimmerTimer() {
-        let active = !explorerModel.shimmerRouteIDs.isEmpty
-        if active, explorerShimmerTimer == nil {
-            explorerShimmerTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                self?.updateExplorerShimmer()
-            }
-        } else if !active {
-            explorerShimmerTimer?.invalidate()
-            explorerShimmerTimer = nil
-        }
-    }
-
-    private func updateExplorerShimmer() {
-        guard window != nil else { return }
-        if Date().timeIntervalSince(lastExplorerCameraActivity) > 0.35 {
-            explorerShimmerPhase = (explorerShimmerPhase + 0.0125).truncatingRemainder(dividingBy: 1)
-            setNeedsDisplay()
-        }
-    }
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
@@ -103,8 +58,8 @@ private final class RouteOverlayView: UIView {
             return CGPoint(x: point.x-reference.box.minX, y: reference.box.maxY-point.y)
         }
 
-        // Explorer ink stays quieter than the active-route ink: dark casing,
-        // a thin colored core, then a sparse warm glint moving start-to-end.
+        // Explorer ink stays quieter than the active-route ink: dark casing
+        // and a thin colored core.
         for line in explorerModel.lines {
             let points = line.coordinates.compactMap(projected)
             guard points.count > 1, let color = Self.color(line.color) else { continue }
@@ -117,17 +72,6 @@ private final class RouteOverlayView: UIView {
             context.setLineWidth((line.emphasized ? 3.2 : 2.1) * inverseScale)
             context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
         }
-        for item in explorerGlintLines {
-            let coordinates = RouteExplorerEngine.glint(for: item.line, routeID: item.routeID,
-                                                        phase: explorerShimmerPhase, totalMeters: item.length)
-            let points = coordinates.compactMap(projected)
-            guard points.count > 1 else { continue }
-            context.setStrokeColor(UIColor(red: 247/255, green: 242/255, blue: 229/255, alpha: 0.72).cgColor)
-            context.setLineWidth(3.1 * inverseScale)
-            context.setLineCap(.round); context.setLineJoin(.round)
-            context.beginPath(); context.move(to: points[0]); for point in points.dropFirst() { context.addLine(to: point) }; context.strokePath()
-        }
-
         // 1. Route ink. Keep every route stroke below every direction chevron;
         // control points and pins are drawn after arrows regardless of segment order.
         for segment in segments where segment.visible {
@@ -208,7 +152,7 @@ private final class RouteOverlayView: UIView {
                   let p = reference.point(latitude: pin.coordinates[1], longitude: pin.coordinates[0]) else { continue }
             let center = CGPoint(x: p.x-reference.box.minX, y: reference.box.maxY-p.y)
             let radius = 10 * inverseScale
-            // Dark circular badge with white ring + emoji glyph — matches the
+            // Dark circular badge with white ring + emoji glyph â€” matches the
             // web app's `.hiking-pin` visual and the vector-tile pin badges.
             context.setFillColor(UIColor(red: 49/255, green: 52/255, blue: 56/255, alpha: 1).cgColor)
             context.setStrokeColor(UIColor.white.cgColor); context.setLineWidth(1.5 * inverseScale)
@@ -216,19 +160,19 @@ private final class RouteOverlayView: UIView {
             context.fillEllipse(in: circle); context.strokeEllipse(in: circle)
             let glyph: String
             switch pin.icon {
-            case "campsite": glyph = "⛺\u{FE0F}"
-            case "campfire": glyph = "🔥"
-            case "water": glyph = "💧"
-            case "trailhead": glyph = "🥾"
-            case "viewpoint": glyph = "⛰\u{FE0F}"
-            default: glyph = "●"
+            case "campsite": glyph = "â›º\u{FE0F}"
+            case "campfire": glyph = "ðŸ”¥"
+            case "water": glyph = "ðŸ’§"
+            case "trailhead": glyph = "ðŸ¥¾"
+            case "viewpoint": glyph = "â›°\u{FE0F}"
+            default: glyph = "â—"
             }
             let text = glyph as NSString
             text.draw(in: CGRect(x: center.x-radius, y: center.y-radius, width: radius*2, height: radius*2),
                       withAttributes: [.font: UIFont.systemFont(ofSize: 11 * inverseScale), .foregroundColor: UIColor.white,
                                        .paragraphStyle: Self.centered])
         }
-        // Selection marker: rounded-rectangle double ring — dark outline behind
+        // Selection marker: rounded-rectangle double ring â€” dark outline behind
         // an orange accent ring so it reads over any basemap.
         func drawSelectionRing(at center: CGPoint, color: UIColor) {
             let radius = 15 * inverseScale
@@ -648,7 +592,6 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         }
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
-        routeOverlay?.noteExplorerCameraActivity()
         if g.state == .began, onMarkerMove != nil { draggedMarker = nearestMarker(g.location(in: self)) }
         if let start = draggedMarker {
             if g.state == .ended, let end = coordinate(at: g.location(in: self)) { onMarkerMove?(start, end); draggedMarker = nil }
@@ -661,7 +604,6 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         publish()
     }
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
-        routeOverlay?.noteExplorerCameraActivity()
         let p = g.location(in: self)
         let next = min(12, max(0.1, scaleValue*g.scale))
         let ratio = next/scaleValue
@@ -669,7 +611,6 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
         scaleValue = next; g.scale = 1; apply()
     }
     private func setAngle(_ value: CGFloat, around anchor: CGPoint) {
-        routeOverlay?.noteExplorerCameraActivity()
         let local = sheet.convert(anchor, from: self)
         angle = value
         apply()

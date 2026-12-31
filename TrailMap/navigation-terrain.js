@@ -202,8 +202,9 @@
   }
 
   const dem = name => ({
-    type: 'raster-dem', url: `pmtiles://trailmap-${name}`, encoding: 'terrarium', tileSize: 256,
-    attribution: 'Elevation © USGS 3DEP / Mapzen Terrarium'
+    type: 'raster-dem', url: `pmtiles://trailmap-${name}`, encoding: 'terrarium',
+    tileSize: [256, 512].includes(options?.terrainTileSize) ? options.terrainTileSize : 256,
+    attribution: options?.attribution || 'Elevation © USGS 3DEP / Mapzen Terrarium'
   });
 
   function navigationLayers(editing = false) {
@@ -221,9 +222,6 @@
         layout: {'line-cap': 'round', 'line-join': 'round'},
         paint: {'line-color': ['get', 'color'], 'line-width': ['case', ['==', ['get', 'emphasized'], true], 3.2, 2.1],
           'line-opacity': ['get', 'opacity']}},
-      {id: 'explorer-route-glints', type: 'line', source: 'explorer-glints',
-        layout: {'line-cap': 'round', 'line-join': 'round'},
-        paint: {'line-color': '#f7f2e5', 'line-width': 3.1, 'line-opacity': 0.72}},
       routeLine('navigate-line-outline', false, 7, '#1b2025'),
       routeLine('navigate-line-dashed-outline', true, 7, '#1b2025'),
       routeLine('navigate-line-fill', false, 4, ['get', 'color']),
@@ -319,7 +317,6 @@
       'navigate-lines': {type: 'geojson', data: empty},
       'navigate-directions': {type: 'geojson', data: empty},
       'explorer-routes': {type: 'geojson', data: empty},
-      'explorer-glints': {type: 'geojson', data: empty},
       'explorer-badges': {type: 'geojson', data: empty},
       'navigate-pins': {type: 'geojson', data: empty},
       'navigate-location': {type: 'geojson', data: empty},
@@ -347,6 +344,16 @@
       elevationUnit
     }).filter(layer => sources[layer.source] &&
       (!rankedPeaks || (layer.id !== 'peak-symbols' && layer.id !== 'peak-symbols-named')));
+    // Only a DEBUG Swift launch can seed this A/B option. Missing or null
+    // leaves the active pack's original paint expression intact.
+    const intensity = options.debugAB?.hillshadeIntensity;
+    if (Number.isFinite(intensity) && intensity >= 0 && intensity <= 1) {
+      for (const layer of layers) {
+        if (layer.type === 'hillshade' && layer.source === 'region-terrain') {
+          layer.paint = {...layer.paint, 'hillshade-exaggeration': intensity};
+        }
+      }
+    }
     if (sources['cartography-peaks']) {
       for (const layer of layers) {
         if (!TrailMapCartography.layerGroups.peaks.includes(layer.id)) continue;
@@ -368,7 +375,7 @@
     // therefore clipped outside the offline footprint rather than leaking into
     // neighboring basemap tiles.
     const navigation = navigationLayers(options.editing === true);
-    const inkIDs = new Set(['explorer-route-casing', 'explorer-route-core', 'explorer-route-glints',
+    const inkIDs = new Set(['explorer-route-casing', 'explorer-route-core',
       'navigate-line-outline', 'navigate-line-dashed-outline',
       'navigate-line-fill', 'navigate-line-dashed-fill', 'navigate-direction-arrows']);
     const routeInk = navigation.filter(layer => inkIDs.has(layer.id));
@@ -549,6 +556,28 @@
     });
   }
 
+  function startDebugTerrain() {
+    const settings = options.debugAB;
+    if (settings?.terrain !== true) return false;
+    const {pitch} = settings;
+    // Use the same coverage checks and mesh as normal activation; leave the
+    // existing low-pitch release behavior and live camera checks in force.
+    if (Number.isFinite(pitch) && pitch > releasePitch && pitch <= pitchLimit) {
+      const transform = map.transform.clone();
+      transform.setPitch(pitch);
+      if (safe(transform) && attachMesh()) {
+        map.jumpTo({pitch});
+        if (Math.abs(map.getPitch() - pitch) < 1e-7 && safe(map.transform)) {
+          report('terrain');
+          return true;
+        }
+      }
+    }
+    bridge.postMessage({operation: 'notice', value: 'A/B snapshot: 3D pitch or offline coverage is not supported at this view.'})
+      .catch(() => {});
+    return false;
+  }
+
   function toggleTerrain() {
     const exiting = Boolean(map.getTerrain());
     map.stop();
@@ -710,106 +739,6 @@
     countTransientWrite(jsonByteCount(encoded));
   }
 
-  let explorerShimmerTimer = null;
-  let explorerShimmerPhase = 0;
-  const explorerLineLengthCache = new WeakMap();
-  function explorerLineLength(coordinates) {
-    let total = 0;
-    for (let index = 1; index < coordinates.length; index += 1) {
-      const first = coordinates[index - 1], second = coordinates[index];
-      if (!validCoordinate(first) || !validCoordinate(second)) continue;
-      const latitude = (first[1] + second[1]) / 2;
-      total += Math.hypot((second[0] - first[0]) * Math.max(1, 111320 * Math.cos(latitude * Math.PI / 180)),
-        (second[1] - first[1]) * 110540);
-    }
-    return total;
-  }
-
-  function explorerSubpath(coordinates, startMeters, lengthMeters) {
-    const output = [];
-    let traversed = 0;
-    for (let index = 1; index < coordinates.length; index += 1) {
-      const first = coordinates[index - 1], second = coordinates[index];
-      if (!validCoordinate(first) || !validCoordinate(second)) continue;
-      const latitude = (first[1] + second[1]) / 2;
-      const segmentLength = Math.hypot((second[0] - first[0]) * Math.max(1, 111320 * Math.cos(latitude * Math.PI / 180)),
-        (second[1] - first[1]) * 110540);
-      if (segmentLength <= 0) continue;
-      const segmentStart = traversed;
-      const segmentEnd = traversed + segmentLength;
-      const overlapStart = Math.max(startMeters, segmentStart);
-      const overlapEnd = Math.min(startMeters + lengthMeters, segmentEnd);
-      if (overlapEnd > overlapStart) {
-        const pointAt = distance => {
-          const fraction = Math.max(0, Math.min(1, (distance - segmentStart) / segmentLength));
-          return [first[0] + (second[0] - first[0]) * fraction,
-            first[1] + (second[1] - first[1]) * fraction];
-        };
-        if (!output.length) output.push(pointAt(overlapStart));
-        output.push(pointAt(overlapEnd));
-      }
-      traversed = segmentEnd;
-      if (traversed >= startMeters + lengthMeters) break;
-    }
-    return output.filter((coordinate, index) => index === 0 ||
-      Math.abs(coordinate[0] - output[index - 1][0]) > 1e-10 ||
-      Math.abs(coordinate[1] - output[index - 1][1]) > 1e-10);
-  }
-
-  function explorerStableOffset(routeID) {
-    let hash = 2166136261;
-    for (const character of String(routeID)) {
-      hash ^= character.codePointAt(0) || 0;
-      hash = Math.imul(hash, 16777619) >>> 0;
-    }
-    return (hash % 1000) / 1000;
-  }
-
-  function updateExplorerShimmer() {
-    const explorer = overlay?.explorer;
-    const routeIDs = Array.isArray(explorer?.shimmerRouteIDs) ? explorer.shimmerRouteIDs.slice(0, 12) : [];
-    if (!ready || !explorer || !routeIDs.length) return;
-    if (!map.isMoving()) explorerShimmerPhase = (explorerShimmerPhase + 0.0125) % 1;
-    const feature = (type, coordinates, properties = {}) =>
-      ({type: 'Feature', geometry: {type, coordinates}, properties});
-    const collection = features => ({type: 'FeatureCollection', features});
-    const longestByRoute = new Map();
-    for (const line of explorer.lines || []) {
-      if (!routeIDs.includes(line.routeID) || !Array.isArray(line.coordinates) || line.coordinates.length < 2) continue;
-      let length = explorerLineLengthCache.get(line);
-      if (length === undefined) {
-        length = explorerLineLength(line.coordinates);
-        explorerLineLengthCache.set(line, length);
-      }
-      if ((longestByRoute.get(line.routeID)?.length ?? 0) < length) {
-        longestByRoute.set(line.routeID, {coordinates: line.coordinates, length});
-      }
-    }
-    const features = [];
-    for (const routeID of routeIDs) {
-      const line = longestByRoute.get(routeID);
-      if (!line || line.length <= 0) continue;
-      const lengthMeters = Math.min(240, Math.max(70, line.length * 0.07));
-      const localPhase = (explorerShimmerPhase + explorerStableOffset(routeID)) % 1;
-      const coordinates = explorerSubpath(line.coordinates, localPhase * line.length, lengthMeters);
-      if (coordinates.length > 1) features.push(feature('LineString', coordinates, {routeID}));
-    }
-    setTransientSourceData('explorer-glints', collection(features));
-  }
-
-  function syncExplorerShimmerClock() {
-    const routeIDs = overlay?.explorer?.shimmerRouteIDs;
-    const active = ready && Array.isArray(routeIDs) && routeIDs.length > 0;
-    if (active && explorerShimmerTimer === null) {
-      explorerShimmerTimer = setInterval(updateExplorerShimmer, 100);
-      updateExplorerShimmer();
-    } else if (!active && explorerShimmerTimer !== null) {
-      clearInterval(explorerShimmerTimer);
-      explorerShimmerTimer = null;
-      setTransientSourceData('explorer-glints', {type: 'FeatureCollection', features: []});
-    }
-  }
-
   function syncOverlay() {
     if (!ready || !overlay) return;
     const feature = (type, coordinates, properties = {}) =>
@@ -868,7 +797,6 @@
     const layers = overlay.layers ?? {labels: overlay.labels, contours: overlay.contours};
     const hidden = new Set(Object.entries(TrailMapCartography.layerGroups)
       .flatMap(([group, ids]) => layers[group] === false ? ids : []));
-    syncExplorerShimmerClock();
     for (const layer of map.getStyle().layers) {
       if (layer.id.startsWith('navigate-') || layer.id.startsWith('explorer-') || layer.id === 'offline-footprint-mask' || layer.type === 'background') continue;
       const visibility = hidden.has(layer.id) || (layer.type === 'symbol' && layers.labels === false)
@@ -907,7 +835,7 @@
     appliedElevationUnit = elevationUnit;
     map = new maplibregl.Map({
       container: 'map', style: style(assets), center: options.center ?? midpoint,
-      zoom: clampZoom(options.zoom ?? minZoom), bearing: options.bearing ?? 0,
+      zoom: clampZoom(options.zoom ?? minZoom), bearing: options.debugAB?.bearing ?? options.bearing ?? 0,
       ...(options.center ? {} : {
         bounds: [[west, south], [east, north]],
         fitBoundsOptions: {padding: regionPadding, bearing: options.bearing ?? 0}
@@ -1031,7 +959,7 @@
         installDirectionChevron();
         installExplorerBadge();
         syncOverlay();
-        flatten();
+        if (!startDebugTerrain()) flatten();
         queueCameraReport();
         void Promise.resolve().then(() => TrailMapCartography.loadIcons(map))
           .catch(error => console.warn('Offline map icons:', error));

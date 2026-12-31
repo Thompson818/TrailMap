@@ -16,6 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACK_DIR = ROOT / 'TrailMap/TahoeDevelopment'
 GLACIER_PACK_DIR = ROOT / 'data-pipeline/build/glacier'
+SANTA_CRUZ_FIXTURE_DIR = ROOT / 'data-pipeline/build/phone-fixtures/santa-cruz-mountains'
+COMPARE_ARTIFACTS = frozenset({
+    'base.pmtiles', 'terrain.pmtiles', 'contours.pmtiles',
+    'glacier-national-park-base.pmtiles', 'glacier-terrain.pmtiles', 'glacier-contours.pmtiles',
+})
 
 
 def sample(db, points):
@@ -122,13 +127,15 @@ def route_summary(row):
 class Handler(http.server.SimpleHTTPRequestHandler):
     terrain = ROOT / 'TrailMap/TahoeDevelopment/elevation.sqlite'
     pack_dir = PACK_DIR
+    compare_pack_dir = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT/'web'), **kwargs)
 
     def end_headers(self):
         path = self.path.split('?', 1)[0]
-        if path in ('/', '/index.html') or path.endswith(('.js', '.html', '.css')) or path.startswith('/pack/cartography-'):
+        if (path in ('/', '/index.html') or path.endswith(('.js', '.html', '.css'))
+                or path.startswith(('/pack/cartography-', '/compare-pack/'))):
             self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
@@ -143,6 +150,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         route_match = re.fullmatch(r'/api/v1/regions/([A-Za-z0-9.-]+)/included-routes(?:/([^/]+))?', path)
         if route_match:
             return self.send_included_routes(route_match.group(1), route_match.group(2))
+        if path.startswith('/compare-pack/'):
+            return self.send_compare_pack_file(path[len('/compare-pack/'):])
         if path.startswith('/pack/'):
             name = path[len('/pack/'):]
             return self.send_pack_file(name)
@@ -279,6 +288,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_compare_pack_file(self, name):
+        root = self.compare_pack_dir
+        if root is None or name not in COMPARE_ARTIFACTS:
+            return self.send_error(404)
+        try:
+            path = (root / name).resolve(strict=True)
+            if not path.is_relative_to(root) or not path.is_file():
+                return self.send_error(404)
+        except (OSError, RuntimeError):
+            return self.send_error(404)
+        return self.send_artifact_bytes(path)
+
     def send_pack_file(self, name):
         if not name or name != Path(name).name or name.startswith('.'):
             return self.send_error(404)
@@ -296,13 +317,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         else:
             path = self.pack_dir / name
             if not path.is_file():
-                for fallback in (ROOT / 'TrailMap/GlacierNationalPark', GLACIER_PACK_DIR):
+                for fallback in (ROOT / 'TrailMap/GlacierNationalPark', GLACIER_PACK_DIR, SANTA_CRUZ_FIXTURE_DIR, ROOT / 'TrailMap/YosemiteNationalPark'):
                     candidate = fallback / name
                     if candidate.is_file():
                         path = candidate
                         break
         if path is None or not path.is_file():
             return self.send_error(404)
+        return self.send_artifact_bytes(path)
+
+    def send_artifact_bytes(self, path):
         size = path.stat().st_size
         range_header = self.headers.get('Range')
         start, end = 0, size - 1
@@ -375,9 +399,14 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=4173)
     parser.add_argument('--terrain', type=Path, default=Handler.terrain)
     parser.add_argument('--pack', type=Path, default=PACK_DIR)
+    parser.add_argument('--compare-pack', type=Path, help='local folder for the optional Terrain Lab candidate slot')
     args = parser.parse_args()
     Handler.terrain = args.terrain.resolve()
     Handler.pack_dir = args.pack.resolve()
+    if args.compare_pack is not None:
+        Handler.compare_pack_dir = args.compare_pack.resolve()
+        if not Handler.compare_pack_dir.is_dir():
+            parser.error('--compare-pack must name an existing folder')
     with http.server.ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
         print(f'TrailMap at http://localhost:{args.port}/ using {Handler.terrain}', flush=True)
         server.serve_forever()

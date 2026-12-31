@@ -162,7 +162,7 @@ function removeCartographyContent(){
 function cartographySources(region,footprint){
   return {
     'region-base':{type:'vector',url:region.baseUrl||`pmtiles://${location.origin}/pack/${region.base}`,attribution:'Map data © OpenStreetMap contributors · Federal names/water © USGS GNIS/NHD'},
-    'region-terrain':{type:'raster-dem',url:`pmtiles://${location.origin}/pack/${region.dem}`,encoding:'terrarium',tileSize:256,attribution:'Elevation © USGS 3DEP'},
+    'region-terrain':{type:'raster-dem',url:`pmtiles://${location.origin}/pack/${region.dem}`,encoding:'terrarium',tileSize:region.terrainTileSize||256,attribution:'Elevation © USGS 3DEP'},
     'region-contours':{type:'vector',url:`pmtiles://${location.origin}/pack/${region.contours}`,attribution:'Elevation © USGS 3DEP'},
     'cartography-trails':{type:'geojson',data:emptyCartographyCollection(),tolerance:.15,buffer:192},
     'cartography-boundaries':{type:'geojson',data:emptyCartographyCollection(),tolerance:.15,buffer:192,

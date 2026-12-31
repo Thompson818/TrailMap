@@ -166,7 +166,7 @@ python3 -m unittest Tests.test_contour_pack_contract Tests.test_poi_classificati
 
 ## New Map and Cartography Release Procedure
 
-For the end-to-end repeatable process and release test matrix distilled from the Tahoe and Glacier packs, see [NEW-MAP-RUNBOOK.md](NEW-MAP-RUNBOOK.md).
+For the end-to-end repeatable process and release test matrix distilled from the Tahoe and Glacier packs, see [NEW-MAP-RUNBOOK.md](NEW-MAP-RUNBOOK.md). For the state-scale simplified offline pilot covering Washington terrain/search/contours without routing assets, see [WASHINGTON-ULTRALIGHT.md](WASHINGTON-ULTRALIGHT.md).
 
 1. **Pin coverage and inputs.** Record the advertised `[west, south, east, north]` footprint, buffered input extent, source revisions/licenses, and tool versions. Keep the advertised bounds aligned across base, DEM, contours, search, routing, web coverage fixtures and iPhone region registration. Retain a source buffer for edge interpolation; do not expose it as downloadable map coverage.
 2. **Build the base and its companion data in a staging pack.** Clip the output vectors, not the input download. Keep major lakes and roads at overview scales; retain local roads, trails and watercourses with their classification, names and refs. Keep peak elevation and `poi_class`, including unnamed public facilities for icon-only display. A spring or waterfall is not drinking water. The Tahoe adapter emits `transportation`, `water`, `water_label`, `landcover`, `place`, and a legacy `boundary` layer. Document schema exceptions for other regions instead of assuming these layers exist.

@@ -606,7 +606,7 @@ struct LibraryStorageInventory: Equatable {
         guard let regionID = map.regionID,
               let source = RegionMapRegistry.source(for: regionID),
               let url = source.routesCatalogURL else { return nil }
-        return IncludedRouteCatalogLoader.catalog(for: regionID, url: url)
+        return IncludedRouteCatalogLoader.catalog(for: regionID, revision: source.revision, url: url)
     }
 
     func includedRouteSummaries(for map: MapRecord) -> [IncludedRouteSummary] {
@@ -1043,6 +1043,7 @@ struct LibraryStorageInventory: Equatable {
     private static func validate(_ package: TrailRoutePackage) throws {
         guard package.format == "trailmap-route", package.version == 1,
               !package.route.id.isEmpty, package.route.id.count <= 128,
+              !package.route.id.hasPrefix("included:"),
               !package.route.name.isEmpty, package.route.name.count <= 160,
               package.route.segments.count <= 500, package.route.pins.count <= 5000 else {
             throw RouteImportError.invalid

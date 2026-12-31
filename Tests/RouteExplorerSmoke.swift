@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 #if TRAILMAP_HOST_SUPPORT
 @testable import TrailMapHostSupport
 #endif
@@ -63,24 +64,15 @@ import Foundation
         let center = [-120.0995, 39.0000]
         let details = ["close-a": firstRoute, "close-b": secondRoute]
         let browsing = RouteExplorerEngine.renderModel(candidates: [closeA, closeB], details: details,
-                                                       state: .browsing, center: center, metersPerPoint: 4,
-                                                       reduceMotion: false)
+                                                       state: .browsing, center: center, metersPerPoint: 4)
         require(browsing.lines.count == 2, "browsing should render both route lines")
-        require(browsing.shimmerRouteIDs.count == 2, "browsing should expose sparse shimmer route animation")
         require(browsing.badges.count == 1 && browsing.badges[0].count == 2, "browsing badge consolidation is wrong")
-
-        let reduced = RouteExplorerEngine.renderModel(candidates: [closeA, closeB], details: details,
-                                                      state: .browsing, center: center, metersPerPoint: 4,
-                                                      reduceMotion: true)
-        require(reduced.shimmerRouteIDs.isEmpty, "Reduce Motion must suppress animated shimmer")
 
         let preview = RouteExplorerEngine.renderModel(candidates: [closeA, closeB], details: details,
                                                       state: .choosingOverlap(routeIDs: ["close-a", "close-b"], previewRouteID: "close-b"),
-                                                      center: center, metersPerPoint: 4,
-                                                      reduceMotion: false)
+                                                      center: center, metersPerPoint: 4)
         require(preview.lines.count == 1 && preview.lines[0].routeID == "close-b" && preview.lines[0].emphasized,
                 "overlap resolution must emphasize only the wheel-selected route")
-        require(preview.shimmerRouteIDs.isEmpty, "previewing should replace discovery shimmer with a stable highlight")
         require(preview.badges.count == 1 && preview.badges[0].emphasized, "preview should retain only the relevant start badge")
 
         let sharedForward = route("shared-a", "Shared A", color: "#4387D1", [
@@ -93,8 +85,7 @@ import Foundation
                                 candidate("shared-b", [-120.0990, 39.0000], source: .included)]
         let sharedModel = RouteExplorerEngine.renderModel(candidates: sharedCandidates,
                                                           details: ["shared-a": sharedForward, "shared-b": sharedReverse],
-                                                          state: .browsing, center: center, metersPerPoint: 4,
-                                                          reduceMotion: false)
+                                                          state: .browsing, center: center, metersPerPoint: 4)
         require(sharedModel.lines.count == 1, "exact reverse-shared corridor should render once")
         require(Set(sharedModel.lines.first?.routeIDs ?? []) == ["shared-a", "shared-b"],
                 "deduplicated corridor must retain all route owners for hit resolution")
@@ -104,21 +95,11 @@ import Foundation
         ])
         let retraceModel = RouteExplorerEngine.renderModel(candidates: [candidate("retrace", [-120.1000, 39.0000])],
                                                            details: ["retrace": retracing],
-                                                           state: .browsing, center: center, metersPerPoint: 4,
-                                                           reduceMotion: false)
+                                                           state: .browsing, center: center, metersPerPoint: 4)
         require(retraceModel.lines.count == 1, "out-and-back self-overlap should not draw additive duplicate ink")
 
-        let line = [[-120.1, 39.0], [-120.099, 39.0], [-120.098, 39.0]]
-        let early = RouteExplorerEngine.glint(for: line, routeID: "glint-test", phase: 0)
-        let late = RouteExplorerEngine.glint(for: line, routeID: "glint-test", phase: 0.25)
-        require(early.count > 1 && late.count > 1, "glint extraction should produce visible subpaths")
-        require(late[0][0] > early[0][0], "glint should move start-to-end as phase advances")
-        require(RouteExplorerEngine.lineLengthMeters(early) < RouteExplorerEngine.lineLengthMeters(line),
-                "glint should remain a short subpath")
-
         let outside = RouteExplorerEngine.renderModel(candidates: [closeA], details: details,
-                                                      state: .browsing, center: [-119.0, 39.0], metersPerPoint: 4,
-                                                      reduceMotion: false)
+                                                      state: .browsing, center: [-119.0, 39.0], metersPerPoint: 4)
         require(outside.lines.isEmpty && outside.badges.isEmpty, "viewport filtering should exclude offscreen candidates")
 
         let fixture = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -135,5 +116,44 @@ import Foundation
         require(geometry.count > 1, "geometry-only loading should decode route geometry")
         require(geometryRoute.segments.first?.elevation == nil,
                 "ambient exploration must not decode included elevation profiles")
+
+        // Cancellation: an already-cancelled decode must yield nothing, and a
+        // cancellation raised mid-scan must discard partially decoded geometry
+        // rather than merge a partial pack generation into the explorer cache.
+        let cancelledDecode = IncludedRouteCatalogLoader.geometryRoutes(for: catalog.routes, isCancelled: { true })
+        require(cancelledDecode.isEmpty, "cancelled geometry decoding must return no partial routes")
+        var cancellationChecks = 0
+        let midScanCancelled = IncludedRouteCatalogLoader.geometryRoutes(for: catalog.routes, isCancelled: {
+            cancellationChecks += 1
+            return cancellationChecks > 2
+        })
+        require(midScanCancelled.isEmpty, "mid-scan cancellation must discard partially decoded geometry")
+
+        // Revision: the database meta wins over the passed fallback, and the
+        // loader cache must key on the passed revision so a pack replacement
+        // under the same path cannot replay a stale catalog generation.
+        require(catalog.revision == "fixture-routes-1", "fixture meta catalog revision should load")
+        guard let metaWins = IncludedRouteCatalogLoader.catalog(for: "tahoe-desolation", revision: "wrong-revision", url: fixture) else {
+            fatalError("catalog with mismatched fallback revision unavailable")
+        }
+        require(metaWins.revision == "fixture-routes-1", "catalog meta revision must win over the passed fallback")
+
+        let stripped = FileManager.default.temporaryDirectory.appendingPathComponent("routes-no-meta-\(UUID().uuidString).sqlite")
+        try FileManager.default.copyItem(at: fixture, to: stripped)
+        defer { try? FileManager.default.removeItem(at: stripped) }
+        var stripDB: OpaquePointer?
+        guard sqlite3_open(stripped.path, &stripDB) == SQLITE_OK else { fatalError("stripped fixture copy unavailable") }
+        guard sqlite3_exec(stripDB, "DELETE FROM meta WHERE key='catalogRevision'", nil, nil, nil) == SQLITE_OK else {
+            fatalError("could not strip catalogRevision meta from the fixture copy")
+        }
+        sqlite3_close(stripDB)
+        guard let revisionA = IncludedRouteCatalogLoader.catalog(for: "tahoe-desolation", revision: "rev-a", url: stripped) else {
+            fatalError("revision-a catalog unavailable")
+        }
+        require(revisionA.revision == "rev-a", "passed revision must seed catalog identity when meta is absent")
+        guard let revisionB = IncludedRouteCatalogLoader.catalog(for: "tahoe-desolation", revision: "rev-b", url: stripped) else {
+            fatalError("revision-b catalog unavailable")
+        }
+        require(revisionB.revision == "rev-b", "catalog loader cache must key on the passed revision")
     }
 }

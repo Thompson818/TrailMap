@@ -177,6 +177,9 @@ struct RegionMapSource: Equatable {
     var pmtilesURL: URL?
     /// Optional terrain PMTiles (hillshade + elevation probing).
     var terrainURL: URL?
+    /// Pixel dimensions of terrain raster-dem tiles. Existing packs use 256;
+    /// Mapterhorn-derived ultralight packs can declare 512 in the manifest.
+    var terrainTileSize: Int = 256
     /// Optional contour PMTiles (separate opt-in download).
     var contoursURL: URL?
     /// Coverage bounds, used for viewport framing and location matching.
@@ -207,6 +210,8 @@ struct RegionMapSource: Equatable {
     /// replaced under the same region ID.
     var revision: String? = nil
     var footprint: RegionFootprint? = nil
+    var packKind: MapPackKind? = nil
+    var generationDate: String? = nil
 
     /// Resolved vector schema: `ranked-v1` for ranked Tahoe-style tiles and
     /// `hydro-v1` for OSM/NHD hydrography tiles. Manifest rendering wins;
@@ -247,6 +252,7 @@ struct RegionMapSource: Equatable {
             && lhs.name == rhs.name
             && lhs.pmtilesURL == rhs.pmtilesURL
             && lhs.terrainURL == rhs.terrainURL
+            && lhs.terrainTileSize == rhs.terrainTileSize
             && lhs.contoursURL == rhs.contoursURL
             && lhs.routesCatalogURL == rhs.routesCatalogURL
             && lhs.cartographyURL == rhs.cartographyURL
@@ -254,6 +260,8 @@ struct RegionMapSource: Equatable {
             && lhs.rendering == rhs.rendering
             && lhs.revision == rhs.revision
             && lhs.footprint == rhs.footprint
+            && lhs.packKind == rhs.packKind
+            && lhs.generationDate == rhs.generationDate
             && lhs.coverageBounds?.west == rhs.coverageBounds?.west
             && lhs.coverageBounds?.south == rhs.coverageBounds?.south
             && lhs.coverageBounds?.east == rhs.coverageBounds?.east
@@ -262,6 +270,13 @@ struct RegionMapSource: Equatable {
             && lhs.minNativeZoom == rhs.minNativeZoom
             && lhs.maxNativeZoom == rhs.maxNativeZoom
     }
+}
+
+enum MapPackKind: String, Codable, CaseIterable {
+    case standard, ultralight
+    case thruHike = "thru-hike"
+
+    var supportsRoutes: Bool { self != .ultralight }
 }
 
 struct RegionPackManifest: Codable, Identifiable {
@@ -318,6 +333,9 @@ struct RegionPackManifest: Codable, Identifiable {
         var dependencies: [String: DependencyValue]?
         var minZoom: Double?
         var maxZoom: Double?
+        /// Raster DEM pixel dimensions. Existing TrailMap terrain archives are
+        /// 256px; Mapterhorn-derived ultralight terrain is commonly 512px.
+        var tileSize: Int?
     }
 
     var schemaVersion: Int
@@ -329,6 +347,10 @@ struct RegionPackManifest: Codable, Identifiable {
     var attribution: String?
     var rendering: RegionRendering? = nil
     var footprint: RegionFootprint? = nil
+    /// Optional RFC 3339 UTC generation timestamp, independent of the revision.
+    var generationDate: String? = nil
+    var packKind: MapPackKind? = nil
+    var effectivePackKind: MapPackKind { packKind ?? .standard }
     var id: String { regionID }
 }
 
@@ -401,11 +423,14 @@ extension RegionPackManifest {
             renderingProfile = RegionRendering(attribution: attribution)
         }
 
+        let terrainArtifact = artifactFile(ids: ["terrainTiles", "terrain"], extensions: ["pmtiles"])
+        if let tileSize = terrainArtifact?.artifact.tileSize, tileSize != 256 && tileSize != 512 { return nil }
         return RegionMapSource(
             regionID: regionID,
             name: name,
             pmtilesURL: vectorBase?.url,
-            terrainURL: artifactFile(ids: ["terrainTiles", "terrain"], extensions: ["pmtiles"])?.url,
+            terrainURL: terrainArtifact?.url,
+            terrainTileSize: terrainArtifact?.artifact.tileSize ?? 256,
             contoursURL: artifactFile(ids: ["contours"], extensions: ["pmtiles"])?.url,
             coverageBounds: (west: coverage.west, south: coverage.south, east: coverage.east, north: coverage.north),
             routesCatalogURL: artifactFile(ids: ["includedRoutes"], extensions: ["sqlite"])?.url,
@@ -416,7 +441,9 @@ extension RegionPackManifest {
             pdfURL: pdfBase?.url,
             rendering: renderingProfile,
             revision: revision,
-            footprint: footprint
+            footprint: footprint,
+            packKind: effectivePackKind,
+            generationDate: generationDate
         )
     }
 }
@@ -601,5 +628,92 @@ enum RegionMapRegistry {
             }
             registerBuiltIn(source, directory: directory)
         }
+    }
+}
+
+/// Selectable vector-map theme. Paint-only QA previews over the existing pack
+/// cartography: no typography changes, no pack schema or resource changes, and
+/// never a source of layer/feature identity.
+enum MapTheme: String, CaseIterable {
+    case classic
+    case classicOptimized = "classic-optimized"
+    case fieldAtlasPro = "field-atlas-pro"
+    case classicInverted = "classic-inverted"
+
+    static let preferenceKey = "mapThemeID"
+
+    static func resolved(_ id: String) -> Self { Self(rawValue: id) ?? .classic }
+
+    var title: String {
+        switch self {
+        case .classic: return "Classic"
+        case .classicOptimized: return "Classic Optimized"
+        case .fieldAtlasPro: return "Field Atlas Pro"
+        case .classicInverted: return "Classic Inverted"
+        }
+    }
+
+    var palette: MapThemePalette? {
+        switch self {
+        case .classic:
+            return nil
+        case .classicOptimized:
+            return MapThemePalette(ground: nil, water: nil, road: "#b8c1c7", trail: "#d0a05c", track: "#a3804f",
+                                   ink: nil, halo: nil, highlight: nil, shadow: nil, accent: nil, relief: nil)
+        case .fieldAtlasPro:
+            return MapThemePalette(ground: "#f2e8d3", water: "#a8cdd5", road: "#606467", trail: "#a03f26", track: "#786855",
+                                   ink: "#282f27", halo: "#f5efdf", highlight: "#fff9eb", shadow: "#61594c", accent: "#958473",
+                                   relief: 0.49, forest: "#c9d4b6", contour: "#987651",
+                                   hydroInk: "#245769", trailInk: "#752c1d", campInk: "#345a3a", proDetail: true)
+        case .classicInverted:
+            return MapThemePalette(ground: "#343434", water: nil, road: "#b8c1c7", trail: "#d0a05c", track: "#a3804f",
+                                   ink: nil, halo: "#242424", highlight: "#b2b2b2", shadow: "#282828", accent: "#5c5c5c",
+                                   relief: 0.60, forest: "#454545", contour: "#c7c7c7")
+        }
+    }
+}
+
+/// Optional per-theme paint overrides. A nil field keeps the authored pack
+/// value, so themes can change as little as a single line color.
+struct MapThemePalette: Codable, Equatable {
+    var ground: String?
+    var water: String?
+    var road: String?
+    var trail: String?
+    var track: String?
+    var ink: String?
+    var halo: String?
+    var highlight: String?
+    var shadow: String?
+    var accent: String?
+    var relief: Double?
+    var forest: String?
+    var contour: String?
+    var hydroInk: String?
+    var trailInk: String?
+    var campInk: String?
+    var proDetail: Bool
+
+    init(ground: String? = nil, water: String? = nil, road: String? = nil, trail: String? = nil, track: String? = nil,
+         ink: String? = nil, halo: String? = nil, highlight: String? = nil, shadow: String? = nil, accent: String? = nil,
+         relief: Double? = nil, forest: String? = nil, contour: String? = nil,
+         hydroInk: String? = nil, trailInk: String? = nil, campInk: String? = nil, proDetail: Bool = false) {
+        self.ground = ground
+        self.water = water
+        self.road = road
+        self.trail = trail
+        self.track = track
+        self.ink = ink
+        self.halo = halo
+        self.highlight = highlight
+        self.shadow = shadow
+        self.accent = accent
+        self.relief = relief
+        self.forest = forest
+        self.contour = contour
+        self.hydroInk = hydroInk
+        self.trailInk = trailInk
+        self.campInk = campInk
+        self.proDetail = proDetail
     }
 }

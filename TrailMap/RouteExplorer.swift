@@ -71,12 +71,6 @@ struct RouteExplorerLine: Equatable, Encodable {
     var emphasized: Bool
 }
 
-struct RouteExplorerGlint: Equatable, Encodable {
-    var id: String
-    var routeID: String
-    var coordinates: [[Double]]
-}
-
 struct RouteExplorerStartBadge: Identifiable, Equatable, Encodable {
     var id: String
     var coordinate: [Double]
@@ -90,9 +84,8 @@ struct RouteExplorerStartBadge: Identifiable, Equatable, Encodable {
 struct RouteExplorerRenderModel: Equatable, Encodable {
     var lines: [RouteExplorerLine]
     var badges: [RouteExplorerStartBadge]
-    var shimmerRouteIDs: [String]
 
-    static let empty = RouteExplorerRenderModel(lines: [], badges: [], shimmerRouteIDs: [])
+    static let empty = RouteExplorerRenderModel(lines: [], badges: [])
 }
 
 /// View-owned memoization for the pure render model. The key is supplied by
@@ -114,8 +107,6 @@ final class RouteExplorerRenderModelCache {
 }
 
 enum RouteExplorerEngine {
-    static let maximumShimmeringRoutes = 12
-
     /// Screen-independent clustering radius. Both the point radius and the
     /// metric cap grow as the user zooms out, while close-range pins remain
     /// separable at hiking zooms.
@@ -317,78 +308,6 @@ enum RouteExplorerEngine {
         return .choosingOverlap(routeIDs: routeIDs, previewRouteID: preview)
     }
 
-    private static func projected(_ coordinate: [Double], referenceLatitude: Double) -> (x: Double, y: Double) {
-        ((coordinate[0]) * metersPerDegreeLongitude(atLatitude: referenceLatitude),
-         (coordinate[1]) * metersPerDegreeLatitude())
-    }
-
-    private static func unprojected(x: Double, y: Double, referenceLatitude: Double) -> [Double] {
-        [x / metersPerDegreeLongitude(atLatitude: referenceLatitude),
-         y / metersPerDegreeLatitude()]
-    }
-
-    static func lineLengthMeters(_ line: [[Double]]) -> Double {
-        zip(line, line.dropFirst()).reduce(0) { $0 + approximateDistanceMeters($1.0, $1.1) }
-    }
-
-    /// Returns a short geographic subpath along `line`, clamped at both ends.
-    /// Distances are computed in a local equirectangular plane; this is a visual
-    /// effect, not a measurement, and remains accurate at trail scale.
-    static func subpath(of line: [[Double]], startMeters: Double, lengthMeters: Double) -> [[Double]] {
-        let validLine = line.filter(valid)
-        guard validLine.count > 1, lengthMeters > 0 else { return [] }
-        let referenceLatitude = validLine[0][1]
-        let points = validLine.map { projected($0, referenceLatitude: referenceLatitude) }
-        var cumulative = [0.0]
-        for index in 1..<points.count {
-            cumulative.append(cumulative[index - 1] + hypot(points[index].x - points[index - 1].x,
-                                                            points[index].y - points[index - 1].y))
-        }
-        let total = cumulative.last ?? 0
-        guard total > 0 else { return [] }
-        let start = max(0, min(total, startMeters))
-        let end = max(start, min(total, start + lengthMeters))
-        guard end > start else { return [] }
-
-        func interpolate(at distance: Double) -> (point: (x: Double, y: Double), segmentIndex: Int) {
-            guard distance > 0 else { return (points[0], 0) }
-            guard distance < total else { return (points[points.count - 1], points.count - 2) }
-            var index = 1
-            while index < cumulative.count && cumulative[index] < distance { index += 1 }
-            let span = cumulative[index] - cumulative[index - 1]
-            let fraction = span == 0 ? 0 : (distance - cumulative[index - 1]) / span
-            let first = points[index - 1], second = points[index]
-            return ((x: first.x + (second.x - first.x) * fraction,
-                     y: first.y + (second.y - first.y) * fraction), index - 1)
-        }
-
-        var output: [[Double]] = []
-        let first = interpolate(at: start)
-        output.append(unprojected(x: first.point.x, y: first.point.y, referenceLatitude: referenceLatitude))
-        for index in 1..<points.count where cumulative[index] > start && cumulative[index] < end {
-            output.append(unprojected(x: points[index].x, y: points[index].y, referenceLatitude: referenceLatitude))
-        }
-        let last = interpolate(at: end)
-        output.append(unprojected(x: last.point.x, y: last.point.y, referenceLatitude: referenceLatitude))
-        return output.count > 1 ? output : []
-    }
-
-    private static func stableOffset(for routeID: String) -> Double {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in routeID.utf8 {
-            hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
-        }
-        return Double(hash % 1_000) / 1_000
-    }
-
-    static func glint(for line: [[Double]], routeID: String, phase: Double, totalMeters: Double? = nil) -> [[Double]] {
-        let total = totalMeters ?? lineLengthMeters(line)
-        guard total > 0 else { return [] }
-        let glintLength = min(240, max(70, total * 0.07))
-        let localPhase = (phase + stableOffset(for: routeID)).truncatingRemainder(dividingBy: 1)
-        return subpath(of: line, startMeters: localPhase * total, lengthMeters: glintLength)
-    }
-
     private struct ExplorerInputLine {
         var id: String
         var routeID: String
@@ -480,8 +399,7 @@ enum RouteExplorerEngine {
     }
 
     static func renderModel(candidates: [RouteExplorerCandidate], details: [String: TrailRoute],
-                            state: RouteExplorerState, center: [Double], metersPerPoint: Double,
-                            reduceMotion: Bool) -> RouteExplorerRenderModel {
+                            state: RouteExplorerState, center: [Double], metersPerPoint: Double) -> RouteExplorerRenderModel {
         guard state != .off else { return .empty }
         let visibleCandidates = candidates.filter {
             candidateOverlapsViewport($0, center: center, metersPerPoint: metersPerPoint)
@@ -510,26 +428,6 @@ enum RouteExplorerEngine {
             }
         }
 
-        var shimmerRouteIDs: [String] = []
-        if case .browsing = state, !reduceMotion {
-            let shimmering = visibleCandidates
-                .filter { details[$0.id] != nil }
-                .sorted {
-                    let firstStart = $0.validStartCoordinate ?? [$0.west, $0.south]
-                    let secondStart = $1.validStartCoordinate ?? [$1.west, $1.south]
-                    let firstDistance = approximateDistanceMeters(firstStart, center)
-                    let secondDistance = approximateDistanceMeters(secondStart, center)
-                    return firstDistance == secondDistance ? $0.id < $1.id : firstDistance < secondDistance
-                }
-                .prefix(maximumShimmeringRoutes)
-            for candidate in shimmering {
-                guard let detail = details[candidate.id],
-                      let longest = coordinateSequences(for: detail).max(by: { lineLengthMeters($0) < lineLengthMeters($1) }),
-                      lineLengthMeters(longest) > 0 else { continue }
-                shimmerRouteIDs.append(candidate.id)
-            }
-        }
-
         var badges = clusters(for: candidates, metersPerPoint: metersPerPoint).filter {
             coordinateOverlapsViewport($0.coordinate, center: center, metersPerPoint: metersPerPoint)
         }
@@ -541,6 +439,6 @@ enum RouteExplorerEngine {
                 return copy
             }
         }
-        return RouteExplorerRenderModel(lines: lines, badges: badges, shimmerRouteIDs: shimmerRouteIDs)
+        return RouteExplorerRenderModel(lines: lines, badges: badges)
     }
 }

@@ -3,6 +3,10 @@
 xcuserdata/
 *.xcuserstate
 
+# Local xcross iOS output
+/build/xcross-ios/
+/Tests/__pycache__/
+
 # Pipeline intermediates — regenerable staging, not source.
 # Raw inputs (OSM/DEM tiles) are never committed; see data-pipeline/README.md.
 data-pipeline/build/
