@@ -3,7 +3,7 @@
 
 This is a reference implementation of the recommended scaling pattern:
   * Fetch only the region's features from Overpass API (no whole-state PBF parse).
-  * Tile per layer with tippecanoe into a single MBTiles.
+  * Tile per layer into a single MBTiles (tippecanoe or native Python fallback).
   * Convert MBTiles -> PMTiles so MapLibre (web + iOS) reads it via pmtiles://.
 
 Reusable for any region: pass --bounds and --region-id. Layer names match the
@@ -523,6 +523,9 @@ def parse_bounds(value: str) -> tuple[float, float, float, float]:
 
 
 def main() -> int:
+    from python_vector_tiles import (add_vector_tiler_argument, build_vector_mbtiles,
+                                     resolve_pmtiles, select_vector_tiler)
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--region-id', required=True, help='region identifier, e.g. glacier-national-park')
     parser.add_argument('--name', required=True, help='display name, e.g. "Glacier National Park"')
@@ -530,6 +533,7 @@ def main() -> int:
                         help='west,south,east,north (degrees)')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--tippecanoe', type=Path, default='tippecanoe')
+    add_vector_tiler_argument(parser)
     parser.add_argument('--pmtiles', type=Path, default='pmtiles',
                         help='PMTiles CLI executable (uses its `convert` subcommand)')
     parser.add_argument('--min-zoom', type=int, default=6)
@@ -537,6 +541,7 @@ def main() -> int:
     parser.add_argument('--skip-fetch', action='store_true',
                         help='reuse existing work/*.geojsonl files')
     args = parser.parse_args()
+    tiler = select_vector_tiler(args.vector_tiler, args.tippecanoe)
 
     west, south, east, north = args.bounds
     output = args.output.resolve()
@@ -568,29 +573,31 @@ def main() -> int:
     mbtiles = output / f'{args.region_id}-base.mbtiles'
     archive = output / f'{args.region_id}-base.pmtiles'
 
-    tippecanoe = [
-        args.tippecanoe,
-        '-o', str(mbtiles),
-        '--force',
-        f'--name={args.name}',
-        f'--description=TrailMap {args.name} vector basemap from OpenStreetMap (Overpass)',
-        '--attribution=Map data © OpenStreetMap contributors',
-        '--minimum-zoom', str(args.min_zoom),
-        '--maximum-zoom', str(args.max_zoom),
-        f'--clip-bounding-box={west},{south},{east},{north}',
-        '--detect-shared-borders',
-        '--drop-densest-as-needed',
-        '--extend-zooms-if-still-dropping',
-        '--maximum-tile-bytes=500000',
-        f'--named-layer=transportation:{layer_files["transportation"]}',
-        f'--named-layer=water:{layer_files["water"]}',
-        f'--named-layer=landcover:{layer_files["landcover"]}',
-        f'--named-layer=place:{layer_files["place"]}',
-    ]
-    run(tippecanoe)
+    description = f'TrailMap {args.name} vector basemap from OpenStreetMap (Overpass)'
+    attribution = 'Map data © OpenStreetMap contributors'
+    if tiler == 'python':
+        build_vector_mbtiles(layer_files, mbtiles, args.bounds, args.min_zoom, args.max_zoom,
+                             name=args.name, description=description, attribution=attribution)
+    else:
+        run([
+            args.tippecanoe,
+            '-o', str(mbtiles),
+            '--force',
+            f'--name={args.name}',
+            f'--description={description}',
+            f'--attribution={attribution}',
+            '--minimum-zoom', str(args.min_zoom),
+            '--maximum-zoom', str(args.max_zoom),
+            f'--clip-bounding-box={west},{south},{east},{north}',
+            '--detect-shared-borders',
+            '--drop-densest-as-needed',
+            '--extend-zooms-if-still-dropping',
+            '--maximum-tile-bytes=500000',
+            *(f'--named-layer={layer}:{path}' for layer, path in layer_files.items()),
+        ])
 
     archive.unlink(missing_ok=True)
-    run([args.pmtiles, 'convert', str(mbtiles), str(archive)])
+    run([resolve_pmtiles(args.pmtiles), 'convert', str(mbtiles), str(archive)])
 
     size = archive.stat().st_size
     digest = __import__('hashlib').sha256(archive.read_bytes()).hexdigest()

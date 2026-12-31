@@ -725,7 +725,8 @@ private final class TerrainRenderer: NSObject, @preconcurrency MapViewportComman
                 (value as? [Any])?.compactMap { $0 as? String } ?? []
             }
             callbacks?.explorerTap?(RouteExplorerTap(routeIDs: stringList(body["routeIDs"]),
-                                                     badgeRouteIDs: stringList(body["badgeRouteIDs"])))
+                                                     badgeRouteIDs: stringList(body["badgeRouteIDs"]),
+                                                     startCoordinate: RouteExplorerCandidate.validCoordinate(body["startCoordinate"] as? [Double])))
             replyHandler(NSNull(), nil)
             return
         }

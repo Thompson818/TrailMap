@@ -302,6 +302,11 @@ struct RepositoryRouteSearchSmoke {
             packs[0]["routes"] = routes
             object["packs"] = packs
         }
+        try expectInvalidMutation("producer URL string") { object in
+            var producer = object["producer"] as? [String: Any] ?? [:]
+            producer["name"] = "https://example.invalid/producer"
+            object["producer"] = producer
+        }
         try expectInvalidMutation("HTML-bearing string") { object in
             var packs = try self.packs(in: &object)
             packs[0]["x-note"] = "<b>markup</b>"

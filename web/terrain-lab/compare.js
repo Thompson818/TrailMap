@@ -1,7 +1,27 @@
-(() => {
+((start) => {
+  const configURL = '/api/v1/terrain-lab/washington';
+  if (location.origin === 'null' || typeof fetch !== 'function') start(null);
+  else fetch(configURL).then(response => response.ok ? response.json() : null)
+    .catch(() => null).then(start);
+})(function start(washington) {
   const {READY, SETTINGS, CAMERA, sameCamera, readMessage, parseSnapshot, viewportValid} = TrailMapAB;
   const el = id => document.getElementById(id);
   const origin = location.origin;
+  const guidedMode = new URLSearchParams(location.search).get('guided');
+  const washingtonMode = guidedMode === 'washington-ultralight';
+  const washingtonFull = 'washington-ultralight';
+  const washingtonFlat = 'washington-ultralight-no-terrain';
+  const isWashington = region => region === washingtonFull || region === washingtonFlat;
+  if (washingtonMode && !washington) {
+    el('guided').hidden = true;
+    el('manual-controls').hidden = true;
+    el('panel-status').textContent = 'Staged Washington comparison packs are unavailable. Run the local TrailMap pack server with both staged pack folders present.';
+    return;
+  }
+  const washingtonVariant = region => ({
+    region, terrain: false, hillshadeIntensity: region === washingtonFlat ? 0 : null,
+    mapStyle: region === washingtonFlat ? 'ultralight-no-terrain' : 'field-atlas-pro'
+  });
   const frames = {a: el('panel-a'), b: el('panel-b')};
   const ready = new Set();
   const landmarks = {
@@ -10,6 +30,19 @@
     'santa-cruz': {center: [-122.15, 37.15], zoom: 10.5},
     yosemite: {center: [-119.54, 37.79], zoom: 10.5}
   };
+  if (washington) {
+    for (const {id, name} of washington.variants) {
+      landmarks[id] = washington.camera;
+      if (id === washingtonFull) el('region-a').add(new Option(name, id));
+      el('region-b').add(new Option(name, id));
+    }
+    if (!washingtonMode) {
+      const link = document.createElement('a');
+      link.href = './compare.html?guided=washington-ultralight';
+      link.textContent = 'Washington Ultralight full vs no terrain';
+      document.querySelector('.guided-alt').append(' · ', link);
+    }
+  }
   let state = {
     schemaVersion: 1,
     viewport: {width: 460, height: 420},
@@ -46,12 +79,24 @@
     el('region-b').value = b.region;
     el('terrain-a').checked = a.terrain;
     el('terrain-b').checked = b.terrain;
+    el('terrain-b').disabled = b.region === washingtonFlat;
     el('default-hillshade').checked = b.hillshadeIntensity === null;
-    el('intensity-b').disabled = b.hillshadeIntensity === null;
+    el('default-hillshade').disabled = isWashington(b.region);
+    el('intensity-b').disabled = isWashington(b.region) || b.hillshadeIntensity === null;
     el('intensity-b').value = b.hillshadeIntensity ?? 0.45;
     el('artifact-b').value = b.artifactSet ?? '';
+    el('artifact-b').disabled = isWashington(b.region);
     el('artifact-status').hidden = b.artifactSet !== 'candidate';
-    el('panel-b-artifacts').textContent = b.artifactSet === 'candidate' ? '(local candidate pack)' : '(shared pack)';
+    el('panel-b-artifacts').textContent = isWashington(b.region) ? '(staged Washington pack)'
+      : b.artifactSet === 'candidate' ? '(local candidate pack)' : '(shared pack)';
+    if (washingtonMode) {
+      for (const [key, variant] of Object.entries({a, b})) {
+        const name = washington.variants.find(pack => pack.id === variant.region)?.name
+          ?? el(`region-${key}`).selectedOptions[0]?.textContent;
+        el(`panel-${key}-heading`).textContent = `${key.toUpperCase()} · ${name}`;
+        frames[key].title = `${key.toUpperCase()}: ${name}`;
+      }
+    }
     if (styleSystemsMode) {
       el('panel-a-heading').textContent = styleNextMode ? 'A - Field Atlas Pro'
         : styleInvertMode ? 'A - Classic Optimized'
@@ -71,7 +116,6 @@
   // the current web defaults and B at a stronger fixed hillshade intensity.
   // The opt-in ?guided=highlights variation instead compares identical default
   // intensities with B's hillshade highlight tone muted.
-  const guidedMode = new URLSearchParams(location.search).get('guided');
   const highlightsMode = guidedMode === 'highlights';
   const wideReliefMode = guidedMode === 'wide-relief';
   const moderateReliefMode = guidedMode === 'moderate-relief';
@@ -100,7 +144,11 @@
   const allMapsStyleMode = allMapsMode || fadeSpeedMode || roadToneMode || lineColorMode || lineTypeMode || labelDeferMode || labelColorMode || labelCrispMode || labelWarmMode || labelLiftMode || styleSystemsMode;
   const reliefOverviewMode = wideReliefMode || moderateReliefMode || shadowLiftMode;
   const overviewIntensity = moderateReliefMode || shadowLiftMode ? 0.35 : 0.20;
-  const rounds = allMapsStyleMode ? [
+  const rounds = washingtonMode ? [
+    [washingtonFull, washington.camera.center, washington.camera.zoom],
+    [washingtonFull, [-122.3321, 47.6062], 10.5],
+    [washingtonFull, [-121.7400, 46.7860], 12.5]
+  ] : allMapsStyleMode ? [
     ['tahoe', [-120.18, 38.93], 11, null],
     ['tahoe', [-120.032, 38.932], 12, null],
     ['yosemite', [-119.54, 37.79], 10.5, null],
@@ -163,7 +211,11 @@
     ['glacier', [-113.718, 48.696], 11.5, 0.85],
     ['glacier', [-113.718, 48.696], 14, 0.45]
   ];
-  const roundTitles = allMapsStyleMode ? [
+  const roundTitles = washingtonMode ? [
+    'Washington · Statewide orientation',
+    'Seattle / Puget Sound · Dense urban context',
+    'Mount Rainier / Paradise · Mountain and contour detail'
+  ] : allMapsStyleMode ? [
     'Tahoe - overview',
     'Tahoe - South Lake Tahoe detail',
     'Yosemite - overview',
@@ -226,7 +278,9 @@
     'Glacier Â· Logan Pass overview',
     'Glacier Â· Logan Pass close-up'
   ];
-  const guidedPrompt = styleNextMode
+  const guidedPrompt = washingtonMode
+    ? 'How well do the contours, water, roads and labels communicate the landscape without hillshade?'
+    : styleNextMode
     ? 'Which map is easier to use for finding labels, peaks, campsites, and following hiking trails?'
     : styleInvertMode
       ? 'Which terrain treatment makes elevation and trail lines easier to read?'
@@ -286,7 +340,9 @@
 
   function applyRound(index) {
     const [region, center, zoom, intensity] = rounds[index];
-    state.variants = {
+    state.variants = washingtonMode ? {
+      a: washingtonVariant(washingtonFull), b: washingtonVariant(washingtonFlat)
+    } : {
       a: {region, terrain: false, hillshadeIntensity: shadowLiftMode ? intensity : null},
       b: {region, terrain: false, hillshadeIntensity: intensity}
     };
@@ -448,14 +504,26 @@
 
   el('region-a').onchange = () => {
     const region = el('region-a').value;
-    state.variants.a.region = state.variants.b.region = region;
+    if (region === washingtonFull) {
+      state.variants = {a: washingtonVariant(washingtonFull), b: washingtonVariant(washingtonFlat)};
+    } else {
+      for (const key of ['a', 'b']) {
+        if (isWashington(state.variants[key].region)) {
+          state.variants[key] = {region, terrain: false, hillshadeIntensity: null};
+        } else state.variants[key].region = region;
+      }
+    }
     frameRegion(region);
     renderSettings();
     sendVariant('a');
     sendVariant('b');
   };
   el('region-b').onchange = () => {
-    state.variants.b.region = el('region-b').value;
+    const region = el('region-b').value;
+    if (isWashington(region)) state.variants.b = washingtonVariant(region);
+    else if (isWashington(state.variants.b.region)) state.variants.b = {region, terrain: false, hillshadeIntensity: null};
+    else state.variants.b.region = region;
+    renderSettings();
     sendVariant('b');
   };
   el('frame-b').onclick = () => {
@@ -516,7 +584,11 @@
   };
   el('import').onclick = () => {
     try {
-      state = parseSnapshot(el('snapshot-json').value);
+      const snapshot = parseSnapshot(el('snapshot-json').value);
+      if (!washington && Object.values(snapshot.variants).some(variant => isWashington(variant.region))) {
+        throw new Error('Staged Washington comparison packs are unavailable.');
+      }
+      state = snapshot;
     } catch (error) {
       actionStatus(`Import failed: ${error.message} No change applied.`);
       return;
@@ -551,6 +623,6 @@
     el('panel-status').textContent = 'Open this page through the local TrailMap pack server, not as a file.';
   } else {
     // Attach the message listener before navigating either same-origin iframe.
-    for (const frame of Object.values(frames)) frame.src = './index.html?compare=1';
+    for (const frame of Object.values(frames)) frame.src = `./index.html?compare=1${washington ? '&washington=1' : ''}`;
   }
-})();
+});

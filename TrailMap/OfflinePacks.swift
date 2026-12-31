@@ -1029,6 +1029,14 @@ enum OnlineRegionPackCatalogClient {
         return try OnlineRegionPackCatalog.decode(data)
     }
 
+    /// Fetches raw catalog bytes for repository route search only. Use
+    /// `OnlineRegionPackCatalog.decode(_:)` on these bytes to authorize installs.
+    static func fetchCatalogData(from url: URL) async throws -> Data {
+        try await RepositoryRouteSearchURLSessionTransport().fetchArtifact(
+            url: url, maximumBytes: RepositoryRouteSearchLimits.catalogMaximumBytes
+        )
+    }
+
     /// Downloads `pack` into `directory` and returns the verified archive URL.
     /// The caller owns the returned file and must delete it when finished.
     /// `progress` receives the cumulative byte count as data arrives; it may be

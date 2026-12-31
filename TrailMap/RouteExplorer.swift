@@ -59,6 +59,7 @@ struct RouteExplorerCandidate: Identifiable, Equatable {
 struct RouteExplorerTap: Equatable {
     var routeIDs: [String] = []
     var badgeRouteIDs: [String] = []
+    var startCoordinate: [Double]? = nil
 }
 
 struct RouteExplorerLine: Equatable, Encodable {
@@ -412,7 +413,8 @@ enum RouteExplorerEngine {
     }
 
     static func renderModel(candidates: [RouteExplorerCandidate], details: [String: TrailRoute],
-                            state: RouteExplorerState, center: [Double], metersPerPoint: Double) -> RouteExplorerRenderModel {
+                            state: RouteExplorerState, center: [Double], metersPerPoint: Double,
+                            includedRouteColor: String? = nil) -> RouteExplorerRenderModel {
         guard state != .off else { return .empty }
         let visibleCandidates = candidates.filter {
             candidateOverlapsViewport($0, center: center, metersPerPoint: metersPerPoint)
@@ -425,7 +427,8 @@ enum RouteExplorerEngine {
             guard let detail = details[candidate.id] else { continue }
             let sequences = detail.segments.filter(\.visible).flatMap { segment in
                 let color = isPreview && candidate.source == .custom
-                    ? explorerCustomColor(segment.color) : candidate.colorHex
+                    ? explorerCustomColor(segment.color)
+                    : (candidate.source == .included ? includedRouteColor ?? candidate.colorHex : candidate.colorHex)
                 return coordinateSequences(for: segment).map { (sequence: $0, color: color) }
             }
             for (index, line) in sequences.enumerated() {

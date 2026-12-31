@@ -56,7 +56,10 @@
       && (!hasLabelColor || ['cool-white', 'warm-white', 'lift'].includes(settings.labelColor))
       && (!hasLabelCrisp || settings.labelCrisp === 'strong')
       && (!hasMapStyle || ['field-atlas', 'night-signal', 'field-atlas-depth', 'night-signal-native', 'alpine-blueprint', 'classic-optimized', 'classic-inverted', 'field-atlas-pro', 'ultralight-no-terrain'].includes(settings.mapStyle))
-      && ['tahoe', 'glacier', 'santa-cruz', 'yosemite'].includes(settings.region) && typeof settings.terrain === 'boolean'
+      && ['tahoe', 'glacier', 'santa-cruz', 'yosemite', 'washington-ultralight', 'washington-ultralight-no-terrain'].includes(settings.region)
+      && typeof settings.terrain === 'boolean'
+      && (!settings.region.startsWith('washington-ultralight') || !hasArtifactSet)
+      && (settings.region !== 'washington-ultralight-no-terrain' || settings.mapStyle === 'ultralight-no-terrain')
       && (settings.hillshadeIntensity === null || inRange(settings.hillshadeIntensity, 0, 1))
       // The ultralight candidate means no rendered DEM, not merely a very
       // faint hillshade. Zero is the explicit no-hillshade wire state; null

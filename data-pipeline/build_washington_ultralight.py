@@ -49,6 +49,9 @@ DEFAULT_PROFILE = PIPELINE_DIR / 'washington-ultralight-profile.json'
 DEFAULT_BOUNDARY = PIPELINE_DIR / 'boundary-sources' / 'washington-ultralight-state-census-2026.geojson'
 DEFAULT_STAGING = PIPELINE_DIR / 'build' / 'washington-ultralight'
 EARTH_RADIUS_METERS = 6_371_000.0
+REQUIRED_BASE_LAYERS = ('transportation', 'water', 'landcover', 'place')
+OPTIONAL_BASE_LAYERS = ('boundary',)
+VECTOR_LAYER_ORDER = REQUIRED_BASE_LAYERS + OPTIONAL_BASE_LAYERS
 
 
 def load_json(path: Path) -> dict:
@@ -271,6 +274,24 @@ def clip_geometry_to_state(geometry: dict, state_shape, prepared_state=None) -> 
         return None
 
 
+def clip_boundary_polygon(geometry: dict, mask=None, prepared_mask=None) -> dict | None:
+    shapely = require_module('shapely', 'shapely>=2')
+    geom = require_module('shapely.geometry', 'shapely>=2')
+    source = geom.shape(geometry)
+    if not source.is_valid:
+        source = shapely.make_valid(source)
+    source = _dimension_filtered_shape(source, 2)
+    if source is None or source.is_empty or not source.is_valid:
+        return None
+    if mask is not None and (prepared_mask is None or not prepared_mask.covers(source)):
+        source = _dimension_filtered_shape(source.intersection(mask), 2)
+    if source is None or source.is_empty or not source.is_valid:
+        return None
+    # Rounding independent vertices can collapse small holes/parts or cause
+    # rings to touch. Keep source/intersection precision through vector staging.
+    return geom.mapping(source)
+
+
 def point_feature(lon: float, lat: float, properties: dict, minzoom: int | None = None) -> dict:
     feature = {
         'type': 'Feature',
@@ -314,6 +335,7 @@ WATERWAYS = {'river', 'stream', 'canal'}
 LANDCOVER_NATURAL = {'wood', 'glacier', 'bare_rock', 'wetland', 'scree', 'talus'}
 SETTLEMENTS = {'city', 'town', 'village', 'hamlet', 'locality'}
 ADMIN_BOUNDARY_LEVELS = {'2', '4'}
+BOUNDARY_SOURCE_FIELDS = ('boundary', 'protect_class', 'admin_level', 'name')
 
 
 def orientation_boundary_kind(tags: dict) -> str | None:
@@ -367,7 +389,7 @@ def is_interstate_route_network(network) -> bool:
 
 
 def boundary_properties(tags: dict, kind: str) -> dict:
-    props = clean_properties(tags, ('boundary', 'protect_class', 'admin_level', 'name'))
+    props = clean_properties(tags, BOUNDARY_SOURCE_FIELDS)
     props['kind'] = kind
     if tags.get('name'):
         props['label'] = '1'
@@ -540,16 +562,18 @@ def place_properties(tags: dict, classification: str | None) -> dict:
 class WashingtonUltralightExtractor:
     """pyosmium handler. Class is created dynamically so osmium is optional."""
 
-    def __init__(self, osmium, state_shape, prepared_state, handles, search_handle, clip_state=True):
+    def __init__(self, osmium, state_shape, prepared_state, handles, search_handle, clip_state=True,
+                 way_route_networks=None):
         self.osmium = osmium
         self.state_shape = state_shape
         self.prepared_state = prepared_state
         self.handles = handles
         self.search_handle = search_handle
         self.clip_state = clip_state
+        self.way_route_networks = way_route_networks if way_route_networks is not None else {}
         self.counts = {
             'nodes': 0, 'ways': 0, 'areas': 0,
-            'transportation': 0, 'water': 0, 'landcover': 0, 'place': 0,
+            **dict.fromkeys(handles, 0),
             'searchCandidates': 0, 'tacoBell': 0, 'clippedOut': 0, 'geometryErrors': 0,
         }
         self.geojson_factory = osmium.geom.GeoJSONFactory()
@@ -664,6 +688,15 @@ class WashingtonUltralightExtractor:
             ))
             if tags.get('name'):
                 props['label'] = '1'
+            network = tags.get('network')
+            relation_network = self.way_route_networks.get(way.id)
+            if not network or (is_interstate_route_network(relation_network) and
+                               not is_interstate_route_network(network)):
+                network = relation_network
+            if network:
+                props['network'] = network
+                if is_interstate_route_network(network):
+                    props['interstate'] = '1'
             self.emit_layer_feature('transportation', props, clipped, transport_minzoom(tags))
             midpoint = line_midpoint(clipped)
             if midpoint:
@@ -694,12 +727,17 @@ class WashingtonUltralightExtractor:
         water = is_water_area(tags)
         land = is_landcover(tags)
         classification = poi_class(tags)
-        if not water and not land and not classification:
+        boundary_kind = orientation_boundary_kind(tags) if 'boundary' in self.handles else None
+        if not water and not land and not classification and not boundary_kind:
             return
         try:
             geometry = json.loads(self.geojson_factory.create_multipolygon(area))
         except Exception:
             self.counts['geometryErrors'] += 1
+            return
+        if boundary_kind:
+            self.emit_boundary(tags, boundary_kind, geometry)
+        if not water and not land and not classification:
             return
         clipped = self.clip(geometry)
         if clipped is None:
@@ -735,6 +773,21 @@ class WashingtonUltralightExtractor:
             if point:
                 kind = 'water' if water else 'landcover'
                 self.emit_search(tags.get('name'), kind, point[0], point[1], tags, osm_type, osm_id)
+
+    def emit_boundary(self, tags: dict, kind: str, geometry: dict) -> None:
+        try:
+            clipped = clip_boundary_polygon(
+                geometry, self.state_shape if self.clip_state else None, self.prepared_state,
+            )
+        except Exception:
+            self.counts['geometryErrors'] += 1
+            return
+        if clipped is None:
+            self.counts['clippedOut'] += 1
+            return
+        minzoom = protected_boundary_minzoom(tags, geometry_bbox_area_degrees(clipped))
+        if minzoom is not None:
+            self.emit_layer_feature('boundary', boundary_properties(tags, kind), clipped, minzoom)
 
 
 def line_midpoint(geometry: dict):
@@ -786,6 +839,33 @@ def make_extractor_class(osmium):
     return Handler
 
 
+def make_route_network_collector(osmium, way_networks):
+    class RouteNetworks(osmium.SimpleHandler):
+        """Collect source road networks in pyosmium's existing relation prepass."""
+
+        def relation(self, relation):
+            tags = relation.tags
+            if tags.get('type') != 'route' or tags.get('route') != 'road':
+                return
+            network = tags.get('network', '')
+            if not network.startswith('US:'):
+                return
+            rank = self.rank(network)
+            for member in relation.members:
+                if member.type == 'w':
+                    previous = way_networks.get(member.ref)
+                    if previous is None or rank < self.rank(previous):
+                        way_networks[member.ref] = network
+
+        @staticmethod
+        def rank(network):
+            # Concurrent routes: favor mainline Interstate, then Interstate
+            # variants, then other networks. Use a stable tie-break for repeats.
+            return network != 'US:I', not is_interstate_route_network(network), network
+
+    return RouteNetworks()
+
+
 def cmd_extract_osm(args) -> int:
     osmium = require_module('osmium', 'osmium==4.4.0')
     prepared = require_module('shapely.prepared', 'shapely>=2')
@@ -795,8 +875,7 @@ def cmd_extract_osm(args) -> int:
     work = output / 'work'
     work.mkdir(parents=True, exist_ok=True)
 
-    layer_names = ('transportation', 'water', 'landcover', 'place')
-    handles = {name: (work / f'{name}.geojsonl').open('w') for name in layer_names}
+    handles = {name: (work / f'{name}.geojsonl').open('w') for name in VECTOR_LAYER_ORDER}
     search_path = work / 'places-candidates.jsonl'
     cache_path = work / 'washington-ultralight-nodecache.bin'
     cache_path.unlink(missing_ok=True)
@@ -805,10 +884,13 @@ def cmd_extract_osm(args) -> int:
     try:
         with search_path.open('w') as search_handle:
             handler_class = make_extractor_class(osmium)
-            handler = handler_class(state_shape, prepared_state, handles, search_handle, clip_state=not args.no_clip_state)
+            way_networks = {}
+            handler = handler_class(state_shape, prepared_state, handles, search_handle,
+                                    clip_state=not args.no_clip_state, way_route_networks=way_networks)
             idx = 'sparse_file_array,' + str(cache_path)
             print(f'[extract-osm] reading {args.osm} (two passes for ways/areas); cache={cache_path}', flush=True)
-            handler.apply_file(str(args.osm), locations=True, idx=idx)
+            handler.apply_file(str(args.osm), locations=True, idx=idx,
+                               filters=[make_route_network_collector(osmium, way_networks)])
     finally:
         for handle in handles.values():
             handle.close()
@@ -847,7 +929,6 @@ def cmd_extract_osm(args) -> int:
 
 PYTHON_VECTOR_SHARD_ZOOM = 8
 PYTHON_VECTOR_SHARD_MARGIN_DEGREES = 0.005
-VECTOR_LAYER_ORDER = ('transportation', 'water', 'landcover', 'place')
 
 
 def geometry_coordinate_bounds(geometry: dict) -> tuple[float, float, float, float] | None:
@@ -1204,12 +1285,16 @@ def python_vector_shard_worker(task: dict) -> dict:
     return stats
 
 
-def clip_feature_to_shape(feature: dict, shape, prepared_shape=None) -> dict | None:
-    clipped = clip_geometry_to_state(feature.get('geometry') or {}, shape, prepared_shape)
+def clip_feature_to_shape(feature: dict, shape, prepared_shape=None, *, preserve_polygon=False) -> dict | None:
+    geometry = feature.get('geometry') or {}
+    if preserve_polygon:
+        clipped = clip_boundary_polygon(geometry, shape, prepared_shape)
+    else:
+        clipped = clip_geometry_to_state(geometry, shape, prepared_shape)
     if clipped is None:
         return None
     output = dict(feature)
-    output['geometry'] = round_geometry(clipped, 5)
+    output['geometry'] = clipped if preserve_polygon else round_geometry(clipped, 5)
     return output
 
 
@@ -1309,7 +1394,9 @@ def prepare_python_vector_inputs(layer_paths: dict[str, Path], preparation_dir: 
                             continue
                         shard_shape = shapely_geometry.box(*expanded)
                         prepared_shard = prepared_module.prep(shard_shape)
-                        clipped_feature = clip_feature_to_shape(feature, shard_shape, prepared_shard)
+                        clipped_feature = clip_feature_to_shape(
+                            feature, shard_shape, prepared_shard, preserve_polygon=layer == 'boundary',
+                        )
                         if clipped_feature is None:
                             continue
                         if clipped_feature is feature or clipped_feature.get('geometry') == feature.get('geometry'):
@@ -1502,10 +1589,14 @@ def cmd_tile_base(args) -> int:
     west, south, east, north = profile_bounds(profile)
     output = args.output.resolve()
     work = output / 'work'
-    layers = {name: work / f'{name}.geojsonl' for name in ('transportation', 'water', 'landcover', 'place')}
+    layers = {name: work / f'{name}.geojsonl' for name in REQUIRED_BASE_LAYERS}
     missing = [str(path) for path in layers.values() if not path.is_file() or path.stat().st_size == 0]
     if missing:
         raise SystemExit('Missing or empty extracted layer files: ' + ', '.join(missing))
+    for name in OPTIONAL_BASE_LAYERS:
+        path = work / f'{name}.geojsonl'
+        if path.is_file() and path.stat().st_size > 0:
+            layers[name] = path
 
     zooms = profile['zooms']['base']
     max_tile_bytes = int(profile['tileBudgets']['baseMaximumTileBytes'])
@@ -1525,7 +1616,7 @@ def cmd_tile_base(args) -> int:
                 'id': 'transportation', 'minzoom': zooms['min'], 'maxzoom': zooms['max'],
                 'fields': {name: 'String' for name in (
                     'highway', 'name', 'ref', 'surface', 'sac_scale', 'trail_visibility',
-                    'access', 'foot', 'bridge', 'tunnel', 'label'
+                    'access', 'foot', 'bridge', 'tunnel', 'label', 'network', 'interstate'
                 )},
             },
             {
@@ -1544,6 +1635,11 @@ def cmd_tile_base(args) -> int:
                 )},
             },
         ]
+        if 'boundary' in layers:
+            vector_layers.append({
+                'id': 'boundary', 'minzoom': zooms['min'], 'maxzoom': zooms['max'],
+                'fields': {name: 'String' for name in (*BOUNDARY_SOURCE_FIELDS, 'kind', 'label')},
+            })
         metadata = {
             'name': 'Washington Ultralight',
             'description': 'TrailMap Washington ultralight vector basemap from OpenStreetMap',

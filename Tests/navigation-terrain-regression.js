@@ -481,6 +481,24 @@
       map.sources['navigate-directions'].data.features.length === 0,
     'clearing preview anchors leaves ambient lines visible without arrows');
 
+    // A route-start pin tap outranks an overlapping explorer badge and
+    // reports the exact start coordinate instead of the badge routes.
+    api.update({lines: [], pins: [previewStart, camp], cursor: [1, 2],
+      explorer: {badges: [{coordinate: previewStart.coordinates, count: 1, emphasized: true, routeIDs: ['preview']}]},
+      layers: {labels: false, trails: false}});
+    const explorerTapsBefore = messages.filter(m => m.operation === 'explorerTap').length;
+    for (const listener of map.handlers.click ?? []) {
+      listener({point: {x: 213, y: 300}, lngLat: {lng: 0.003, lat: 0}});
+      listener({point: {x: 234, y: 300}, lngLat: {lng: 0.003, lat: 0}});
+    }
+    const startTaps = messages.filter(m => m.operation === 'explorerTap');
+    assert(startTaps.length === explorerTapsBefore + 2 &&
+      JSON.stringify(startTaps.at(-2).startCoordinate) === JSON.stringify(previewStart.coordinates) &&
+      !startTaps.at(-2).badgeRouteIDs &&
+      startTaps.at(-1).startCoordinate === undefined &&
+      JSON.stringify(startTaps.at(-1).badgeRouteIDs) === JSON.stringify(['preview']),
+    'a route-start pin within 22 points outranks the overlapping badge, while farther taps keep badge hit testing');
+
     // Editing payloads gate tap emission and exact marker selection. Plain map
     // taps report validated click coordinates; a nearby pin wins before a point.
     const editMessagesBefore = messages.filter(m => m.operation === 'editTap').length;

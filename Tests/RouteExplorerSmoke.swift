@@ -80,6 +80,18 @@ import SQLite3
         require(preview.lines.first?.color == closeB.colorHex, "included previews must use the included candidate color")
         require(preview.badges.count == 1 && preview.badges[0].emphasized, "preview should retain only the relevant start badge")
 
+        let themedPreview = RouteExplorerEngine.renderModel(candidates: [closeA, closeB], details: details,
+                                                            state: .previewing(routeID: "close-b"),
+                                                            center: center, metersPerPoint: 4,
+                                                            includedRouteColor: "#086C72")
+        let themedCustomPreview = RouteExplorerEngine.renderModel(candidates: [closeA, closeB], details: details,
+                                                                  state: .previewing(routeID: "close-a"),
+                                                                  center: center, metersPerPoint: 4,
+                                                                  includedRouteColor: "#086C72")
+        require(themedPreview.lines.count == 1 && themedPreview.lines.first?.color == "#086C72" &&
+                themedCustomPreview.lines.count == 1 && themedCustomPreview.lines.first?.color == "#4387D1",
+                "included previews must use the theme override while custom previews keep explicit segment colors")
+
         var hiddenSegment = firstRoute.segments[0]
         hiddenSegment.visible = false
         let firstPart = [[-120.1000, 39.0001], [-120.0995, 39.0001]]

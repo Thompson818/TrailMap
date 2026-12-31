@@ -1119,6 +1119,11 @@
           }
           return best;
         };
+        const startPin = (overlay?.pins || []).find(pin => (pin.icon === 'route-start' || pin.icon === 'route-start-preview') && insidePack(pin.coordinates) && distance(pin.coordinates) <= 22);
+        if (startPin) {
+          bridge.postMessage({operation: 'explorerTap', startCoordinate: startPin.coordinates}).catch(() => {});
+          return;
+        }
         if (overlay?.explorer) {
           const badges = (overlay.explorer.badges || []).map(badge => ({badge, distance: distance(badge.coordinate)}))
             .filter(hit => hit.distance <= (hit.badge.count > 1 ? 30 : 26))

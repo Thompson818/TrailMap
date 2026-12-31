@@ -6,6 +6,7 @@ region, pass --download to refresh the requested z13 tile window directly from
 the public elevation-tiles-prod Terrarium endpoint. Terrarium tiles encode
 elevation as R*256 + G + B/256 - 32768 meters. Generated contour vectors are
 clipped to the requested bounds and remain separate from the base archive.
+Tippecanoe is preferred; native Python vector tiling is available as a fallback.
 """
 from __future__ import annotations
 import argparse
@@ -116,7 +117,10 @@ def line_length(line):
     return result
 
 def build(source: Path, out: Path, bounds, interval, minimum_zoom, maximum_zoom,
-          pixel_stride, tippecanoe, pmtiles):
+          pixel_stride, tippecanoe, pmtiles, *, vector_tiler='auto'):
+    from python_vector_tiles import build_vector_mbtiles, resolve_pmtiles, select_vector_tiler
+
+    tiler = select_vector_tiler(vector_tiler, tippecanoe)
     longitude, latitude, dem, source_zoom = load_elevation(source, bounds)
     if pixel_stride > 1:
         # Contours need much less detail than the source DEM. A 2x stride cuts
@@ -146,16 +150,23 @@ def build(source: Path, out: Path, bounds, interval, minimum_zoom, maximum_zoom,
                 handle.write(json.dumps(feature,separators=(',',':'))+'\n'); count += 1
     mbtiles=out.with_suffix('.mbtiles')
     west,south,east,north=bounds
-    command=[tippecanoe,'-o',str(mbtiles),'--force','--name='+out.stem,
-             '--description=five-tier 20 m contours with 100 m index lines',
-             '--attribution=Elevation data © USGS 3DEP / Mapzen Terrarium',
-             '--minimum-zoom='+str(minimum_zoom),'--maximum-zoom='+str(maximum_zoom),
-             f'--clip-bounding-box={west},{south},{east},{north}',
-             '--drop-densest-as-needed','--extend-zooms-if-still-dropping',
-             '--maximum-tile-bytes=500000','--simplification=1.5','--simplify-only-low-zooms',
-             '--named-layer=contour:'+str(geojsonl)]
-    subprocess.run(command,check=True)
-    subprocess.run([pmtiles,'convert',str(mbtiles),str(out)],check=True)
+    attribution = 'Elevation data © USGS 3DEP / Mapzen Terrarium'
+    if tiler == 'python':
+        description = f'{interval:g} m contours with {interval * 5:g} m index lines'
+        build_vector_mbtiles({'contour': geojsonl}, mbtiles, bounds, minimum_zoom, maximum_zoom,
+                             name=out.stem, description=description, attribution=attribution,
+                             tolerance=1.5)
+    else:
+        command=[tippecanoe,'-o',str(mbtiles),'--force','--name='+out.stem,
+                 '--description=five-tier 20 m contours with 100 m index lines',
+                 '--attribution='+attribution,
+                 '--minimum-zoom='+str(minimum_zoom),'--maximum-zoom='+str(maximum_zoom),
+                 f'--clip-bounding-box={west},{south},{east},{north}',
+                 '--drop-densest-as-needed','--extend-zooms-if-still-dropping',
+                 '--maximum-tile-bytes=500000','--simplification=1.5','--simplify-only-low-zooms',
+                 '--named-layer=contour:'+str(geojsonl)]
+        subprocess.run(command,check=True)
+    subprocess.run([resolve_pmtiles(pmtiles),'convert',str(mbtiles),str(out)],check=True)
     print(json.dumps({'source':str(source),'archive':str(out),'features':count,
                       'bounds':list(bounds),'sourceZoom':source_zoom,
                       'pixelStride':pixel_stride,
@@ -164,6 +175,8 @@ def build(source: Path, out: Path, bounds, interval, minimum_zoom, maximum_zoom,
                       'bytes':out.stat().st_size},indent=2),flush=True)
 
 if __name__ == '__main__':
+    from python_vector_tiles import add_vector_tiler_argument
+
     p=argparse.ArgumentParser()
     p.add_argument('--source-mbtiles',type=Path)
     p.add_argument('--download',action='store_true')
@@ -175,6 +188,7 @@ if __name__ == '__main__':
     p.add_argument('--min-zoom',type=int,default=10)
     p.add_argument('--max-zoom',type=int,default=15)
     p.add_argument('--tippecanoe',default='tippecanoe')
+    add_vector_tiler_argument(p)
     p.add_argument('--pmtiles',default='pmtiles')
     a=p.parse_args(); bounds=tuple(map(float,a.bounds.split(',')))
     if a.download:
@@ -184,4 +198,5 @@ if __name__ == '__main__':
         source=a.source_mbtiles
     else: p.error('provide --source-mbtiles or --download')
     if a.pixel_stride < 1: p.error('--pixel-stride must be >= 1')
-    build(source,a.output,bounds,a.interval,a.min_zoom,a.max_zoom,a.pixel_stride,a.tippecanoe,a.pmtiles)
+    build(source,a.output,bounds,a.interval,a.min_zoom,a.max_zoom,a.pixel_stride,a.tippecanoe,a.pmtiles,
+          vector_tiler=a.vector_tiler)

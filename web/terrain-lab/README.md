@@ -21,14 +21,29 @@ This replaces only the base, terrain (hillshade and mesh), and contour PMTiles i
 
 This is a **web baseline**, not a pixel reference for the iPhone app. CSS viewport dimensions do not emulate iOS device scale, fonts, GPU, gestures, or the native renderer. The Lab still uses its normal CDN dependencies. The iOS loader continues to read installed artifacts; match the generated and installed artifact versions manually before comparing web and iPhone. Snapshots reproduce settings and camera, not tiles, app/pack versions, or screenshots. No shipping styles or packs are changed.
 
-### Ultralight no-terrain prototype
+### Staged Washington Ultralight full vs no terrain
 
 `ultralight-no-terrain` is a compare-only style arm for testing whether the existing ultralight visual language can remain legible when hillshade and the terrain mesh are absent. It intentionally stays close to Field Atlas Pro instead of using a global saturation or brightness treatment:
 
 - **Before:** Field Atlas Pro carries terrain meaning primarily through hillshade, with contour, trail, road, water, and label styling layered over that relief.
 - **After:** the candidate hides hillshade and clears any live mesh, then makes the same meaning explicit: darker/thicker index contours and contour labels where contour tiles exist, clearer water fills/rivers and muted landcover material fills, dashed hiking trails distinct from longer-dashed tracks, a motorway/trunk/primary casing-core-label hierarchy from z5, protected-area boundary emphasis where a `boundary` source layer exists, and earlier place/peak/water/major-road labels. The z5-z11 availability schedule is data-independent but intentionally compatible with the Washington ultralight profile's motorway/trunk, primary, river, water, landcover, settlement, and peak minzooms.
 
-Paste this snapshot in **Comparison JSON** and choose **Import JSON** for the current web-first A/B pair. It uses Tahoe because that is real data already wired into the Lab; zoom or pan normally after import. Suggested manual sequence: inspect the z8.8 overview, then z11 for the road/trail/water hierarchy, then z13 for contour-label detail.
+Run `python scripts/serve-tahoe-web.py --port 4174` from the repository root, then open [Washington Ultralight A/B](http://127.0.0.1:4174/terrain-lab/compare.html?guided=washington-ultralight). Use an already-running compatible loopback server if present. No `--pack` or `--compare-pack` overrides are needed. The server uses the unpacked, locally staged variants:
+
+| Panel | Region ID | Pack directory under `data-pipeline/build/washington-ultralight/` |
+| --- | --- | --- |
+| A · Field Atlas Pro | `washington-ultralight` | `recovery-local-1/pack` |
+| B · Ultralight no terrain | `washington-ultralight-no-terrain` | `ab-no-terrain-v1/pack` |
+
+The guided comparison starts statewide at `[-120.8825, 47.273]`, z5.4, pitch 0, then visits Seattle / Puget Sound and Mount Rainier / Paradise. Both panels use the same linked camera. B loads its own staged base and contour PMTiles but has no DEM source, hillshade layer, or 3D mesh. A starts with hillshade and a flat camera; enable its mesh separately under **Manual lab controls**. Choose **Washington Ultralight** in the A selector to reopen the pair, or use **Export JSON** to save its exact settings. If either pack is missing, the Washington guide reports it as unavailable; it does not fall back to another region.
+
+`/api/v1/terrain-lab/washington` reports the two local revisions, a shared camera and the matching exact footprint from the staged coverage files. Washington's DEM mask uses that polygon; legacy pilot rectangles are hidden for both Washington variants. The base archives do not declare a `boundary` source layer, so the comparison draws no substitute state or protected-area line. `/terrain-lab-pack/` supports byte ranges for named render artifacts in the two fixed staged pack directories. It does not expose the staged SQLite databases, directory listings, or arbitrary filesystem paths.
+
+Run `python -m unittest Tests.test_terrain_lab_washington` to check the real staged configuration, PMTiles range responses, and restricted paths. Set `TERRAIN_LAB_TEST_ORIGIN` to a running loopback server to test that instance.
+
+#### Optional Tahoe style-only control
+
+The snapshot below tests the theme on Tahoe without requiring the Washington stages. It hides Tahoe's DEM for the B rendering but does not compare installed pack contents or represent Washington. Paste it into **Comparison JSON** and choose **Import JSON**.
 
 ```json
 {
@@ -44,13 +59,7 @@ Paste this snapshot in **Comparison JSON** and choose **Import JSON** for the cu
 
 The protocol rejects `ultralight-no-terrain` messages or snapshots that enable the mesh or use any hillshade intensity other than explicit zero. This keeps the wire state aligned with the no-DEM arm (`null` would mean the Lab's default relief ramp). The style also calls `setTerrain(null)` defensively when applied. For a dark Classic-derived control, replace A's `mapStyle` with `classic-optimized`; Field Atlas Pro is the cleaner first comparison because it shares the candidate's light-map visual language.
 
-A real far-out Washington guided round is **not yet available** in this prototype:
-
-- The comparison host and region registry currently expose only Tahoe, Glacier, Santa Cruz, and Yosemite. The derived `data-pipeline/build/washington-ultralight/ab-no-terrain-v1/pack` artifact exists, and the local server can technically serve an arbitrary folder through `--pack` or the restricted compare-pack slot, but the app has no Washington region id, coverage footprint, artifact-name mapping, or guided mode. Using the Tahoe id with Washington bytes would mislabel the region and darken it as outside Tahoe coverage. This prototype does not edit those app/server/catalog/pipeline surfaces.
-- When those surfaces are integrated by their owner, the intended first round is the existing Washington pack center `[-120.8825, 47.273]` at z5.4 with pitch 0, followed by mountain/detail rounds. This prototype does not fake that round with another region.
-- The z5 orientation expressions are validated deterministically with a synthetic `washington-ultralight` style fixture, not presented as rendered Washington evidence.
-- The exact Census Washington polygon exists as a pipeline clipping/masking source, but the current Washington ultralight vector metadata has no `boundary` vector layer and the web server does not expose that pipeline file as a render source. State/protected-area lines therefore appear only when real renderable boundary data exists (for example Tahoe's PAD-US layer); no state outline is fabricated from the rectangular coverage footprint.
-- Hiding hillshade in the Lab is a visual/no-render test, not a pack-size or tile-download measurement. Contour availability still depends on each region's vector contour tiles, and this is not an iPhone implementation or native pixel baseline.
+The Lab is a visual test, not a pack-size measurement or native pixel baseline. Contour availability still depends on each region's vector contour tiles.
 
 Run the comparison and route-editor regressions with:
 

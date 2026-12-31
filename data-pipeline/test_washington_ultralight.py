@@ -18,8 +18,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_washington_ultralight as builder
@@ -44,6 +48,14 @@ except ImportError:
     np = None
     Image = None
     HAVE_CONTOUR_DEPS = False
+
+
+try:
+    import geojson2vt  # noqa: F401
+    import vt2pbf
+    HAVE_VECTOR_DEPS = HAVE_OSM_DEPS
+except ImportError:
+    HAVE_VECTOR_DEPS = False
 
 
 SYNTHETIC_OSM = """<?xml version='1.0' encoding='UTF-8'?>
@@ -108,6 +120,97 @@ SYNTHETIC_OSM = """<?xml version='1.0' encoding='UTF-8'?>
 
 def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def mvt_ring_signed_areas(encoded) -> list[int]:
+    commands = iter(encoded)
+    x = y = 0
+    areas, ring = [], []
+    for command in commands:
+        operation, count = command & 7, command >> 3
+        if operation in (1, 2):  # MoveTo / LineTo
+            for _ in range(count):
+                dx, dy = next(commands), next(commands)
+                x += (dx >> 1) ^ -(dx & 1)
+                y += (dy >> 1) ^ -(dy & 1)
+                ring.append((x, y))
+        elif operation == 7:  # ClosePath
+            areas.append(sum(ax * by - ay * bx for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1])))
+            ring = []
+        else:
+            raise ValueError(f'Unexpected polygon command {command}')
+    return areas
+
+
+def write_orientation_osm(path: Path) -> None:
+    document = ET.Element('osm', version='0.6')
+    nodes, ways, relations = [], [], []
+
+    def tags(element, values):
+        for key, value in values.items():
+            ET.SubElement(element, 'tag', k=key, v=value)
+
+    def nodes_for(coordinates):
+        refs = []
+        for lon, lat in coordinates:
+            refs.append(str(len(nodes) + 1))
+            nodes.append(ET.Element('node', id=refs[-1], lon=str(lon), lat=str(lat)))
+        return refs
+
+    def way(refs, **values):
+        identifier = str(100 + len(ways))
+        element = ET.Element('way', id=identifier)
+        ways.append(element)
+        for ref in refs:
+            ET.SubElement(element, 'nd', ref=ref)
+        tags(element, values)
+        return identifier
+
+    def rectangle(west, south, east, north):
+        refs = nodes_for([(west, south), (east, south), (east, north), (west, north)])
+        return refs + refs[:1]
+
+    def relation(members, **values):
+        element = ET.Element('relation', id=str(200 + len(relations)))
+        relations.append(element)
+        for ref, role in members:
+            ET.SubElement(element, 'member', type='way', ref=ref, role=role)
+        tags(element, values)
+
+    outer = rectangle(-122.86, 47.12, -122.68, 47.25)
+    relation([
+        (way(outer[:3]), 'outer'),
+        (way(outer[2:]), 'outer'),
+        (way(rectangle(-122.82, 47.15, -122.79, 47.19)), 'inner'),
+        (way(rectangle(-122.62, 47.17, -122.36, 47.24)), 'outer'),
+    ], type='boundary', boundary='national_park', name='Synthetic National Park', protect_class='2')
+    way(rectangle(-122.64, 47.30, -122.60, 47.34),
+        boundary='protected_area', name='Synthetic Protected Area', landuse='forest')
+    way(rectangle(-122.75, 47.27, -122.744, 47.276), boundary='protected_area')
+    way(rectangle(-122.75, 47.31, -122.68, 47.36),
+        boundary='administrative', admin_level='6', name='Synthetic County')
+    way(rectangle(-122.68, 47.26, -122.61, 47.29), leisure='park', name='Synthetic Local Park')
+    way(rectangle(-122.58, 47.27, -122.52, 47.30), natural='water', name='Synthetic Lake')
+    nodes_for([(-122.5, 47.18)])
+    tags(nodes[-1], {'name': 'Synthetic City', 'place': 'city'})
+
+    roads = {}
+    for index, (name, ref) in enumerate([
+        ('Mainline', 'I 5'), ('Business Loop', 'I 5 Bus'), ('Idaho Road', 'ID 5'),
+        ('Unverified', 'I 9'),
+    ]):
+        refs = nodes_for([(-122.87, 47.10 + index * 0.02), (-122.43, 47.16 + index * 0.02)])
+        roads[name] = way(refs, highway='motorway', ref=ref, name=name)
+
+    relation([(roads['Mainline'], ''), (roads['Idaho Road'], '')],
+             type='route', route='road', network='US:ID')
+    relation([(roads['Mainline'], ''), (roads['Business Loop'], '')],
+             type='route', route='road', network='US:I:Business:Loop')
+    relation([(roads['Mainline'], 'forward')], type='route', route='road', network='US:I')
+    relation([(roads['Unverified'], '')], type='route', route='hiking', network='US:I')
+
+    document.extend(nodes + ways + relations)
+    ET.ElementTree(document).write(path)
 
 
 def encode_varint(value: int) -> bytes:
@@ -215,6 +318,18 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(footprint['type'], 'MultiPolygon')
         self.assertLessEqual(builder.count_footprint_points(footprint), 12_000)
 
+    @unittest.skipUnless(HAVE_OSM_DEPS, 'requires shapely')
+    def test_boundary_staging_does_not_round_away_small_rings(self):
+        from shapely.geometry import Polygon, box, mapping, shape
+
+        polygon = Polygon([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
+                          holes=[[(0.2, 0.2), (0.4, 0.2), (0.4, 0.200001), (0.2, 0.200001), (0.2, 0.2)]])
+        feature = {'geometry': mapping(polygon)}
+        staged = builder.clip_feature_to_shape(feature, box(0, 0, 0.5, 1), preserve_polygon=True)
+        clipped = shape(staged['geometry'])
+        self.assertTrue(clipped.is_valid)
+        self.assertEqual(len(clipped.interiors), 1)
+
 
 class PMTilesReaderTest(unittest.TestCase):
     def test_hilbert_tile_ids_match_specification_examples(self):
@@ -276,6 +391,7 @@ class SyntheticExtractTest(unittest.TestCase):
             )
             self.assertEqual(extract.returncode, 0, extract.stdout + extract.stderr)
 
+            self.assertEqual(read_jsonl(output / 'work' / 'boundary.geojsonl'), [])
             places = read_jsonl(output / 'work' / 'place.geojsonl')
             taco_places = [row for row in places if row['properties'].get('poi_class') == 'taco_bell']
             self.assertEqual(len(taco_places), 2)
@@ -315,6 +431,132 @@ class SyntheticExtractTest(unittest.TestCase):
                 self.assertEqual(db.execute('PRAGMA quick_check').fetchone()[0], 'ok')
             finally:
                 db.close()
+
+
+@unittest.skipUnless(HAVE_OSM_DEPS, 'requires osmium and shapely')
+class OrientationExtractTest(unittest.TestCase):
+    def setUp(self):
+        from shapely.geometry import box, mapping
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        temp = Path(temporary.name)
+        osm_path = temp / 'orientation.osm'
+        write_orientation_osm(osm_path)
+        self.output = temp / 'out'
+        self.state_shape = box(-122.9, 47.08, -122.4, 47.4)
+        boundary = temp / 'mask.geojson'
+        builder.write_json(boundary, mapping(self.state_shape))
+        extract = subprocess.run(
+            [sys.executable, str(SCRIPT), 'extract-osm', '--osm', str(osm_path),
+             '--output', str(self.output), '--boundary', str(boundary)],
+            cwd=ROOT, text=True, capture_output=True,
+        )
+        self.assertEqual(extract.returncode, 0, extract.stdout + extract.stderr)
+        self.work = self.output / 'work'
+        profile = builder.load_json(builder.DEFAULT_PROFILE)
+        profile['coverage']['bounds'] = self.state_shape.bounds
+        profile['zooms']['base'] = {'min': 5, 'max': 8}
+        profile_path = temp / 'profile.json'
+        builder.write_json(profile_path, profile)
+        self.tile_args = SimpleNamespace(
+            output=self.output, profile=profile_path, boundary=boundary, vector_workers=1,
+            tippecanoe='tippecanoe', pmtiles='pmtiles', vector_tiler='python',
+        )
+
+    @staticmethod
+    def stub_convert(_executable, _mbtiles, archive):
+        archive.touch()
+
+    def test_osm_boundary_preserves_source_tags_holes_and_parts(self):
+        from shapely.geometry import Point, shape
+
+        features = {row['properties']['name']: row for row in read_jsonl(self.work / 'boundary.geojsonl')}
+        self.assertEqual(set(features), {'Synthetic National Park', 'Synthetic Protected Area'})
+        park = features['Synthetic National Park']
+        self.assertEqual(park['properties'], {
+            'name': 'Synthetic National Park', 'boundary': 'national_park',
+            'kind': 'national_park', 'protect_class': '2', 'label': '1',
+        })
+        self.assertEqual(park['tippecanoe'], {'minzoom': 5})
+        polygon = shape(park['geometry'])
+        self.assertTrue(polygon.is_valid)
+        self.assertEqual(polygon.geom_type, 'MultiPolygon')
+        self.assertEqual(len(polygon.geoms), 2)
+        self.assertEqual(sum(len(part.interiors) for part in polygon.geoms), 1)
+        self.assertFalse(polygon.covers(Point(-122.80, 47.17)))
+        self.assertTrue(self.state_shape.covers(polygon))
+        self.assertAlmostEqual(polygon.bounds[2], self.state_shape.bounds[2])
+        protected = features['Synthetic Protected Area']
+        self.assertEqual(protected['properties'], {
+            'name': 'Synthetic Protected Area', 'boundary': 'protected_area',
+            'kind': 'protected_area', 'label': '1',
+        })
+        self.assertEqual(protected['tippecanoe'], {'minzoom': 9})
+        self.assertEqual(builder.load_json(self.output / 'washington-ultralight-extract-report.json')['boundary'], 2)
+        self.assertIn('Synthetic Protected Area',
+                      {row['properties']['name'] for row in read_jsonl(self.work / 'landcover.geojsonl')})
+
+    def test_road_relations_distinguish_interstate_from_idaho(self):
+        features = read_jsonl(self.work / 'transportation.geojsonl')
+        roads = {row['properties']['name']: row['properties'] for row in features}
+        self.assertEqual(len(features), 4, 'route members must not be emitted as duplicate ways')
+        self.assertEqual((roads['Mainline']['network'], roads['Mainline']['interstate']), ('US:I', '1'))
+        self.assertEqual(roads['Mainline']['ref'], 'I 5')
+        self.assertEqual((roads['Business Loop']['network'], roads['Business Loop']['interstate']),
+                         ('US:I:Business:Loop', '1'))
+        self.assertEqual(roads['Idaho Road']['network'], 'US:ID')
+        self.assertNotIn('interstate', roads['Idaho Road'])
+        self.assertNotIn('network', roads['Unverified'])
+        self.assertNotIn('interstate', roads['Unverified'])
+
+    @unittest.skipUnless(HAVE_VECTOR_DEPS, 'requires native Python vector tiler dependencies')
+    def test_native_base_tiles_include_boundaries_and_osm_attribution(self):
+        with patch.object(builder, 'convert_mbtiles_to_pmtiles', side_effect=self.stub_convert):
+            self.assertEqual(builder.cmd_tile_base(self.tile_args), 0)
+        with closing(sqlite3.connect(self.output / 'washington-ultralight-base.mbtiles')) as db:
+            metadata = dict(db.execute('SELECT name, value FROM metadata'))
+            tiles = db.execute('SELECT tile_data FROM tiles').fetchall()
+        self.assertEqual(metadata['attribution'], 'Map data \N{COPYRIGHT SIGN} OpenStreetMap contributors')
+        layers = {layer['id']: layer['fields'] for layer in json.loads(metadata['json'])['vector_layers']}
+        self.assertEqual(layers['boundary']['protect_class'], 'String')
+        self.assertEqual(layers['transportation']['interstate'], 'String')
+        park_polygons = []
+        for (data,) in tiles:
+            for layer in vt2pbf.parse_from_string(gzip.decompress(data)).layers:
+                if layer.name == 'boundary':
+                    park_polygons.extend(f for f in layer.features if f.type == 3)
+        self.assertTrue(park_polygons)
+        windings = [[area > 0 for area in mvt_ring_signed_areas(f.geometry) if area != 0] for f in park_polygons]
+        self.assertIn([True, False, True], windings, 'MVT must retain two outer rings and one oppositely wound hole')
+
+    def test_boundary_layer_is_optional_for_both_tile_commands(self):
+        boundary = self.work / 'boundary.geojsonl'
+        for presence in ('present', 'empty', 'missing'):
+            if presence == 'empty':
+                boundary.write_text('')
+            elif presence == 'missing':
+                boundary.unlink()
+            with self.subTest(boundary=presence), patch.object(
+                builder, 'convert_mbtiles_to_pmtiles', side_effect=self.stub_convert,
+            ):
+                self.tile_args.vector_tiler = 'python'
+                with patch.object(builder, 'build_python_vector_mbtiles') as build:
+                    self.assertEqual(builder.cmd_tile_base(self.tile_args), 0)
+                layers = build.call_args.args[0]
+                metadata = json.loads(build.call_args.args[7]['json'])['vector_layers']
+                expected = set(builder.REQUIRED_BASE_LAYERS)
+                if presence == 'present':
+                    expected.add('boundary')
+                self.assertEqual(set(layers), expected)
+                self.assertEqual({layer['id'] for layer in metadata}, expected)
+                self.tile_args.vector_tiler = 'tippecanoe'
+                with patch.object(builder.subprocess, 'run') as run:
+                    self.assertEqual(builder.cmd_tile_base(self.tile_args), 0)
+                command = run.call_args.args[0]
+                options = [json.loads(option.split('=', 1)[1]) for option in command
+                           if option.startswith('--named-layer=')]
+                self.assertEqual({option['layer'] for option in options}, expected)
 
 
 @unittest.skipUnless(HAVE_OSM_DEPS, 'requires shapely for footprint assembly')

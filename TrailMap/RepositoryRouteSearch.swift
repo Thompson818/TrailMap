@@ -898,7 +898,7 @@ enum RepositoryRouteSearchPipeline {
         guard let root = rootObject as? [String: Any] else {
             throw RepositoryRouteSearchError.invalidJSON("top-level value must be an object")
         }
-        try rejectForbiddenFields(root: root)
+        try rejectUnsafeStringValues(in: root, scope: "artifact")
 
         let artifact: RepositoryRouteIndexArtifact
         do {
@@ -913,31 +913,6 @@ enum RepositoryRouteSearchPipeline {
 
     private static func fail(_ reason: String) throws -> Never {
         throw RepositoryRouteSearchError.invalidArtifact(reason)
-    }
-
-    private static func rejectForbiddenFields(root: [String: Any]) throws {
-        guard let packs = root["packs"] as? [Any] else { return }
-        for packValue in packs {
-            guard let pack = packValue as? [String: Any] else { continue }
-            try rejectForbiddenKeysAndUnsafeStrings(in: pack, scope: "pack section")
-            if let routes = pack["routes"] as? [Any] {
-                for routeValue in routes {
-                    guard let route = routeValue as? [String: Any] else { continue }
-                    try rejectForbiddenKeysAndUnsafeStrings(in: route, scope: "route object")
-                }
-            }
-        }
-    }
-
-    private static func rejectForbiddenKeysAndUnsafeStrings(in object: [String: Any], scope: String) throws {
-        let forbiddenKeys: Set<String> = ["geometry", "geometryblob", "profile", "profileblob", "provenance", "user", "custom"]
-        for key in object.keys {
-            let lowercaseKey = key.lowercased()
-            if forbiddenKeys.contains(lowercaseKey) || lowercaseKey.contains("url") || lowercaseKey.contains("html") {
-                throw RepositoryRouteSearchError.invalidArtifact("forbidden field \(key) in \(scope)")
-            }
-        }
-        try rejectUnsafeStringValues(in: object, scope: scope)
     }
 
     private static func rejectUnsafeStringValues(in value: Any, scope: String) throws {

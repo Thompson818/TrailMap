@@ -1,7 +1,11 @@
 /* TrailMap Terrain Lab fork: experimental hillshade and 3D preview. */
-const labCompareMode = new URLSearchParams(location.search).get('compare') === '1'
+const labQuery = new URLSearchParams(location.search);
+const labCompareMode = labQuery.get('compare') === '1'
   && window.parent !== window && location.origin !== 'null';
 if (labCompareMode) document.body.classList.add('lab-compare-embed');
+const washingtonComparisonRequest = labCompareMode && labQuery.get('washington') === '1'
+  ? fetch('/api/v1/terrain-lab/washington').then(response => response.ok ? response.json() : null).catch(() => null)
+  : null;
 const regions = [
   {id:'tahoe',name:'Tahoe / Desolation',detail:'Sierra Nevada · Forest & Wilderness',icon:'◈',center:[-120.18,38.93],zoom:11.4,bbox:[38.71,-120.455,39.15,-119.915]},
   {id:'glacier',name:'Glacier National Park',detail:'Montana · National Park',icon:'❄️',center:[-113.44,48.75],zoom:10.2,bbox:[48.40,-114.25,49.02,-113.12]},
@@ -33,6 +37,17 @@ function inverseFootprintGeoJSON(footprints){
 }
 function coverageOutsideGeoJSON(){
   return inverseFootprintGeoJSON(Object.values(COVERAGE_FOOTPRINTS));
+}
+function inversePackFootprint(footprint) {
+  const world = footprintRing([-179.9, -85, 179.9, 85]);
+  const polygons = footprint.type === 'Polygon' ? [footprint.coordinates] : footprint.coordinates;
+  function orient(ring, counterclockwise) {
+    const area = ring.slice(1).reduce((sum, [x, y], i) => sum + ring[i][0] * y - x * ring[i][1], 0);
+    return (area > 0) === counterclockwise ? ring : [...ring].reverse();
+  }
+  const outside = [world, ...polygons.map(([outer]) => orient(outer, false))];
+  const holes = polygons.flatMap(polygon => polygon.slice(1).map(ring => [orient(ring, true)]));
+  return {type:'Feature', properties:{}, geometry:{type:'MultiPolygon', coordinates:[outside, ...holes]}};
 }
 function ensureCoverageLayers(){
   if(map.getSource('coverage-outline'))return;
@@ -356,9 +371,13 @@ function reloadComparisonRegion(settings, previous) {
   compareArtifactSet = settings.artifactSet;
   if (settings.region === 'tahoe') ensureTahoeVector();
   else ensureHydroVector(settings.region);
-  // Keep the original coverage overlay above the rebuilt regional layers.
-  map.moveLayer('coverage-outside-dim');
-  map.moveLayer('coverage-outline-line');
+  // Washington uses its exact pack footprint, not the old pilot rectangles.
+  // The DEM mask is below vector layers; it is not a cartographic boundary.
+  const washington = Boolean(HYDRO_PACKS[settings.region]?.footprint);
+  for (const id of ['coverage-outside-dim', 'coverage-outline-line']) {
+    map.setLayoutProperty(id, 'visibility', washington ? 'none' : 'visible');
+    map.moveLayer(id);
+  }
   selectRegion(regions.find(region => region.id === settings.region), null);
 }
 function connectLabComparison() {
@@ -366,6 +385,7 @@ function connectLabComparison() {
     host: window, map,
     initialSettings: {region: selectedRegion.id, terrain: false, hillshadeIntensity: null},
     applySettings(settings, previous) {
+      if (!regions.some(region => region.id === settings.region)) return;
       const reload = settings.region !== previous.region || settings.artifactSet !== previous.artifactSet
         || settings.mapStyle !== previous.mapStyle;
       if (reload) reloadComparisonRegion(settings, previous);
@@ -512,7 +532,7 @@ function connectLabComparison() {
     }
   });
 }
-map.on('load',()=>{
+map.on('load',async ()=>{
   map.addSource('pilot-network',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
   map.addLayer({id:'pilot-roads',type:'line',source:'pilot-network',filter:['in',['get','highway'],['literal',['residential','unclassified','service','tertiary','secondary','primary','track','road','living_street']]],paint:{'line-color':'#cbd3d8','line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7],'line-opacity':.96}});
   map.addLayer({id:'pilot-trails',type:'line',source:'pilot-network',filter:['!', ['in',['get','highway'],['literal',['residential','unclassified','service','tertiary','secondary','primary','track','road','living_street']]]],paint:{'line-color':'#a3804f','line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.8,15,3],'line-dasharray':[1.15,1.25],'line-opacity':.96}});
@@ -527,6 +547,11 @@ map.on('load',()=>{
   syncLab3DAvailability();
   updateTahoeVector();updateAllHydroVectors();syncLayerMenu();
   if (labCompareMode) {
+    if (washingtonComparisonRequest) {
+      const config = await washingtonComparisonRequest;
+      if (config) registerWashingtonComparison(config);
+      else console.warn('Staged Washington comparison pack configuration is unavailable.');
+    }
     connectLabComparison();
     return; // No route/pin overlays, routing, or live pilot boundaries in a comparison.
   }
@@ -581,6 +606,18 @@ const HYDRO_PACKS = {
     majorTrails: ['John Muir Trail','Mist Trail','Yosemite Falls Trail','Four Mile Trail','Panorama Trail','Half Dome Trail','Clouds Rest Trail']
   }
 };
+function registerWashingtonComparison({bounds, footprint, camera, variants}) {
+  const [west,south,east,north] = bounds;
+  for (const {id, name, files, attribution} of variants) {
+    regions.push({id, name, ...camera, bbox:[south,west,north,east]});
+    HYDRO_PACKS[id] = {footprint, attribution, majorTrails:['Pacific Crest Trail', 'Wonderland Trail'],
+      base:files.base.url, contours:files.contours.url, terrain:files.terrain?.url,
+      terrainTileSize:files.terrain?.tileSize, terrainEncoding:files.terrain?.demEncoding};
+    if (files.terrain) LAB_TERRAIN[id] = {
+      source:`${id}-terrain`, hillshade:`${id}-hillshade`, fadeFrom:12, fadeTo:15
+    };
+  }
+}
 const HYDRO_BASE_SUFFIXES=['water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
 const HYDRO_LABEL_SUFFIXES=['service-labels-overnight','service-labels-facilities','place-labels','water-area-labels','water-line-labels','transportation-labels-trails-major','transportation-labels-trails','transportation-labels-trails-ref','transportation-labels-refs','transportation-labels-roads-major','transportation-labels-roads-minor'];
 const HYDRO_TRAIL_SUFFIXES=['roads','roads-minor','trail-casing','track-casing','trails','tracks','places'];
@@ -635,14 +672,17 @@ function ensureTahoeVector(){
 function ensureHydroVector(id){
   const files = HYDRO_PACKS[id];
   if(map.getSource(`${id}-base`))return;
+  const artifactURL = file => files.footprint ? `pmtiles://${location.origin}${file}` : regionalArtifactURL(file);
   map.addLayer({id:`${id}-background`,type:'background',paint:{'background-color':'#20242a'}});
-  map.addSource(`${id}-base`,{type:'vector',url:regionalArtifactURL(files.base),attribution:'Map data © OpenStreetMap contributors'});
-  map.addSource(`${id}-terrain`,{type:'raster-dem',url:regionalArtifactURL(files.terrain),encoding:'terrarium',tileSize:files.terrainTileSize||256,attribution:'Elevation © USGS 3DEP'});
-  map.addSource(`${id}-contours`,{type:'vector',url:regionalArtifactURL(files.contours),attribution:'Elevation © USGS 3DEP'});
-  map.addLayer({id:`${id}-hillshade`,type:'hillshade',source:`${id}-terrain`,paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
-  // DEM bounds limit tile requests, not the pixels in intersecting tiles.
-  map.addSource(`${id}-terrain-mask`,{type:'geojson',data:inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS[id]])});
-  map.addLayer({id:`${id}-terrain-mask`,type:'fill',source:`${id}-terrain-mask`,paint:{'fill-color':'#20242a','fill-antialias':false}});
+  map.addSource(`${id}-base`,{type:'vector',url:artifactURL(files.base),attribution:files.attribution||'Map data © OpenStreetMap contributors'});
+  if (files.terrain) map.addSource(`${id}-terrain`,{type:'raster-dem',url:artifactURL(files.terrain),encoding:files.terrainEncoding||'terrarium',tileSize:files.terrainTileSize||256,attribution:files.attribution||'Elevation © USGS 3DEP'});
+  map.addSource(`${id}-contours`,{type:'vector',url:artifactURL(files.contours),attribution:files.attribution||'Elevation © USGS 3DEP'});
+  if (files.terrain) {
+    map.addLayer({id:`${id}-hillshade`,type:'hillshade',source:`${id}-terrain`,paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
+    // DEM bounds limit tile requests, not the pixels in intersecting tiles.
+    map.addSource(`${id}-terrain-mask`,{type:'geojson',data:files.footprint ? inversePackFootprint(files.footprint) : inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS[id]])});
+    map.addLayer({id:`${id}-terrain-mask`,type:'fill',source:`${id}-terrain-mask`,paint:{'fill-color':'#20242a','fill-antialias':false}});
+  }
   map.addLayer({id:`${id}-water-fill`,type:'fill',source:`${id}-base`,'source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
   map.addLayer({id:`${id}-water-line-river`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
   map.addLayer({id:`${id}-water-line-stream`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:11,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],11,.6,13,1.1,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],11,0,12.5,.6]}});
@@ -650,7 +690,7 @@ function ensureHydroVector(id){
   map.addLayer({id:`${id}-contours-minor`,type:'line',source:`${id}-contours`,'source-layer':'contour',filter:['!',['==',['get','index'],true]],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],12,.35,15,.55],'line-opacity':['interpolate',['linear'],['zoom'],12,0,13.5,.32,15,.45]}});
   map.addLayer({id:`${id}-contours-index`,type:'line',source:`${id}-contours`,'source-layer':'contour',filter:['==',['get','index'],true],paint:{'line-color':'#b6aa8d','line-width':['interpolate',['linear'],['zoom'],10,.8,13,1.15,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,.4,13.5,.6]}});
   map.addLayer({id:`${id}-contour-labels`,type:'symbol',source:`${id}-contours`,'source-layer':'contour',filter:['==',['get','index'],true],layout:{'symbol-placement':'line','text-field':['concat',['to-string',['round',['*',['get','elevation_m'],3.28084]]],' ft'],'text-font':['Noto Sans Regular'],'text-size':9,'symbol-spacing':400,'text-max-angle':30,'text-optional':true},paint:{'text-color':'#d8cdb4','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],7,0,9,.3,11,.62]}});
-  map.addLayer({id:`${id}-roads`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['tertiary','secondary','primary']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
+  map.addLayer({id:`${id}-roads`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',files.footprint?['tertiary','secondary','primary','trunk','motorway']:['tertiary','secondary','primary']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
   map.addLayer({id:`${id}-roads-minor`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['living_street','service','residential','unclassified','road']]],paint:{'line-color':'#cbd3d8','line-opacity':.96,'line-width':['interpolate',['linear'],['zoom'],9,.9,12,1.6,15,2.7]}});
   map.addLayer({id:`${id}-trail-casing`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['in',['get','highway'],['literal',['path','footway','bridleway','steps','pedestrian','cycleway']]],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':0.55}});
   map.addLayer({id:`${id}-track-casing`,type:'line',source:`${id}-base`,'source-layer':'transportation',filter:['==',['get','highway'],'track'],paint:{'line-color':'#17191d','line-width':['interpolate',['linear'],['zoom'],9,2.4,12,3.2,15,4.6],'line-opacity':0.55}});

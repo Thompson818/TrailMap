@@ -4,6 +4,7 @@ import PDFKit
 import Combine
 import CoreLocation
 import MapLibre
+import MapKit
 import UIKit
 
 enum Palette {
@@ -576,6 +577,7 @@ private struct RouteExplorerPreviewPanel: View {
     let onCancel: () -> Void
     let onSelect: () -> Void
     var elevationRouteFor: (String) -> TrailRoute? = { _ in nil }
+    var onTrailhead: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var elevationExpanded = false
     @State private var scrub: Double? = nil
@@ -671,6 +673,18 @@ private struct RouteExplorerPreviewPanel: View {
                         .background(.white.opacity(0.08), in: Capsule())
                 }
                 Spacer(minLength: 8)
+                if let onTrailhead {
+                    Button(action: onTrailhead) {
+                        Image(systemName: "mappin.circle")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.text)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Trailhead actions")
+                    .accessibilityIdentifier("routeExplorer.trailhead")
+                }
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
@@ -685,7 +699,7 @@ private struct RouteExplorerPreviewPanel: View {
 
             if orderedCandidates.count > 1 {
                 if usesWheel {
-                    VStack(spacing: 2) {
+                    HStack(spacing: 2) {
                         Picker("Overlapping routes", selection: Binding(
                             get: { previewed?.id ?? orderedCandidates[0].id },
                             set: { onPreview($0) }
@@ -700,15 +714,20 @@ private struct RouteExplorerPreviewPanel: View {
                         .pickerStyle(.wheel)
                         .labelsHidden()
                         .frame(maxWidth: .infinity)
-                        .frame(height: compactHeight ? 56 : 68)
+                        .frame(height: 52)
                         .clipped()
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                         .accessibilityLabel("Overlapping routes")
                         .accessibilityValue(previewed?.name ?? "")
                         .accessibilityHint("Scroll to preview another route")
                         .accessibilityIdentifier("routeExplorer.overlapWheel")
-                        Label("Scroll for more routes", systemImage: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(Palette.secondary).accessibilityHidden(true)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Palette.secondary)
+                            .frame(width: 28)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) { ForEach(orderedCandidates) { row($0) } }
@@ -2372,6 +2391,7 @@ struct ActiveMap: View {
     @State private var lastState: ViewportState?
     @State private var lastSave = Date.distantPast
     @State private var notice: String?
+    @State private var trailheadActionCoordinate: [Double]?
     @State private var leavePrompt: LeavePrompt?
     @State private var savedSnapshot: TrailRoute?
     @State private var hasPersistedRoute = false
@@ -2706,6 +2726,7 @@ struct ActiveMap: View {
         var parts = [
             stateKey,
             explorerCatalogKey,
+            mapThemeID,
             explorerViewportCenter.map { String(format: "%.5f", $0) }.joined(separator: ","),
             String(format: "%.2f", explorerMetersPerPoint)
         ]
@@ -2735,7 +2756,8 @@ struct ActiveMap: View {
                                             details: explorerDetailsByID,
                                             state: routeExplorerEffectiveState,
                                             center: explorerViewportCenter,
-                                            metersPerPoint: explorerMetersPerPoint)
+                                            metersPerPoint: explorerMetersPerPoint,
+                                            includedRouteColor: MapTheme.resolved(mapThemeID) == .fieldAtlasPro ? "#086C72" : nil)
         }
     }
 
@@ -2813,6 +2835,11 @@ struct ActiveMap: View {
         return routeStartPin(routeID: routeID, coordinate: start, preview: true)
     }
 
+    private var singlePreviewTrailhead: [Double]? {
+        guard case .previewing = routeExplorerEffectiveState else { return nil }
+        return explorerPreviewStartPin?.coordinates
+    }
+
     private var navigationPinOverlay: [CanvasMapPin] {
         guard !isPreview else { return [] }
         guard let route = activeNavigationRoute else {
@@ -2885,6 +2912,11 @@ struct ActiveMap: View {
     }
 
     private func handleExplorerTap(_ tap: RouteExplorerTap) {
+        if let coordinate = tap.startCoordinate {
+            let start = activeNavigationRoute.flatMap { exactRouteStartCoordinate(for: $0) } ?? singlePreviewTrailhead
+            if coordinate == start { trailheadActionCoordinate = coordinate }
+            return
+        }
         guard routeExplorerEffectiveState != .off else { return }
         let routeIDs = RouteExplorerEngine.resolvedRouteIDs(for: tap, candidates: explorerCandidates)
         guard !routeIDs.isEmpty else {
@@ -3046,7 +3078,7 @@ struct ActiveMap: View {
     }
 
     var body: some View {
-        lifecycleMapSurface
+        presentedMapSurface
         .sheet(isPresented: $showPinEditor) { pinEditorSheet }
         .sheet(isPresented: $showTahoePlaces) {
             TahoePlacePicker(places: RegionResources.places(for: map.regionID),
@@ -3070,6 +3102,19 @@ struct ActiveMap: View {
             Button("Cancel", role: .cancel) { renamingDraft = false }
         }
         .sheet(isPresented: $showPointEditor) { pointEditorSheet }
+    }
+
+    private var presentedMapSurface: some View {
+        lifecycleMapSurface
+        .confirmationDialog("Trailhead",
+                            isPresented: Binding(get: { trailheadActionCoordinate != nil },
+                                                 set: { if !$0 { trailheadActionCoordinate = nil } }),
+                            titleVisibility: .visible,
+                            presenting: trailheadActionCoordinate) { coordinate in
+            Button("Copy Coordinates") { copyCoordinate(coordinate) }
+            Button("Directions in Maps") { openTrailheadDirections(coordinate) }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private var lifecycleMapSurface: some View {
@@ -4016,7 +4061,10 @@ struct ActiveMap: View {
                                               onPreview: updateExplorerPreview,
                                               onCancel: cancelExplorerPreview,
                                               onSelect: commitExplorerPreview,
-                                              elevationRouteFor: explorerElevationRoute)
+                                              elevationRouteFor: explorerElevationRoute,
+                                              onTrailhead: singlePreviewTrailhead.map { coordinate in
+                                                  { trailheadActionCoordinate = coordinate }
+                                              })
                 } else {
                     navigationRoutePicker
                 }
@@ -4290,6 +4338,14 @@ struct ActiveMap: View {
         guard coordinate.count == 2 else { return }
         UIPasteboard.general.string = String(format: "%.6f, %.6f", coordinate[1], coordinate[0])
         notice = "Coordinate copied"
+    }
+
+    private func openTrailheadDirections(_ coordinate: [Double]) {
+        guard let point = RouteExplorerCandidate.validCoordinate(coordinate) else { return }
+        let location = CLLocationCoordinate2D(latitude: point[1], longitude: point[0])
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: location))
+        item.name = "Trailhead"
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
     }
 
     /// Parses "lat, lon" field text into a [longitude, latitude] coordinate.

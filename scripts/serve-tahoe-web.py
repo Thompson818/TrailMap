@@ -21,6 +21,61 @@ COMPARE_ARTIFACTS = frozenset({
     'base.pmtiles', 'terrain.pmtiles', 'contours.pmtiles',
     'glacier-national-park-base.pmtiles', 'glacier-terrain.pmtiles', 'glacier-contours.pmtiles',
 })
+WASHINGTON_COMPARE_ROOT = ROOT / 'data-pipeline/build/washington-ultralight'
+WASHINGTON_COMPARE_PACKS = {
+    'washington-ultralight': ('recovery-local-1', True),
+    'washington-ultralight-no-terrain': ('ab-no-terrain-v1', False),
+}
+WASHINGTON_COMPARE_URL = '/terrain-lab-pack/'
+
+
+def washington_pack_file(region_id, name):
+    stage, has_dem = WASHINGTON_COMPARE_PACKS[region_id]
+    allowed = {'manifest.json', 'coverage.json', 'base.pmtiles', 'contours.pmtiles'}
+    if has_dem:
+        allowed.add('terrain.pmtiles')
+    if name not in allowed:
+        raise FileNotFoundError(name)
+    path = WASHINGTON_COMPARE_ROOT / stage / 'pack' / name
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise FileNotFoundError(name)
+    return path
+
+
+def washington_compare_config():
+    shared = None
+    variants = []
+    for region_id, (_, has_dem) in WASHINGTON_COMPARE_PACKS.items():
+        manifest = json.loads(washington_pack_file(region_id, 'manifest.json').read_text(encoding='utf-8'))
+        coverage = json.loads(washington_pack_file(region_id, 'coverage.json').read_text(encoding='utf-8'))
+        bounds, footprint = coverage['bounds'], coverage['footprint']
+        if (manifest['regionID'] != region_id or coverage['regionID'] != region_id
+                or manifest['revision'] != coverage['revision'] or manifest['footprint'] != footprint
+                or footprint['type'] not in ('Polygon', 'MultiPolygon')
+                or manifest['capabilities']['hillshade'] is not has_dem):
+            raise ValueError('Inconsistent Washington pack metadata')
+        if shared is not None and shared != (bounds, footprint):
+            raise ValueError('Washington packs do not share one footprint')
+        shared = bounds, footprint
+        artifacts = {item['id']: item for item in manifest['artifacts']}
+        if ('terrainTiles' in artifacts) != has_dem:
+            raise ValueError('Unexpected Washington DEM inventory')
+        files = {}
+        for role, artifact_id, filename in [('base', 'baseTiles', 'base.pmtiles'),
+                                            ('contours', 'contours', 'contours.pmtiles'),
+                                            *([('terrain', 'terrainTiles', 'terrain.pmtiles')] if has_dem else [])]:
+            item = artifacts[artifact_id]
+            path = washington_pack_file(region_id, filename)
+            if item['filename'] != filename or item['bytes'] != path.stat().st_size:
+                raise ValueError('Inconsistent Washington artifact metadata')
+            files[role] = {
+                'url': f'{WASHINGTON_COMPARE_URL}{region_id}/{filename}',
+                **{key: item[key] for key in ('minZoom', 'maxZoom', 'tileSize', 'demEncoding') if key in item},
+            }
+        variants.append({'id': region_id, 'name': manifest['name'], 'revision': manifest['revision'],
+                         'attribution': manifest['attribution'], 'files': files})
+    return {'bounds': shared[0], 'footprint': shared[1],
+            'camera': {'center': [-120.8825, 47.273], 'zoom': 5.4}, 'variants': variants}
 
 
 def sample(db, points):
@@ -135,7 +190,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         path = self.path.split('?', 1)[0]
         if (path in ('/', '/index.html') or path.endswith(('.js', '.html', '.css'))
-                or path.startswith(('/pack/cartography-', '/compare-pack/'))):
+                or path.startswith(('/pack/cartography-', '/compare-pack/', WASHINGTON_COMPARE_URL))):
             self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
@@ -152,6 +207,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_included_routes(route_match.group(1), route_match.group(2))
         if path.startswith('/compare-pack/'):
             return self.send_compare_pack_file(path[len('/compare-pack/'):])
+        if path == '/api/v1/terrain-lab/washington':
+            try:
+                config = washington_compare_config()
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+                return self.send_error(404, 'Staged Washington comparison packs unavailable')
+            return self.send_body_json(config)
+        if path.startswith(WASHINGTON_COMPARE_URL):
+            parts = path[len(WASHINGTON_COMPARE_URL):].split('/')
+            if len(parts) != 2 or parts[0] not in WASHINGTON_COMPARE_PACKS or not parts[1].endswith('.pmtiles'):
+                return self.send_error(404)
+            try:
+                artifact = washington_pack_file(*parts)
+            except (OSError, RuntimeError):
+                return self.send_error(404)
+            return self.send_artifact_bytes(artifact)
         if path.startswith('/pack/'):
             name = path[len('/pack/'):]
             return self.send_pack_file(name)
