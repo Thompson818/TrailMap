@@ -3,6 +3,10 @@
   const READY = 'trailmap-ab-ready';
   const CAMERA = 'trailmap-ab-camera';
   const SETTINGS = 'trailmap-ab-settings';
+  const MAP_STYLES = Object.freeze([
+    'field-atlas', 'night-signal', 'field-atlas-depth', 'night-signal-native', 'alpine-blueprint',
+    'classic-optimized', 'classic-inverted', 'field-atlas-pro', 'ultralight-no-terrain'
+  ]);
   const LIMITS = Object.freeze({minSize: 240, maxSize: 1600, maxLatitude: 85.051129, minZoom: -2, maxZoom: 22, maxPitch: 55});
   const hasShape = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -55,11 +59,15 @@
       && (!hasLabelFade || settings.labelFade === 'defer')
       && (!hasLabelColor || ['cool-white', 'warm-white', 'lift'].includes(settings.labelColor))
       && (!hasLabelCrisp || settings.labelCrisp === 'strong')
-      && (!hasMapStyle || ['field-atlas', 'night-signal', 'field-atlas-depth', 'night-signal-native', 'alpine-blueprint', 'classic-optimized', 'classic-inverted', 'field-atlas-pro', 'ultralight-no-terrain'].includes(settings.mapStyle))
+      && (!hasMapStyle || MAP_STYLES.includes(settings.mapStyle))
       && ['tahoe', 'glacier', 'santa-cruz', 'yosemite', 'washington-ultralight', 'washington-ultralight-no-terrain'].includes(settings.region)
       && typeof settings.terrain === 'boolean'
       && (!settings.region.startsWith('washington-ultralight') || !hasArtifactSet)
-      && (settings.region !== 'washington-ultralight-no-terrain' || settings.mapStyle === 'ultralight-no-terrain')
+      // The staged no-terrain Washington pack has no DEM or hillshade no matter
+      // which visual theme a manual comparison selects. Keep that data constraint
+      // explicit instead of coupling the pack to one particular theme.
+      && (settings.region !== 'washington-ultralight-no-terrain'
+        || (settings.terrain === false && settings.hillshadeIntensity === 0))
       && (settings.hillshadeIntensity === null || inRange(settings.hillshadeIntensity, 0, 1))
       // The ultralight candidate means no rendered DEM, not merely a very
       // faint hillshade. Zero is the explicit no-hillshade wire state; null
@@ -97,7 +105,8 @@
     const liftedPair = variants.b.hillshadeShadow === 'lifted'
       && variants.a.hillshadeIntensity !== null
       && variants.a.hillshadeIntensity === variants.b.hillshadeIntensity;
-    if ((!liftedPair && variants.a.hillshadeIntensity !== null) || Object.hasOwn(variants.a, 'artifactSet')
+    const aUltralightNoTerrain = variants.a.mapStyle === 'ultralight-no-terrain';
+    if ((!liftedPair && !aUltralightNoTerrain && variants.a.hillshadeIntensity !== null) || Object.hasOwn(variants.a, 'artifactSet')
         || Object.hasOwn(variants.a, 'hillshadeHighlight') || Object.hasOwn(variants.a, 'hillshadeShadow')
         || Object.hasOwn(variants.a, 'roadDetail') || Object.hasOwn(variants.a, 'trailDetail')
         || Object.hasOwn(variants.a, 'trackDetail') || Object.hasOwn(variants.a, 'roadTone')
@@ -171,7 +180,7 @@
     parent.postMessage({type: READY}, origin);
   }
 
-  const protocol = {READY, CAMERA, SETTINGS, LIMITS, parseSnapshot, readMessage, sameCamera, viewportValid, connectLab};
+  const protocol = {READY, CAMERA, SETTINGS, LIMITS, MAP_STYLES, parseSnapshot, readMessage, sameCamera, viewportValid, connectLab};
   if (typeof module === 'object' && module.exports) module.exports = protocol;
   else globalThis.TrailMapAB = protocol;
 })();

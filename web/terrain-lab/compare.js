@@ -4,7 +4,7 @@
   else fetch(configURL).then(response => response.ok ? response.json() : null)
     .catch(() => null).then(start);
 })(function start(washington) {
-  const {READY, SETTINGS, CAMERA, sameCamera, readMessage, parseSnapshot, viewportValid} = TrailMapAB;
+  const {READY, SETTINGS, CAMERA, MAP_STYLES, sameCamera, readMessage, parseSnapshot, viewportValid} = TrailMapAB;
   const el = id => document.getElementById(id);
   const origin = location.origin;
   const guidedMode = new URLSearchParams(location.search).get('guided');
@@ -75,14 +75,19 @@
   }
   function renderSettings() {
     const {a, b} = state.variants;
+    const aNoTerrain = a.mapStyle === 'ultralight-no-terrain';
+    const bNoTerrain = b.mapStyle === 'ultralight-no-terrain';
     el('region-a').value = a.region;
     el('region-b').value = b.region;
+    el('map-style-a').value = a.mapStyle ?? '';
+    el('map-style-b').value = b.mapStyle ?? '';
     el('terrain-a').checked = a.terrain;
     el('terrain-b').checked = b.terrain;
-    el('terrain-b').disabled = b.region === washingtonFlat;
+    el('terrain-a').disabled = aNoTerrain;
+    el('terrain-b').disabled = b.region === washingtonFlat || bNoTerrain;
     el('default-hillshade').checked = b.hillshadeIntensity === null;
-    el('default-hillshade').disabled = isWashington(b.region);
-    el('intensity-b').disabled = isWashington(b.region) || b.hillshadeIntensity === null;
+    el('default-hillshade').disabled = isWashington(b.region) || bNoTerrain;
+    el('intensity-b').disabled = isWashington(b.region) || bNoTerrain || b.hillshadeIntensity === null;
     el('intensity-b').value = b.hillshadeIntensity ?? 0.45;
     el('artifact-b').value = b.artifactSet ?? '';
     el('artifact-b').disabled = isWashington(b.region);
@@ -536,6 +541,42 @@
     input.onchange = () => {
       state.variants[key].terrain = input.checked;
       sendVariant(key);
+    };
+  }
+  for (const key of ['a', 'b']) {
+    const select = el(`map-style-${key}`);
+    select.onchange = () => {
+      const style = select.value;
+      if (style && !MAP_STYLES.includes(style)) {
+        renderSettings();
+        actionStatus('Unknown map theme. No change applied.');
+        return;
+      }
+      const variant = state.variants[key];
+      const wasNoTerrain = variant.mapStyle === 'ultralight-no-terrain';
+      if (style) variant.mapStyle = style;
+      else delete variant.mapStyle;
+      if (style === 'ultralight-no-terrain') {
+        // The no-DEM theme has a strict wire contract: it must not ask the
+        // iframe for a terrain mesh or the Lab's default relief ramp.
+        variant.terrain = false;
+        variant.hillshadeIntensity = 0;
+      } else if (wasNoTerrain && variant.region !== washingtonFlat) {
+        // Theme selection is the only hillshade control A has, and the fixed
+        // zero was imposed by the no-DEM theme rather than chosen directly.
+        // Returning to the Lab default keeps the reversal explicit for both
+        // panels; the mesh stays off until the user re-enables it.
+        variant.hillshadeIntensity = null;
+      }
+      if (variant.region === washingtonFlat) {
+        // The staged no-terrain Washington pack has no DEM regardless of the
+        // visual theme chosen for it.
+        variant.terrain = false;
+        variant.hillshadeIntensity = 0;
+      }
+      renderSettings();
+      sendVariant(key);
+      actionStatus();
     };
   }
   el('artifact-b').onchange = () => {

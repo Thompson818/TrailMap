@@ -5,7 +5,7 @@ const {join} = require('node:path');
 const {runInNewContext} = require('node:vm');
 const lab = join(__dirname, '../web/terrain-lab');
 const protocol = require(join(lab, 'compare-protocol.js'));
-const {READY, CAMERA, SETTINGS, connectLab, parseSnapshot, readMessage, sameCamera} = protocol;
+const {READY, CAMERA, SETTINGS, MAP_STYLES, connectLab, parseSnapshot, readMessage, sameCamera} = protocol;
 const origin = 'http://127.0.0.1:4174';
 const initialCamera = {center: [-120.18, 38.93], zoom: 11.4, bearing: 0, pitch: 0};
 const camera = {center: [-113.42, 48.7], zoom: 13.25, bearing: -30, pitch: 47};
@@ -167,6 +167,22 @@ test('mapStyle round trips on both arms as a paired style-system comparison', ()
     const message = readMessage({origin, source, data: {type: SETTINGS, settings: revised.variants.b}}, origin, source);
     assert.equal(message.settings.mapStyle, id);
   }
+});
+
+test('manual controls expose every compare-style theme through the protocol allowlist', () => {
+  const comparison = readFileSync(join(lab, 'compare.html'), 'utf8');
+  const selects = [...comparison.matchAll(/<select id="map-style-[ab]"[\s\S]*?<\/select>/g)].map(([block]) => block);
+  assert.equal(selects.length, 2);
+  for (const block of selects) {
+    assert.match(block, /aria-label="[AB] panel theme"/);
+    assert.match(block, /aria-describedby="theme-help"/);
+    assert.ok(block.includes('value=""'), 'expected the no-override default choice');
+    for (const id of MAP_STYLES) assert.ok(block.includes(`value="${id}"`), `missing ${id}`);
+  }
+  const compareStyleIds = Array.from(runInNewContext(
+    `${readFileSync(join(lab, 'compare-style.js'), 'utf8')}\nObject.keys(compareStyles)`, {}
+  ));
+  assert.deepEqual([...MAP_STYLES].sort(), compareStyleIds.sort());
 });
 
 test('ultralight no-terrain round trips as a strict no-DEM pair at state-scale zoom', () => {
@@ -378,19 +394,24 @@ test('candidate URLs only affect the six local render sources in embedded Lab mo
   }
 });
 
-function loadCompareHarness(search = '') {
+function loadCompareHarness(search = '', washingtonConfig = null) {
   const elements = new Map();
   const posted = [];
+  const settingsPosted = [];
   const el = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', textContent: '', checked: false, disabled: false, hidden: false,
-      contentWindow: {postMessage(data, target) { posted.push({id, type: data.type, target}); }}
+      options: [], add(option) { this.options.push(option); },
+      contentWindow: {postMessage(data, target) {
+        posted.push({id, type: data.type, target});
+        if (data.type === SETTINGS) settingsPosted.push({id, settings: {...data.settings}});
+      }}
     });
     return elements.get(id);
   };
   let listener;
   const css = new Map();
-  runInNewContext(readFileSync(join(lab, 'compare.js'), 'utf8'), {
+  const context = {
     TrailMapAB: protocol,
     location: {origin, search},
     window: {addEventListener(_, callback) { listener = callback; }},
@@ -399,10 +420,124 @@ function loadCompareHarness(search = '') {
       createElement: tag => ({tag, children: [], append(...children) { this.children.push(...children); }}),
       documentElement: {style: {setProperty: (key, value) => css.set(key, value)}}
     },
-    URLSearchParams
-  });
-  return {el, posted, css, listener};
+    URLSearchParams,
+    Option: function Option(text, value) { return {text, value}; }
+  };
+  if (washingtonConfig) {
+    context.fetch = () => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve(washingtonConfig)
+    });
+  }
+  runInNewContext(readFileSync(join(lab, 'compare.js'), 'utf8'), context);
+  return {
+    el, posted, settingsPosted, css, listener,
+    receive(id, data, senderOrigin = origin) {
+      listener({origin: senderOrigin, source: el(id).contentWindow, data});
+    }
+  };
 }
+
+test('manual per-panel theme selectors update settings messages and snapshots', () => {
+  const harness = loadCompareHarness();
+  harness.receive('panel-a', {type: READY});
+  harness.receive('panel-b', {type: READY});
+  harness.settingsPosted.length = 0;
+
+  harness.el('map-style-a').value = 'field-atlas-pro';
+  harness.el('map-style-a').onchange();
+  harness.el('map-style-b').value = 'classic-inverted';
+  harness.el('map-style-b').onchange();
+
+  assert.deepEqual(harness.settingsPosted.map(({id, settings}) => ({id, mapStyle: settings.mapStyle})), [
+    {id: 'panel-a', mapStyle: 'field-atlas-pro'},
+    {id: 'panel-b', mapStyle: 'classic-inverted'}
+  ]);
+  harness.el('export').onclick();
+  const exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.a.mapStyle, 'field-atlas-pro');
+  assert.equal(exported.variants.b.mapStyle, 'classic-inverted');
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+
+  const messageCount = harness.settingsPosted.length;
+  harness.el('map-style-a').value = 'paper';
+  harness.el('map-style-a').onchange();
+  assert.equal(harness.settingsPosted.length, messageCount);
+  assert.equal(harness.el('map-style-a').value, 'field-atlas-pro');
+  assert.match(harness.el('action-status').textContent, /Unknown map theme/);
+
+  const imported = {...exported, variants: {
+    a: {...exported.variants.a, mapStyle: 'classic-optimized'},
+    b: {...exported.variants.b, mapStyle: 'field-atlas'}
+  }};
+  harness.el('snapshot-json').value = JSON.stringify(imported);
+  harness.el('import').onclick();
+  assert.equal(harness.el('map-style-a').value, 'classic-optimized');
+  assert.equal(harness.el('map-style-b').value, 'field-atlas');
+  assert.deepEqual(harness.settingsPosted.slice(-2).map(({id, settings}) => ({id, mapStyle: settings.mapStyle})), [
+    {id: 'panel-a', mapStyle: 'classic-optimized'},
+    {id: 'panel-b', mapStyle: 'field-atlas'}
+  ]);
+  harness.el('export').onclick();
+  assert.deepEqual(JSON.parse(harness.el('snapshot-json').value), imported);
+});
+
+test('manual ultralight theme selection enforces the no-DEM contract on either panel', () => {
+  const harness = loadCompareHarness();
+  harness.receive('panel-a', {type: READY});
+  harness.receive('panel-b', {type: READY});
+
+  harness.el('terrain-b').checked = true;
+  harness.el('terrain-b').onchange();
+  harness.el('map-style-b').value = 'ultralight-no-terrain';
+  harness.el('map-style-b').onchange();
+  harness.el('export').onclick();
+  let exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.b.mapStyle, 'ultralight-no-terrain');
+  assert.equal(exported.variants.b.terrain, false);
+  assert.equal(exported.variants.b.hillshadeIntensity, 0);
+  assert.equal(harness.el('terrain-b').disabled, true);
+  assert.equal(harness.el('default-hillshade').disabled, true);
+  assert.equal(harness.el('intensity-b').disabled, true);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+  assert.equal(harness.settingsPosted.at(-1).settings.mapStyle, 'ultralight-no-terrain');
+  assert.equal(harness.settingsPosted.at(-1).settings.terrain, false);
+  assert.equal(harness.settingsPosted.at(-1).settings.hillshadeIntensity, 0);
+
+  harness.el('map-style-b').value = 'field-atlas';
+  harness.el('map-style-b').onchange();
+  harness.el('export').onclick();
+  exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.b.mapStyle, 'field-atlas');
+  assert.equal(exported.variants.b.hillshadeIntensity, null);
+  assert.equal(exported.variants.b.terrain, false);
+  assert.equal(harness.el('terrain-b').disabled, false);
+  assert.equal(harness.el('default-hillshade').disabled, false);
+  assert.equal(harness.el('intensity-b').disabled, true);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+
+  harness.el('terrain-a').checked = true;
+  harness.el('terrain-a').onchange();
+  harness.el('map-style-a').value = 'ultralight-no-terrain';
+  harness.el('map-style-a').onchange();
+  harness.el('export').onclick();
+  exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.a.mapStyle, 'ultralight-no-terrain');
+  assert.equal(exported.variants.a.terrain, false);
+  assert.equal(exported.variants.a.hillshadeIntensity, 0);
+  assert.equal(harness.el('terrain-a').disabled, true);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+
+  harness.el('map-style-a').value = '';
+  harness.el('map-style-a').onchange();
+  harness.el('export').onclick();
+  exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(Object.hasOwn(exported.variants.a, 'mapStyle'), false);
+  assert.equal(Object.hasOwn(harness.settingsPosted.at(-1).settings, 'mapStyle'), false);
+  assert.equal(exported.variants.a.hillshadeIntensity, null);
+  assert.equal(harness.el('terrain-a').disabled, false);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+});
 
 test('guided style synthesis modes pair the requested themes, prompts, headings and shared cameras', () => {
   for (const [mode, headingA, headingB, styleA, styleB, prompt] of [
@@ -442,6 +577,52 @@ test('existing guided style-system modes keep their established pairings and hea
   assert.equal(alpineExport.variants.b.mapStyle, 'alpine-blueprint');
 });
 
+test('guided Washington defaults to Field Atlas Pro versus no-terrain and accepts manual theme overrides', async () => {
+  const washingtonConfig = {
+    camera: {center: [-120.8825, 47.273], zoom: 5.4},
+    variants: [
+      {id: 'washington-ultralight', name: 'Washington Ultralight'},
+      {id: 'washington-ultralight-no-terrain', name: 'Washington Ultralight (No Terrain)'}
+    ]
+  };
+  const harness = loadCompareHarness('?guided=washington-ultralight', washingtonConfig);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(harness.el('map-style-a').value, 'field-atlas-pro');
+  assert.equal(harness.el('map-style-b').value, 'ultralight-no-terrain');
+  harness.el('export').onclick();
+  let exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.a.region, 'washington-ultralight');
+  assert.equal(exported.variants.a.mapStyle, 'field-atlas-pro');
+  assert.equal(exported.variants.b.region, 'washington-ultralight-no-terrain');
+  assert.equal(exported.variants.b.mapStyle, 'ultralight-no-terrain');
+  assert.equal(exported.variants.b.terrain, false);
+  assert.equal(exported.variants.b.hillshadeIntensity, 0);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+
+  harness.receive('panel-a', {type: READY});
+  harness.receive('panel-b', {type: READY});
+  harness.settingsPosted.length = 0;
+  harness.el('map-style-a').value = 'classic-optimized';
+  harness.el('map-style-a').onchange();
+  harness.el('map-style-b').value = 'classic-inverted';
+  harness.el('map-style-b').onchange();
+
+  assert.deepEqual(harness.settingsPosted.map(({id, settings}) => ({id, mapStyle: settings.mapStyle})), [
+    {id: 'panel-a', mapStyle: 'classic-optimized'},
+    {id: 'panel-b', mapStyle: 'classic-inverted'}
+  ]);
+  harness.el('export').onclick();
+  exported = JSON.parse(harness.el('snapshot-json').value);
+  assert.equal(exported.variants.a.mapStyle, 'classic-optimized');
+  assert.equal(exported.variants.b.mapStyle, 'classic-inverted');
+  // The B pack itself has no DEM, so overriding its visual theme does not
+  // re-enable terrain or hillshade data.
+  assert.equal(exported.variants.b.terrain, false);
+  assert.equal(exported.variants.b.hillshadeIntensity, 0);
+  assert.doesNotThrow(() => parseSnapshot(JSON.stringify(exported)));
+});
+
 function cloneTestValue(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
@@ -450,7 +631,10 @@ function createMockStyleMap(region, layers, baseVectorLayers) {
   const layerMap = new Map();
   const order = [];
   const images = new Map();
-  const sources = new Set([`${region}-base`, `${region}-terrain`, `${region}-terrain-mask`]);
+  const sources = new Map();
+  for (const id of [`${region}-base`, `${region}-terrain`, `${region}-terrain-mask`]) sources.set(id, {id});
+  if (baseVectorLayers) sources.get(`${region}-base`).vectorLayerIds = baseVectorLayers;
+  const listeners = new Map();
   const calls = {addLayer: [], moveLayer: [], setLayerZoomRange: [], setFilter: [], addImage: []};
   for (const layer of layers) {
     layerMap.set(layer.id, cloneTestValue(layer));
@@ -466,10 +650,12 @@ function createMockStyleMap(region, layers, baseVectorLayers) {
       return {layers: order.map(id => cloneTestValue(layerMap.get(id))).filter(Boolean)};
     },
     getLayer(id) { return layerMap.get(id); },
-    getSource(id) {
-      if (!sources.has(id)) return undefined;
-      return id === `${region}-base` && baseVectorLayers ? {id, vectorLayerIds: baseVectorLayers} : {id};
+    getSource(id) { return sources.get(id); },
+    on(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
     },
+    off(type, listener) { listeners.get(type)?.delete(listener); },
     setPaintProperty(id, key, value) {
       const layer = requireLayer(id);
       layer.paint ||= {};
@@ -522,6 +708,10 @@ function createMockStyleMap(region, layers, baseVectorLayers) {
   };
   return {
     map, order, images, calls,
+    fire(type, event = {}) {
+      for (const listener of [...(listeners.get(type) || [])]) listener(event);
+    },
+    listenerCount(type) { return listeners.get(type)?.size || 0; },
     layer(id) { return cloneTestValue(layerMap.get(id)); }
   };
 }
@@ -791,8 +981,7 @@ test('Tahoe dedicated peak labels are retimed and paired with earlier peak icons
 });
 
 test('ultralight no-terrain hides DEM and builds deterministic contour, water, road, and label orientation', () => {
-  // Synthetic hydro-schema fixture. It proves the style logic is region/data
-  // independent; it is not evidence that Washington is wired into the web lab.
+  // Exercise the generic no-terrain theme separately from the staged B panel.
   const region = 'washington-ultralight';
   const base = `${region}-base`;
   const layers = [
@@ -854,9 +1043,14 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
       ['==', ['geometry-type'], 'LineString'],
       ['in', ['get', 'highway'], ['literal', ['motorway', 'trunk', 'primary']]]]);
   }
-  assert.equal(majorCore.paint['line-color'], '#4f575c');
+  const interstate = ['==', ['get', 'interstate'], '1'];
+  const interstateWidth = (emphasized, base) => ['case', interstate, emphasized, base];
+  assert.deepEqual(majorCore.paint['line-color'], ['case', interstate, '#315f78', '#4f575c']);
   assert.deepEqual(majorCore.paint['line-width'][4], ['match', ['get', 'highway'],
-    'motorway', 1.15, 'trunk', 0.95, 'primary', 0.6, 0.55]);
+    'motorway', interstateWidth(1.55, 1.15),
+    'trunk', interstateWidth(1.28, 0.95),
+    'primary', interstateWidth(0.81, 0.6),
+    interstateWidth(0.74, 0.55)]);
   assert.deepEqual(majorCasing.paint['line-opacity'],
     ['interpolate', ['linear'], ['zoom'], 5, 0.24, 7, 0.48, 10, 0.68, 13, 0.78]);
   assert.equal(majorLabels.minzoom, 5.4);
@@ -865,6 +1059,8 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
   assert.deepEqual(majorLabels.layout['text-size'],
     ['interpolate', ['linear'], ['zoom'], 5, 8.2, 8, 9.2, 9.75, 10]);
   assert.equal(majorLabels.layout['symbol-spacing'], 520);
+  assert.deepEqual(majorLabels.layout['symbol-sort-key'], ['case', interstate, 3, 7]);
+  assert.deepEqual(majorLabels.paint['text-color'], ['case', interstate, '#315f78', '#4f575c']);
   assert.deepEqual(majorLabels.paint['text-opacity'],
     ['interpolate', ['linear'], ['zoom'], 5.4, 0, 6.5, 0.5, 9, 0.78, 9.75, 0.85]);
 
@@ -880,8 +1076,9 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
     ['interpolate', ['linear'], ['zoom'], 8, 1, 11, 1.5, 13, 2.2, 15, 3.1]);
   assert.equal(layer(`${region}-trail-casing`).paint['line-opacity'], 0.62);
 
-  // The current Washington ultralight vector metadata has no boundary layer;
-  // the style must leave it absent rather than inventing a coverage outline.
+  // Older Washington ultralight vector metadata has no boundary layer. The
+  // style must leave it absent rather than inventing either a coverage outline
+  // or a state outline from the terrain/coverage mask.
   assert.equal(layer(`${region}-orientation-boundaries`), undefined);
 
   assert.equal(layer(`${region}-place-labels`).minzoom, 7.25);
@@ -917,6 +1114,54 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
     ['interpolate', ['linear'], ['zoom'], 6, 0.45, 8, 0.68, 10, 0.98, 12, 1.32, 15, 1.82]);
 });
 
+test('staged Washington B boosts ranked water and city names without advancing minor labels or tracing a mask', () => {
+  const region = 'washington-ultralight-no-terrain';
+  const harness = createMockStyleMap(region, hydroMockLayers(region), ['transportation', 'water', 'landcover', 'place']);
+  const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  const layer = suffix => harness.layer(`${region}-${suffix}`);
+
+  const cities = layer('place-labels-cities');
+  const places = layer('place-labels');
+  const city = ['all', ['==', ['get', 'kind'], 'place'], ['==', ['get', 'place'], 'city']];
+  assert.equal(cities.minzoom, 5);
+  assert.equal(cities.source, `${region}-base`);
+  assert.equal(cities['source-layer'], 'place');
+  assert.deepEqual(cities.filter, ['all', ['has', 'name'], city]);
+  assert.deepEqual(cities.layout['text-field'], ['get', 'name']);
+  assert.deepEqual(cities.layout['symbol-sort-key'], ['to-number', ['get', 'label_rank'], 999999]);
+  assert.deepEqual(cities.layout['text-font'], ['Open Sans SemiBold']);
+  assert.deepEqual(places.filter.at(-1), ['!', city]);
+  assert.equal(places.minzoom, 7.25);
+  assert.deepEqual(places.paint['text-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 7.25, 0, 9.25, 0.85, 12.25, 1]);
+  assert.equal(layer('place-labels-peaks').minzoom, 9.75);
+
+  const water = layer('water-area-labels');
+  assert.equal(water['source-layer'], 'water');
+  assert.deepEqual(water.layout['text-field'], ['get', 'name']);
+  const hasRank = ['has', 'label_rank'];
+  const rank = ['to-number', ['get', 'label_rank'], 999999];
+  const fallback = ['any', ['==', ['get', 'natural'], 'strait'],
+    ['in', ['get', 'water'], ['literal', ['sea', 'ocean', 'strait', 'sound', 'river', 'lake']]]];
+  assert.deepEqual(water.layout['symbol-sort-key'], ['case', hasRank, rank, ['case', fallback, 100000, 999999]]);
+  const tier = ['case', hasRank, ['<', rank, 1000], fallback];
+  const fade = water.paint['text-opacity'];
+  assert.deepEqual(fade.slice(5, 7), [5.4, ['case', tier, 0.85, 0.16]]);
+  assert.deepEqual(fade.slice(7, 11), [6, ['case', tier, 0.92, 0.5], 9, ['case', tier, 1, 0.9]]);
+  assert.equal(layer('water-area-labels-minor').minzoom, 11);
+  assert.equal(layer('water-line-labels').minzoom, 8.25);
+  assert.equal(layer('orientation-boundaries'), undefined);
+  assert.equal(harness.calls.addLayer.some(({layer}) => layer.type === 'line' &&
+    (layer.source.startsWith('coverage-') || layer.source.endsWith('-terrain-mask'))), false);
+  assert.ok(harness.order.indexOf(water.id) < harness.order.indexOf(cities.id));
+
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  assert.equal(harness.order.filter(id => id === cities.id).length, 1);
+  assert.deepEqual(layer('place-labels').filter, places.filter);
+  assert.deepEqual(layer('water-area-labels'), water);
+});
+
 test('ultralight no-terrain adds a supplemental boundary only when vector metadata declares one', () => {
   const region = 'synthetic-boundary';
   const base = `${region}-base`;
@@ -928,9 +1173,37 @@ test('ultralight no-terrain adds a supplemental boundary only when vector metada
   assert.equal(boundaries.source, base);
   assert.equal(boundaries['source-layer'], 'boundary');
   assert.equal(boundaries.minzoom, 4.5);
+  const kind = ['coalesce', ['get', 'kind'], ['get', 'boundary'], ''];
+  const nationalPark = ['any',
+    ['==', kind, 'national_park'],
+    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
+  ];
+  const protectedArea = ['==', kind, 'protected_area'];
+  const width = (national, other) => ['case', nationalPark, national, other];
+  assert.deepEqual(boundaries.filter, ['any', nationalPark, protectedArea,
+    ['in', ['coalesce', ['get', 'agency'], ''],
+      ['literal', ['National Park', 'National Forest', 'State Park', 'BLM']]]
+  ]);
+  assert.deepEqual(boundaries.paint['line-color'], ['case',
+    nationalPark, '#c47769',
+    protectedArea, '#698c76',
+    ['match', ['coalesce', ['get', 'agency'], ''],
+      'National Park', '#c47769',
+      'National Forest', '#698c76',
+      'State Park', '#d39b58',
+      'BLM', '#9c83ba',
+      '#687765']
+  ]);
+  assert.deepEqual(boundaries.paint['line-width'], ['interpolate', ['linear'], ['zoom'],
+    4.5, width(0.85, 0.45),
+    7, width(1.4, 0.8),
+    10, width(2, 1.2),
+    13, width(2.6, 1.65)
+  ]);
   assert.deepEqual(boundaries.paint['line-dasharray'], [3, 2]);
   assert.deepEqual(boundaries.paint['line-opacity'],
-    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]);
 
   applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
   assert.equal(harness.order.filter(id => id === `${region}-orientation-boundaries`).length, 1);
@@ -939,6 +1212,32 @@ test('ultralight no-terrain adds a supplemental boundary only when vector metada
   unknown.map.setTerrain = () => {};
   applyCompareStyle(unknown.map, 'unknown-boundary', 'ultralight-no-terrain');
   assert.equal(unknown.layer('unknown-boundary-orientation-boundaries'), undefined);
+});
+
+test('ultralight boundary availability waits for asynchronous PMTiles metadata', () => {
+  const region = 'async-boundary';
+  const base = `${region}-base`;
+  const harness = createMockStyleMap(region, hydroMockLayers(region));
+  harness.map.setTerrain = () => {};
+  const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+
+  assert.equal(harness.layer(`${region}-orientation-boundaries`), undefined);
+  assert.equal(harness.listenerCount('sourcedata'), 1);
+  assert.equal(harness.listenerCount('data'), 1);
+  harness.fire('sourcedata', {sourceId: `${region}-contours`});
+  assert.equal(harness.layer(`${region}-orientation-boundaries`), undefined);
+  assert.equal(harness.listenerCount('sourcedata'), 1);
+
+  harness.map.getSource(base).vectorLayerIds = ['transportation', 'water', 'landcover', 'place', 'boundary'];
+  harness.fire('sourcedata', {sourceId: base});
+  assert.equal(harness.layer(`${region}-orientation-boundaries`)?.['source-layer'], 'boundary');
+  assert.equal(harness.listenerCount('sourcedata'), 0);
+  assert.equal(harness.listenerCount('data'), 0);
+
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  assert.equal(harness.order.filter(id => id === `${region}-orientation-boundaries`).length, 1);
+  assert.equal(harness.listenerCount('sourcedata'), 0);
 });
 
 test('ultralight no-terrain strengthens authored protected-area boundaries without duplicating them', () => {
@@ -959,10 +1258,21 @@ test('ultralight no-terrain strengthens authored protected-area boundaries witho
 
   assert.deepEqual(layer(`${region}-boundary-fill`).paint['fill-opacity'],
     ['interpolate', ['linear'], ['zoom'], 5, 0.04, 8, 0.07, 12, 0.1]);
+  const kind = ['coalesce', ['get', 'kind'], ['get', 'boundary'], ''];
+  const nationalPark = ['any',
+    ['==', kind, 'national_park'],
+    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
+  ];
+  const width = (national, other) => ['case', nationalPark, national, other];
   assert.deepEqual(layer(`${region}-boundary-line`).paint['line-width'],
-    ['interpolate', ['linear'], ['zoom'], 4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]);
+    ['interpolate', ['linear'], ['zoom'],
+      4.5, width(0.85, 0.45),
+      7, width(1.4, 0.8),
+      10, width(2, 1.2),
+      13, width(2.6, 1.65)]);
   assert.deepEqual(layer(`${region}-boundary-line`).paint['line-opacity'],
-    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]);
   assert.deepEqual(layer(`${region}-boundary-line`).paint['line-dasharray'], [3, 2]);
   assert.equal(layer(`${region}-orientation-boundaries`), undefined);
   assert.ok(harness.order.indexOf(`${region}-boundary-line`) < harness.order.indexOf(`${region}-roads`));

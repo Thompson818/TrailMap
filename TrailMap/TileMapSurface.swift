@@ -2482,11 +2482,6 @@ final class TileMapView: MLNMapView, MLNMapViewDelegate, MapViewportCommands {
 
     private func explorerHit(at point: CGPoint) -> RouteExplorerTap? {
         guard onExplorerTap != nil else { return nil }
-        if let pin = routePins.first(where: { $0.isRouteStart }),
-           let center = explorerScreenPoint(for: pin.coordinates),
-           hypot(center.x-point.x, center.y-point.y) <= 22 {
-            return RouteExplorerTap(startCoordinate: pin.coordinates)
-        }
         let badgeHits = explorerOverlay.badges.compactMap { badge -> (RouteExplorerStartBadge, CGFloat)? in
             guard let center = explorerScreenPoint(for: badge.coordinate) else { return nil }
             let distance = hypot(center.x-point.x, center.y-point.y)

@@ -32,6 +32,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import shlex
 import sqlite3
@@ -522,6 +523,11 @@ def poi_class(tags: dict) -> str | None:
     return None
 
 
+def numeric_elevation_meters(tags: dict) -> float | None:
+    match = re.match(r'^\s*(\d+(?:\.\d+)?)', str(tags.get('ele') or ''))
+    return float(match.group(1)) if match else None
+
+
 def place_minzoom(tags: dict, classification: str | None) -> int | None:
     place = tags.get('place')
     if place == 'city':
@@ -531,6 +537,16 @@ def place_minzoom(tags: dict, classification: str | None) -> int | None:
     if place in ('village', 'hamlet', 'locality'):
         return 9
     if classification == 'peak':
+        elevation = numeric_elevation_meters(tags)
+        if elevation is not None:
+            if elevation >= 4000:
+                return 5
+            if elevation >= 3000:
+                return 6
+            if elevation >= 2400:
+                return 8
+        if tags.get('natural') == 'volcano':
+            return 8
         return 10
     if classification in ('trailhead', 'campsite'):
         return 11

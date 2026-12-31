@@ -48,6 +48,20 @@
             <select id="region-a"><option value="tahoe">Tahoe / Desolation</option><option value="glacier">Glacier National Park</option><option value="santa-cruz">Santa Cruz Mountains</option><option value="yosemite">Yosemite National Park</option></select>
           </label>
           <label><input id="terrain-a" type="checkbox"> 3D terrain mesh</label>
+          <label>Theme
+            <select id="map-style-a" aria-label="A panel theme" aria-describedby="theme-help">
+              <option value="">Terrain Lab default (no theme override)</option>
+              <option value="field-atlas">Field Atlas</option>
+              <option value="night-signal">Night Signal</option>
+              <option value="field-atlas-depth">Field Atlas Depth</option>
+              <option value="night-signal-native">Night Signal Native</option>
+              <option value="alpine-blueprint">Alpine Blueprint</option>
+              <option value="classic-optimized">Classic Optimized</option>
+              <option value="classic-inverted">Classic Inverted</option>
+              <option value="field-atlas-pro">Field Atlas Pro</option>
+              <option value="ultralight-no-terrain">Ultralight (no terrain)</option>
+            </select>
+          </label>
           <span>Default hillshade fade · Shared pack</span>
         </fieldset>
         <fieldset>
@@ -57,6 +71,20 @@
           </label>
           <button id="frame-b" type="button">Frame B region</button>
           <label><input id="terrain-b" type="checkbox"> 3D terrain mesh</label>
+          <label>Theme
+            <select id="map-style-b" aria-label="B panel theme" aria-describedby="theme-help">
+              <option value="">Terrain Lab default (no theme override)</option>
+              <option value="field-atlas">Field Atlas</option>
+              <option value="night-signal">Night Signal</option>
+              <option value="field-atlas-depth">Field Atlas Depth</option>
+              <option value="night-signal-native">Night Signal Native</option>
+              <option value="alpine-blueprint">Alpine Blueprint</option>
+              <option value="classic-optimized">Classic Optimized</option>
+              <option value="classic-inverted">Classic Inverted</option>
+              <option value="field-atlas-pro">Field Atlas Pro</option>
+              <option value="ultralight-no-terrain">Ultralight (no terrain)</option>
+            </select>
+          </label>
           <label>Render artifacts
             <select id="artifact-b"><option value="">Shared pack (same as A)</option><option value="candidate">Local candidate pack</option></select>
           </label>
@@ -73,6 +101,7 @@
           <output id="pitch-value" for="pitch">0°</output>
         </fieldset>
       </section>
+      <p class="control-note" id="theme-help">Themes redraw the same regional pack with a different visual system. Ultralight (no terrain) requires the mesh off and fixed hillshade 0; those controls are disabled while it is selected. Outside the staged no-terrain Washington pack, leaving it restores the Lab default hillshade; re-enable the mesh manually if needed.</p>
       <p>Pan, zoom, or rotate either map. To compare the same location, use the same region in both panels; different regions share a camera but may leave one map outside its coverage. Enable the mesh in both panels for a 3D comparison; pitch alone tilts a flat map.</p>
       <p id="artifact-status" hidden>Candidate mode uses only local base, terrain, and contour files for B. Start the pack server with <code>--compare-pack</code> pointing to a build of B’s region. Missing files will not fall back to the shared pack.</p>
       <section class="snapshot" aria-labelledby="snapshot-title">

@@ -142,6 +142,17 @@ def mvt_ring_signed_areas(encoded) -> list[int]:
     return areas
 
 
+def mvt_feature_tags(layer, feature) -> dict:
+    def scalar(value):
+        fields = value.ListFields()
+        return fields[0][1] if fields else None
+
+    return {
+        layer.keys[feature.tags[index]]: scalar(layer.values[feature.tags[index + 1]])
+        for index in range(0, len(feature.tags), 2)
+    }
+
+
 def write_orientation_osm(path: Path) -> None:
     document = ET.Element('osm', version='0.6')
     nodes, ways, relations = [], [], []
@@ -293,6 +304,13 @@ class ClassificationTest(unittest.TestCase):
     def test_volcano_is_a_searchable_peak(self):
         self.assertEqual(builder.poi_class({'natural': 'volcano', 'name': 'Mount Rainier'}), 'peak')
 
+    def test_major_peak_minzoom_uses_real_elevation_not_names(self):
+        self.assertEqual(builder.place_minzoom({'ele': '4392', 'natural': 'volcano'}, 'peak'), 5)
+        self.assertEqual(builder.place_minzoom({'ele': '3286', 'natural': 'volcano'}, 'peak'), 6)
+        self.assertEqual(builder.place_minzoom({'ele': '2430', 'natural': 'peak'}, 'peak'), 8)
+        self.assertEqual(builder.place_minzoom({'natural': 'volcano'}, 'peak'), 8)
+        self.assertEqual(builder.place_minzoom({'ele': '1200', 'natural': 'peak'}, 'peak'), 10)
+
     def test_puget_sound_style_strait_is_water(self):
         self.assertTrue(builder.is_water_area({'natural': 'strait', 'name': 'Puget Sound', 'type': 'multipolygon'}))
 
@@ -306,6 +324,42 @@ class ClassificationTest(unittest.TestCase):
         self.assertFalse(builder.include_transport({'highway': 'service', 'service': 'driveway'}))
         self.assertFalse(builder.include_transport({'highway': 'path', 'access': 'private'}))
         self.assertTrue(builder.include_transport({'highway': 'path', 'access': 'private', 'foot': 'yes'}))
+
+
+class ProfileContractTest(unittest.TestCase):
+    def test_orientation_boundary_and_interstate_contract_is_explicit(self):
+        profile = builder.load_json(ROOT / 'washington-ultralight-profile.json')
+        transportation = profile['layers']['transportation']
+        self.assertIn('network', transportation['keepProperties'])
+        self.assertIn('interstate', transportation['keepProperties'])
+
+        boundary = profile['layers']['boundary']
+        self.assertEqual(boundary['keep'], ['boundary=national_park', 'boundary=protected_area'])
+        self.assertIn('not the Washington state outline', boundary['source'])
+        self.assertIn('not emitted as a vector line feature', boundary['stateOutlineLimitation'])
+        self.assertTrue(any(
+            'standalone Washington state-outline vector line' in item
+            for item in profile['layers']['omitted']
+        ))
+        self.assertIn('boundary=administrative including state/county/city boundaries', boundary['drop'])
+
+        rules = boundary['minzoomRules']
+        national = {'boundary': 'national_park', 'name': 'Contract Park'}
+        protected = {'boundary': 'protected_area', 'name': 'Contract Protected Area'}
+        self.assertEqual(builder.protected_boundary_minzoom(national, 0.002),
+                         rules['nationalParkBBoxOver0.001SquareDegrees'])
+        self.assertEqual(builder.protected_boundary_minzoom(national, 0.0002),
+                         rules['nationalParkBBoxOver0.0001SquareDegrees'])
+        self.assertEqual(builder.protected_boundary_minzoom(national, 0.00001),
+                         rules['namedNationalParkBBoxOver0.000005SquareDegrees'])
+        self.assertEqual(builder.protected_boundary_minzoom(protected, 0.02),
+                         rules['protectedAreaBBoxOver0.01SquareDegrees'])
+        self.assertEqual(builder.protected_boundary_minzoom(protected, 0.002),
+                         rules['protectedAreaBBoxOver0.001SquareDegrees'])
+        self.assertEqual(builder.protected_boundary_minzoom(protected, 0.0002),
+                         rules['namedProtectedAreaBBoxOver0.0001SquareDegrees'])
+        self.assertIsNone(builder.protected_boundary_minzoom({'boundary': 'protected_area'}, 0.00001))
+        self.assertIsNone(builder.orientation_boundary_kind({'boundary': 'administrative', 'admin_level': '4'}))
 
 
 class BoundaryTest(unittest.TestCase):
@@ -456,7 +510,7 @@ class OrientationExtractTest(unittest.TestCase):
         self.work = self.output / 'work'
         profile = builder.load_json(builder.DEFAULT_PROFILE)
         profile['coverage']['bounds'] = self.state_shape.bounds
-        profile['zooms']['base'] = {'min': 5, 'max': 8}
+        profile['zooms']['base'] = {'min': 5, 'max': 9}
         profile_path = temp / 'profile.json'
         builder.write_json(profile_path, profile)
         self.tile_args = SimpleNamespace(
@@ -522,11 +576,29 @@ class OrientationExtractTest(unittest.TestCase):
         self.assertEqual(layers['boundary']['protect_class'], 'String')
         self.assertEqual(layers['transportation']['interstate'], 'String')
         park_polygons = []
+        boundary_rows = {}
+        transportation_rows = {}
         for (data,) in tiles:
             for layer in vt2pbf.parse_from_string(gzip.decompress(data)).layers:
                 if layer.name == 'boundary':
                     park_polygons.extend(f for f in layer.features if f.type == 3)
+                    for feature in layer.features:
+                        props = mvt_feature_tags(layer, feature)
+                        boundary_rows[props.get('name')] = props
+                elif layer.name == 'transportation':
+                    for feature in layer.features:
+                        props = mvt_feature_tags(layer, feature)
+                        transportation_rows[props.get('name')] = props
         self.assertTrue(park_polygons)
+        self.assertEqual(set(boundary_rows), {'Synthetic National Park', 'Synthetic Protected Area'})
+        self.assertEqual(boundary_rows['Synthetic National Park']['kind'], 'national_park')
+        self.assertEqual(boundary_rows['Synthetic National Park']['protect_class'], '2')
+        self.assertEqual(boundary_rows['Synthetic Protected Area']['kind'], 'protected_area')
+        self.assertEqual((transportation_rows['Mainline']['network'], transportation_rows['Mainline']['interstate']), ('US:I', '1'))
+        self.assertEqual((transportation_rows['Business Loop']['network'], transportation_rows['Business Loop']['interstate']),
+                         ('US:I:Business:Loop', '1'))
+        self.assertEqual(transportation_rows['Idaho Road']['network'], 'US:ID')
+        self.assertNotIn('interstate', transportation_rows['Idaho Road'])
         windings = [[area > 0 for area in mvt_ring_signed_areas(f.geometry) if area != 0] for f in park_polygons]
         self.assertIn([True, False, True], windings, 'MVT must retain two outer rings and one oppositely wound hole')
 

@@ -80,7 +80,7 @@
         "access/foot is private or no unless a foot=yes/designated/permissive override exists",
         "construction is present"
       ],
-      "keepProperties": ["highway", "name", "ref", "surface", "sac_scale", "trail_visibility", "access", "foot", "bridge", "tunnel"],
+      "keepProperties": ["highway", "name", "ref", "surface", "sac_scale", "trail_visibility", "access", "foot", "bridge", "tunnel", "network", "interstate"],
       "minzoomRules": {
         "motorwayOrTrunk": 5,
         "primary": 6,
@@ -120,6 +120,27 @@
         "otherRetainedLandcover": 11
       }
     },
+    "boundary": {
+      "source": "OpenStreetMap polygons tagged boundary=national_park or boundary=protected_area only. These are protected-area/park orientation overlays, not PAD-US and not the Washington state outline.",
+      "stateOutlineLimitation": "The Census Washington polygon remains only the extraction clip, coverage footprint, and terrain mask input. It is not emitted as a vector line feature, so a true state-outline render remains unavailable in the base tiles; clients must not substitute these OSM protected-area boundaries for a state outline.",
+      "keep": ["boundary=national_park", "boundary=protected_area"],
+      "drop": [
+        "boundary=administrative including state/county/city boundaries",
+        "boundary=census and cadastral boundaries",
+        "leisure=park and small local landuse polygons",
+        "small unnamed protected parcels"
+      ],
+      "keepProperties": ["boundary", "protect_class", "admin_level", "name", "kind", "label"],
+      "minzoomRules": {
+        "nationalParkBBoxOver0.001SquareDegrees": 5,
+        "nationalParkBBoxOver0.0001SquareDegrees": 7,
+        "namedNationalParkBBoxOver0.000005SquareDegrees": 9,
+        "protectedAreaBBoxOver0.01SquareDegrees": 7,
+        "protectedAreaBBoxOver0.001SquareDegrees": 9,
+        "namedProtectedAreaBBoxOver0.0001SquareDegrees": 11,
+        "smallerOrUnnamedBoundary": "drop"
+      }
+    },
     "place": {
       "keepPoiClasses": [
         "peak", "trailhead", "campsite", "lodge", "shelter", "visitor_center", "ranger_station",
@@ -134,7 +155,10 @@
         "city": 5,
         "town": 7,
         "villageOrHamlet": 9,
-        "peak": 10,
+        "peakAtLeast4000Meters": 5,
+        "peakAtLeast3000Meters": 6,
+        "peakAtLeast2400MetersOrVolcanoWithoutElevation": 8,
+        "otherPeak": 10,
         "trailheadOrCampsite": 11,
         "parkingViewpointWaterfallOrTacoBell": 12,
         "otherFacilities": 13
@@ -143,6 +167,7 @@
     "omitted": [
       "routing graph and route catalog (ultralight packKind does not support route creation/loading)",
       "elevation.sqlite sidecar (the terrain PMTiles is the single elevation artifact)",
+      "standalone Washington state-outline vector line (the Census polygon is a clip/footprint mask only; OSM protected-area boundaries are not a substitute)",
       "buildings, addresses, transit, shops other than outdoor/Taco Bell exceptions, street furniture, offices, lanes, turn restrictions, and multilingual name variants"
     ]
   },

@@ -522,11 +522,6 @@ final class MapViewport: UIView, UIGestureRecognizerDelegate, MapViewportCommand
     private func explorerHit(at point: CGPoint) -> RouteExplorerTap? {
         guard onExplorerTap != nil, let overlay = routeOverlay else { return nil }
         let model = overlay.explorerModel
-        if let pin = overlay.pins.first(where: { $0.isRouteStart }),
-           let center = screenPoint(for: pin.coordinates),
-           hypot(center.x-point.x, center.y-point.y) <= 22 {
-            return RouteExplorerTap(startCoordinate: pin.coordinates)
-        }
         let badgeHits = model.badges.compactMap { badge -> (RouteExplorerStartBadge, CGFloat)? in
             guard let center = screenPoint(for: badge.coordinate) else { return nil }
             let distance = hypot(center.x-point.x, center.y-point.y)

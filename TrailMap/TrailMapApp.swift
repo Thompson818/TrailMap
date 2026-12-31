@@ -565,6 +565,36 @@ private struct NavigationRoutePickerSheet: View {
     }
 }
 
+/// Anchored trailhead menu shared by the preview confirmation and the active
+/// route block. The exact coordinate is captured by value so the menu never
+/// depends on transient map-hit state.
+private struct TrailheadActionsMenu: View {
+    let coordinate: [Double]
+    let identifier: String
+    let copyCoordinates: ([Double]) -> Void
+    let openDirections: ([Double]) -> Void
+
+    var body: some View {
+        Menu {
+            Button { copyCoordinates(coordinate) } label: {
+                Label("Copy Coordinates", systemImage: "doc.on.doc")
+            }
+            Button { openDirections(coordinate) } label: {
+                Label("Directions in Maps", systemImage: "car.fill")
+            }
+        } label: {
+            Image(systemName: "mappin.circle")
+                .font(.system(size: 18))
+                .foregroundStyle(Palette.text)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Trailhead actions")
+        .accessibilityHint("Copies the exact trailhead coordinates or opens driving directions in Apple Maps")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 /// Bottom replacement surface for Route Explorer preview and overlap resolution.
 /// The wheel is a native snapping, non-looping picker; compact-height,
 /// VoiceOver, and large-text contexts use explicit rows instead.
@@ -577,7 +607,9 @@ private struct RouteExplorerPreviewPanel: View {
     let onCancel: () -> Void
     let onSelect: () -> Void
     var elevationRouteFor: (String) -> TrailRoute? = { _ in nil }
-    var onTrailhead: (() -> Void)? = nil
+    var trailheadCoordinate: [Double]? = nil
+    var copyTrailheadCoordinates: ([Double]) -> Void = { _ in }
+    var openTrailheadDirections: ([Double]) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var elevationExpanded = false
     @State private var scrub: Double? = nil
@@ -595,6 +627,14 @@ private struct RouteExplorerPreviewPanel: View {
     private var previewed: RouteExplorerCandidate? {
         guard let id = state.previewRouteID else { return orderedCandidates.first }
         return orderedCandidates.first(where: { $0.id == id })
+    }
+
+    /// The trailhead menu is deliberately absent while an overlap is still
+    /// being resolved; only a committed single-route preview has one exact
+    /// start coordinate to copy or navigate to.
+    private var singlePreviewExactStart: [Double]? {
+        guard case .previewing = state else { return nil }
+        return RouteExplorerCandidate.validCoordinate(trailheadCoordinate)
     }
 
     private var usesWheel: Bool {
@@ -673,17 +713,11 @@ private struct RouteExplorerPreviewPanel: View {
                         .background(.white.opacity(0.08), in: Capsule())
                 }
                 Spacer(minLength: 8)
-                if let onTrailhead {
-                    Button(action: onTrailhead) {
-                        Image(systemName: "mappin.circle")
-                            .font(.system(size: 18))
-                            .foregroundStyle(Palette.text)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Trailhead actions")
-                    .accessibilityIdentifier("routeExplorer.trailhead")
+                if let coordinate = singlePreviewExactStart {
+                    TrailheadActionsMenu(coordinate: coordinate,
+                                         identifier: "routeExplorer.trailhead",
+                                         copyCoordinates: copyTrailheadCoordinates,
+                                         openDirections: openTrailheadDirections)
                 }
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
@@ -2391,7 +2425,6 @@ struct ActiveMap: View {
     @State private var lastState: ViewportState?
     @State private var lastSave = Date.distantPast
     @State private var notice: String?
-    @State private var trailheadActionCoordinate: [Double]?
     @State private var leavePrompt: LeavePrompt?
     @State private var savedSnapshot: TrailRoute?
     @State private var hasPersistedRoute = false
@@ -2837,7 +2870,7 @@ struct ActiveMap: View {
 
     private var singlePreviewTrailhead: [Double]? {
         guard case .previewing = routeExplorerEffectiveState else { return nil }
-        return explorerPreviewStartPin?.coordinates
+        return RouteExplorerCandidate.validCoordinate(explorerPreviewStartPin?.coordinates)
     }
 
     private var navigationPinOverlay: [CanvasMapPin] {
@@ -2912,11 +2945,9 @@ struct ActiveMap: View {
     }
 
     private func handleExplorerTap(_ tap: RouteExplorerTap) {
-        if let coordinate = tap.startCoordinate {
-            let start = activeNavigationRoute.flatMap { exactRouteStartCoordinate(for: $0) } ?? singlePreviewTrailhead
-            if coordinate == start { trailheadActionCoordinate = coordinate }
-            return
-        }
+        // Route-start pins are visual markers only. Even if a renderer still
+        // annotates a tap with a start coordinate, that metadata must not
+        // divert the tap away from normal route/badge resolution.
         guard routeExplorerEffectiveState != .off else { return }
         let routeIDs = RouteExplorerEngine.resolvedRouteIDs(for: tap, candidates: explorerCandidates)
         guard !routeIDs.isEmpty else {
@@ -3078,7 +3109,7 @@ struct ActiveMap: View {
     }
 
     var body: some View {
-        presentedMapSurface
+        lifecycleMapSurface
         .sheet(isPresented: $showPinEditor) { pinEditorSheet }
         .sheet(isPresented: $showTahoePlaces) {
             TahoePlacePicker(places: RegionResources.places(for: map.regionID),
@@ -3102,19 +3133,6 @@ struct ActiveMap: View {
             Button("Cancel", role: .cancel) { renamingDraft = false }
         }
         .sheet(isPresented: $showPointEditor) { pointEditorSheet }
-    }
-
-    private var presentedMapSurface: some View {
-        lifecycleMapSurface
-        .confirmationDialog("Trailhead",
-                            isPresented: Binding(get: { trailheadActionCoordinate != nil },
-                                                 set: { if !$0 { trailheadActionCoordinate = nil } }),
-                            titleVisibility: .visible,
-                            presenting: trailheadActionCoordinate) { coordinate in
-            Button("Copy Coordinates") { copyCoordinate(coordinate) }
-            Button("Directions in Maps") { openTrailheadDirections(coordinate) }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     private var lifecycleMapSurface: some View {
@@ -4062,9 +4080,9 @@ struct ActiveMap: View {
                                               onCancel: cancelExplorerPreview,
                                               onSelect: commitExplorerPreview,
                                               elevationRouteFor: explorerElevationRoute,
-                                              onTrailhead: singlePreviewTrailhead.map { coordinate in
-                                                  { trailheadActionCoordinate = coordinate }
-                                              })
+                                              trailheadCoordinate: singlePreviewTrailhead,
+                                              copyTrailheadCoordinates: copyCoordinate,
+                                              openTrailheadDirections: openTrailheadDirections)
                 } else {
                     navigationRoutePicker
                 }
@@ -4084,6 +4102,13 @@ struct ActiveMap: View {
             VStack(spacing: routeBlockExpanded ? 8 : 6) {
                 HStack(spacing: 6) {
                     navigationRoutePicker
+                    if let route = activeNavigationRoute,
+                       let coordinate = exactRouteStartCoordinate(for: route) {
+                        TrailheadActionsMenu(coordinate: coordinate,
+                                             identifier: "navigate.trailhead",
+                                             copyCoordinates: copyCoordinate,
+                                             openDirections: openTrailheadDirections)
+                    }
                     navigationRouteClearButton
                     Spacer(minLength: 0)
                     elevationDisclosureRow(expanded: routeBlockExpanded,

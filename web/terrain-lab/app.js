@@ -618,8 +618,15 @@ function registerWashingtonComparison({bounds, footprint, camera, variants}) {
     };
   }
 }
-const HYDRO_BASE_SUFFIXES=['water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
-const HYDRO_LABEL_SUFFIXES=['service-labels-overnight','service-labels-facilities','place-labels','water-area-labels','water-line-labels','transportation-labels-trails-major','transportation-labels-trails','transportation-labels-trails-ref','transportation-labels-refs','transportation-labels-roads-major','transportation-labels-roads-minor'];
+const HYDRO_BASE_SUFFIXES=['orientation-ocean-fill','water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
+const HYDRO_LABEL_SUFFIXES=['orientation-marine-labels-ocean','orientation-marine-labels-sea','orientation-marine-labels-detail','service-labels-overnight','service-labels-facilities','place-labels','water-area-labels','water-line-labels','transportation-labels-trails-major','transportation-labels-trails','transportation-labels-trails-ref','transportation-labels-refs','transportation-labels-roads-major','transportation-labels-roads-minor'];
+const OSM_WATER_FILL_FILTER=['all',['==',['geometry-type'],'Polygon'],['any',
+  ['==',['get','natural'],'water'],
+  ['in',['get','natural'],['literal',['bay','strait']]],
+  ['in',['get','water'],['literal',['sea','ocean','sound']]]
+]];
+const WASHINGTON_ORIENTATION_OVERLAY_URL='data/washington-orientation-overlay.geojson';
+function usesWashingtonOrientationOverlay(id,files){return Boolean(files.footprint)&&id.startsWith('washington-ultralight')}
 const HYDRO_TRAIL_SUFFIXES=['roads','roads-minor','trail-casing','track-casing','trails','tracks','places'];
 const HYDRO_CONTOUR_SUFFIXES=['contours-minor','contours-index','contour-labels'];
 function hydroLayers(id,suffixes){return suffixes.map(suffix=>`${id}-${suffix}`)}
@@ -634,7 +641,7 @@ function ensureTahoeVector(){
   map.addSource('tahoe-contours',{type:'vector',url:regionalArtifactURL('contours.pmtiles'),attribution:'Elevation © USGS 3DEP'});
   map.addLayer({id:'tahoe-landcover-fill',type:'fill',source:'tahoe-base','source-layer':'landcover',paint:{'fill-color':'#3a4a3a','fill-opacity':.16}});
   map.addLayer({id:'tahoe-hillshade',type:'hillshade',source:'tahoe-terrain',paint:{'hillshade-exaggeration':.45,'hillshade-shadow-color':'#1c2126','hillshade-highlight-color':'#f4efe4','hillshade-accent-color':'#8b8378'}});
-  map.addLayer({id:'tahoe-water-fill',type:'fill',source:'tahoe-base','source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.45,9,.65]}});
+  map.addLayer({id:'tahoe-water-fill',type:'fill',source:'tahoe-base','source-layer':'water',filter:OSM_WATER_FILL_FILTER,paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.45,9,.65]}});
   map.addLayer({id:'tahoe-boundary-fill',type:'fill',source:'tahoe-base','source-layer':'boundary',paint:{'fill-color':['match',['get','agency'],'National Park','#c47769','National Forest','#698c76','State Park','#d39b58','BLM','#9c83ba','#9a9b96'],'fill-opacity':.10}});
   map.addLayer({id:'tahoe-boundary-line',type:'line',source:'tahoe-base','source-layer':'boundary',paint:{'line-color':['match',['get','agency'],'National Park','#c47769','National Forest','#698c76','State Park','#d39b58','BLM','#9c83ba','#9a9b96'],'line-width':1.5,'line-dasharray':[3,2],'line-opacity':.9}});
   map.addLayer({id:'tahoe-water-line-river',type:'line',source:'tahoe-base','source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
@@ -683,7 +690,7 @@ function ensureHydroVector(id){
     map.addSource(`${id}-terrain-mask`,{type:'geojson',data:files.footprint ? inversePackFootprint(files.footprint) : inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS[id]])});
     map.addLayer({id:`${id}-terrain-mask`,type:'fill',source:`${id}-terrain-mask`,paint:{'fill-color':'#20242a','fill-antialias':false}});
   }
-  map.addLayer({id:`${id}-water-fill`,type:'fill',source:`${id}-base`,'source-layer':'water',filter:['==',['get','natural'],'water'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
+  map.addLayer({id:`${id}-water-fill`,type:'fill',source:`${id}-base`,'source-layer':'water',filter:OSM_WATER_FILL_FILTER,paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
   map.addLayer({id:`${id}-water-line-river`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
   map.addLayer({id:`${id}-water-line-stream`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:11,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],11,.6,13,1.1,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],11,0,12.5,.6]}});
   map.addLayer({id:`${id}-water-line-intermittent`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['any',['==',['get','intermittent'],'yes'],['==',['get','waterway'],'canal']],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#55788f','line-width':['interpolate',['linear'],['zoom'],12.5,.6,15,1.4],'line-dasharray':[3,2],'line-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.45]}});

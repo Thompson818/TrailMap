@@ -117,7 +117,7 @@ compareStyles['ultralight-no-terrain'] = {
   minor: '#7c776d', track: '#756552', trail: '#9e4127',
   ink: '#273027', hydroInk: '#25586a', campInk: '#315a3a', trailInk: '#74301f',
   halo: '#f7f0df', relief: 0, noTerrain: true,
-  boundary: '#687765', peakLabelZoom: 9.75,
+  boundary: '#687765', interstateRoad: '#315f78', peakLabelZoom: 9.75,
   labelZoomShift: {
     ...compareStyles['field-atlas-pro'].labelZoomShift,
     'transportation-labels-roads-major': 0.75,
@@ -489,14 +489,27 @@ function setLayerMinZoom(map, id, minzoom) {
   map.setLayerZoomRange(id, minzoom, maxzoom);
 }
 
+function isInterstateFeature() {
+  return ['==', ['get', 'interstate'], '1'];
+}
+
+function interstateWidth(width, emphasizedWidth) {
+  return ['case', isInterstateFeature(), emphasizedWidth, width];
+}
+
 function majorRoadWidth(stops) {
   const expression = ['interpolate', ['linear'], ['zoom']];
   for (const [zoom, motorway, trunk, primary, fallback] of stops) {
+    // Interstate emphasis matters most in the statewide handoff and tapers as
+    // ordinary road geometry becomes large enough to carry itself. Older tiles
+    // without the optional interstate property evaluate through the base arm.
+    const scale = zoom <= 5 ? 1.35 : zoom <= 8 ? 1.25 : zoom <= 12 ? 1.15 : 1.08;
+    const emphasize = width => Math.round(width * scale * 100) / 100;
     expression.push(zoom, ['match', ['get', 'highway'],
-      'motorway', motorway,
-      'trunk', trunk,
-      'primary', primary,
-      fallback]);
+      'motorway', interstateWidth(motorway, emphasize(motorway)),
+      'trunk', interstateWidth(trunk, emphasize(trunk)),
+      'primary', interstateWidth(primary, emphasize(primary)),
+      interstateWidth(fallback, emphasize(fallback))]);
   }
   return expression;
 }
@@ -530,7 +543,7 @@ function orientationMajorRoadSpecs(region, sourceId, p) {
       filter: roadFilter,
       layout: {'line-cap': 'round', 'line-join': 'round'},
       paint: {
-        'line-color': p.majorRoad,
+        'line-color': ['case', isInterstateFeature(), p.interstateRoad ?? p.majorRoad, p.majorRoad],
         'line-width': majorRoadWidth([
           [5, 1.15, 0.95, 0.60, 0.55],
           [8, 1.65, 1.35, 0.90, 0.80],
@@ -556,11 +569,11 @@ function orientationMajorRoadSpecs(region, sourceId, p) {
         'text-keep-upright': true,
         'text-max-angle': 28,
         'text-padding': 3,
-        'symbol-sort-key': 7,
+        'symbol-sort-key': ['case', isInterstateFeature(), 3, 7],
         'text-optional': true
       },
       paint: {
-        'text-color': p.majorRoad,
+        'text-color': ['case', isInterstateFeature(), p.interstateRoad ?? p.majorRoad, p.majorRoad],
         'text-halo-color': p.halo,
         'text-halo-width': 1.35,
         'text-halo-blur': 0.15,
@@ -570,24 +583,71 @@ function orientationMajorRoadSpecs(region, sourceId, p) {
   ];
 }
 
+function boundaryKind() {
+  return ['coalesce', ['get', 'kind'], ['get', 'boundary'], ''];
+}
+
+function isNationalParkBoundary() {
+  // OSM sometimes tags the same IUCN category-II park as either
+  // boundary=national_park or boundary=protected_area + protect_class=2.
+  return ['any',
+    ['==', boundaryKind(), 'national_park'],
+    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
+  ];
+}
+
+function isLegacyProtectedAgency() {
+  return ['in', ['coalesce', ['get', 'agency'], ''],
+    ['literal', ['National Park', 'National Forest', 'State Park', 'BLM']]];
+}
+
 function boundaryLineColor(fallback) {
-  return ['match', ['get', 'agency'],
-    'National Park', '#c47769',
-    'National Forest', '#698c76',
-    'State Park', '#d39b58',
-    'BLM', '#9c83ba',
-    fallback];
+  // Prefer the OSM protected-area schema emitted by the ultralight pipeline.
+  // The agency match remains only for older standard-pack PAD-US/USFS/NPS
+  // boundary layers; neither arm is a state-outline schema.
+  return ['case',
+    isNationalParkBoundary(), '#c47769',
+    ['==', boundaryKind(), 'protected_area'], '#698c76',
+    ['match', ['coalesce', ['get', 'agency'], ''],
+      'National Park', '#c47769',
+      'National Forest', '#698c76',
+      'State Park', '#d39b58',
+      'BLM', '#9c83ba',
+      fallback]
+  ];
+}
+
+function boundaryLineWidth() {
+  const width = (nationalPark, protectedArea) => [
+    'case', isNationalParkBoundary(), nationalPark, protectedArea
+  ];
+  return zoomInterpolation([
+    4.5, width(0.85, 0.45),
+    7, width(1.40, 0.80),
+    10, width(2.00, 1.20),
+    13, width(2.60, 1.65)
+  ]);
 }
 
 function orientationBoundarySpec(region, sourceId, p) {
   return {
     id: `${region}-orientation-boundaries`,
     type: 'line', source: sourceId, 'source-layer': 'boundary', minzoom: 4.5,
+    // The supplemental Washington layer is only for OSM protected-land
+    // polygons (plus legacy agency-protected layers elsewhere). In particular,
+    // an administrative/state polygon must never be promoted into this visual
+    // role merely because a source layer named "boundary" exists.
+    filter: ['any',
+      isNationalParkBoundary(),
+      ['==', boundaryKind(), 'protected_area'],
+      isLegacyProtectedAgency()
+    ],
     layout: {'line-join': 'round'},
     paint: {
       'line-color': boundaryLineColor(p.boundary),
-      'line-width': zoomInterpolation([4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]),
-      'line-opacity': zoomInterpolation([4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]),
+      'line-width': boundaryLineWidth(),
+      'line-opacity': zoomInterpolation([4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]),
       'line-dasharray': [3, 2]
     }
   };
@@ -603,6 +663,43 @@ function vectorLayerAvailable(map, sourceId, sourceLayer, defaultWhenUnknown = t
   // sensitive: when metadata is unknown, do not add a speculative boundary layer.
   if (!Array.isArray(source.vectorLayerIds)) return defaultWhenUnknown;
   return source.vectorLayerIds.includes(sourceLayer);
+}
+
+function vectorLayerMetadataKnown(map, sourceId) {
+  if (typeof map.getSource !== 'function') return false;
+  return Array.isArray(map.getSource(sourceId)?.vectorLayerIds);
+}
+
+const pendingBoundaryMetadataRetries = new WeakMap();
+
+// PMTiles TileJSON arrives asynchronously after addSource. The first theme pass
+// therefore cannot know whether an optional boundary layer exists. Keep exactly
+// one lightweight metadata waiter per map/source and decide again when the
+// source reports metadata instead of either guessing or permanently missing it.
+function retryBoundaryWhenMetadataLoads(map, region, sourceId, p) {
+  if (typeof map.on !== 'function' || typeof map.off !== 'function') return;
+  let pending = pendingBoundaryMetadataRetries.get(map);
+  if (!pending) {
+    pending = new Map();
+    pendingBoundaryMetadataRetries.set(map, pending);
+  }
+  const key = `${region}:${sourceId}`;
+  if (pending.has(key)) return;
+  const events = ['sourcedata', 'data'];
+  const retry = event => {
+    if (!pending.has(key)) return;
+    if (event?.sourceId !== undefined && event.sourceId !== sourceId) return;
+    if (!vectorLayerMetadataKnown(map, sourceId)) return;
+    for (const type of events) map.off(type, retry);
+    pending.delete(key);
+    // A same-region style swap reloads all prefixed layers. If that happened
+    // before metadata arrived, this stale ultralight waiter must not recreate
+    // supplemental orientation layers under another theme.
+    if (!map.getLayer(`${region}-orientation-major-roads`)) return;
+    applyUltralightBoundaries(map, region, p);
+  };
+  pending.set(key, retry);
+  for (const type of events) map.on(type, retry);
 }
 
 function vegetationSpec(region, sourceId, p) {
@@ -710,6 +807,55 @@ function applyUltralightWaterVegetation(map, region, p) {
   }
 }
 
+function applyWashingtonOrientationLabels(map, region, p) {
+  // The staged water polygons already have an area-based tile minzoom. Older
+  // exports may also carry label_rank; use it before falling back to the
+  // source's water classes, and never introduce a name or anchor of our own.
+  const water = `${region}-water-area-labels`;
+  if (map.getLayer(water)) {
+    const rank = ['to-number', ['get', 'label_rank'], 999999];
+    const majorClass = ['any',
+      ['==', ['get', 'natural'], 'strait'],
+      ['in', ['get', 'water'], ['literal', ['sea', 'ocean', 'strait', 'sound', 'river', 'lake']]]
+    ];
+    const hasRank = ['has', 'label_rank'];
+    const major = ['case', hasRank, ['<', rank, 1000], majorClass];
+    const tier = (prominent, regular) => ['case', major, prominent, regular];
+    map.setLayoutProperty(water, 'symbol-sort-key', ['case', hasRank, rank, ['case', majorClass, 100000, 999999]]);
+    map.setLayoutProperty(water, 'text-size',
+      zoomInterpolation([5, tier(12, 10), 9, tier(13.5, 12), 14, tier(15.5, 15.2)]));
+    map.setPaintProperty(water, 'text-color', tier('#174457', p.hydroInk));
+    map.setPaintProperty(water, 'text-halo-width', tier(1.75, 1.25));
+    map.setPaintProperty(water, 'text-opacity', zoomInterpolation([
+      5, tier(0.66, 0), 5.4, tier(0.85, 0.16), 6, tier(0.92, 0.5), 9, tier(1, 0.9), 12, 1
+    ]));
+    moveLayerBefore(map, water, coverageBeforeId(map));
+  }
+
+  const places = serializedLayer(map, `${region}-place-labels`);
+  if (!places?.filter || typeof map.setFilter !== 'function') return;
+  const cities = `${region}-place-labels-cities`;
+  const city = ['all', ['==', ['get', 'kind'], 'place'], ['==', ['get', 'place'], 'city']];
+  // Split cities out once; keep the authored settlement/landform layer's
+  // existing zoom and opacity for towns, villages, hamlets, and other names.
+  if (!map.getLayer(cities)) map.setFilter(places.id, ['all', places.filter, ['!', city]]);
+  upsertLayer(map, {
+    id: cities, type: 'symbol', source: places.source, 'source-layer': places['source-layer'], minzoom: 5,
+    filter: ['all', ['has', 'name'], city],
+    layout: {
+      ...places.layout,
+      'text-font': ['Open Sans SemiBold'],
+      'text-size': zoomInterpolation([5, 12, 8, 13.2, 12, 14, 15, 15]),
+      'text-padding': 4,
+      'symbol-sort-key': ['to-number', ['get', 'label_rank'], 999999]
+    },
+    paint: {
+      'text-color': '#222c25', 'text-halo-color': p.halo, 'text-halo-width': 1.7, 'text-halo-blur': 0.15,
+      'text-opacity': zoomInterpolation([5, 0.8, 5.4, 0.98, 8, 1])
+    }
+  }, coverageBeforeId(map));
+}
+
 function applyUltralightNetwork(map, region, p) {
   const roads = `${region}-roads`;
   if (map.getLayer(roads)) {
@@ -770,8 +916,8 @@ function applyUltralightBoundaries(map, region, p) {
     map.setPaintProperty(fill, 'fill-opacity', zoomInterpolation([5, 0.04, 8, 0.07, 12, 0.1]));
     moveLayerBefore(map, fill, `${region}-water-fill`);
   }
-  const width = zoomInterpolation([4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]);
-  const opacity = zoomInterpolation([4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+  const width = boundaryLineWidth();
+  const opacity = zoomInterpolation([4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]);
   if (map.getLayer(line)) {
     map.setPaintProperty(line, 'line-color', boundaryLineColor(p.boundary));
     map.setPaintProperty(line, 'line-width', width);
@@ -781,6 +927,10 @@ function applyUltralightBoundaries(map, region, p) {
     return;
   }
   const sourceId = `${region}-base`;
+  if (!vectorLayerMetadataKnown(map, sourceId)) {
+    retryBoundaryWhenMetadataLoads(map, region, sourceId, p);
+    return;
+  }
   if (!vectorLayerAvailable(map, sourceId, 'boundary', false)) return;
   upsertLayer(map, orientationBoundarySpec(region, sourceId, p), `${region}-roads`);
 }
@@ -805,6 +955,7 @@ function applyUltralightNoTerrain(map, region, p) {
   applyUltralightWaterVegetation(map, region, p);
   applyUltralightNetwork(map, region, p);
   applyUltralightBoundaries(map, region, p);
+  if (region === 'washington-ultralight-no-terrain') applyWashingtonOrientationLabels(map, region, p);
 }
 
 function applyCompareStyle(map, region, theme) {
