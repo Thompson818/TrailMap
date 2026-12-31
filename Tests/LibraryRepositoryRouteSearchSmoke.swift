@@ -34,6 +34,8 @@ struct LibraryRepositoryRouteSearchSmoke {
         try checkInstalledAuthoritativeUpdateRow()
         try checkUpdateAddedRouteIsNotSelectable()
         try checkMirrorsDeterministicOrderingAndCustomSeparation()
+        try checkInstalledPackIdentityDerivation()
+        try checkAmbiguousUpdateRevisionsDoNotAuthorize()
         try checkNoIndexGracefulBehavior()
         try checkUnverifiedAndTransferActionsAreDisabled()
         try checkRemovedInferenceOnlyWhenIndexed()
@@ -343,6 +345,99 @@ struct LibraryRepositoryRouteSearchSmoke {
                     "same-name custom/remote rows did not retain distinct selectability")
         try require(sameName.rows[0].selectableRouteID == "custom-lake",
                     "local rows did not deterministically sort before remote-only rows")
+    }
+
+    private static func checkInstalledPackIdentityDerivation() throws {
+        let official = try repository("Official", "https://official.example/catalog.json", official: true)
+        let community = try repository("Community", "https://community.example/catalog.json")
+        let pack = onlinePack(regionID: "alpha", revision: "alpha-map-1", name: "Alpha Pack")
+        let indexedPack = indexPack(regionID: "alpha", revision: "alpha-map-1", name: "Alpha Pack",
+                                    routes: [route("lake-loop", name: "Lake Loop")])
+        let officialSnapshot = try validatedSnapshot(repositoryID: official.id, order: 0,
+                                                     packs: [indexedPack], catalogPacks: [pack])
+        let communitySnapshot = try validatedSnapshot(repositoryID: community.id, order: 1,
+                                                      packs: [indexedPack], catalogPacks: [pack])
+        let inputs = [
+            readyInput(repository: official, order: 0, snapshot: officialSnapshot, catalogPacks: [pack]),
+            readyInput(repository: community, order: 1, snapshot: communitySnapshot, catalogPacks: [pack]),
+        ]
+        var states: [String: OnlinePackInstallState] = [:]
+        states[stateKey(official, pack)] = .installed
+        states[stateKey(community, pack)] = .installed
+
+        func presentation(installedPacks: [LibraryRepositoryRouteInstalledPackInput]) -> LibraryRepositoryRouteSearchPresentation {
+            LibraryRepositoryRouteSearchMerger.make(query: "lake",
+                                                    customRoutes: [],
+                                                    installedRoutes: [],
+                                                    installedPacks: installedPacks,
+                                                    repositories: inputs,
+                                                    installState: resolver(states))
+        }
+
+        let sourcePinned = presentation(installedPacks: [
+            LibraryRepositoryRouteInstalledPackInput(regionID: "alpha",
+                                                     revision: "alpha-map-1",
+                                                     catalogSourceID: community.id),
+        ])
+        try require(sourcePinned.rows.count == 1,
+                    "exact mirrored installed-pack fixture did not produce one row")
+        try require(sourcePinned.rows[0].repositoryID == community.id,
+                    "a recorded installed catalog source did not win exact mirror preference")
+        try require(sourcePinned.rows[0].remoteCandidates.count == 2,
+                    "source-pinned mirror preference discarded the alternate exact repository candidate")
+
+        let wrongRevision = presentation(installedPacks: [
+            LibraryRepositoryRouteInstalledPackInput(regionID: "alpha",
+                                                     revision: "alpha-map-0",
+                                                     catalogSourceID: community.id),
+        ])
+        try require(wrongRevision.rows.count == 1 && wrongRevision.rows[0].repositoryID == official.id,
+                    "an opaque nonmatching installed revision was treated as exact installed-pack identity")
+    }
+
+    private static func checkAmbiguousUpdateRevisionsDoNotAuthorize() throws {
+        let official = try repository("Official", "https://official.example/catalog.json", official: true)
+        let community = try repository("Community", "https://community.example/catalog.json")
+        let officialPack = onlinePack(regionID: "alpha", revision: "alpha-map-2", name: "Alpha Pack",
+                                      replaces: ["alpha-map-1"])
+        let communityPack = onlinePack(regionID: "alpha", revision: "alpha-map-3", name: "Alpha Pack",
+                                       replaces: ["alpha-map-1"])
+        let officialIndex = indexPack(regionID: "alpha", revision: "alpha-map-2", name: "Alpha Pack",
+                                      routes: [route("lake-loop", name: "Lake Loop Renamed")])
+        let communityIndex = indexPack(regionID: "alpha", revision: "alpha-map-3", name: "Alpha Pack",
+                                       routes: [route("lake-loop", name: "Lake Loop Renamed")])
+        let officialSnapshot = try validatedSnapshot(repositoryID: official.id, order: 0,
+                                                     packs: [officialIndex], catalogPacks: [officialPack],
+                                                     indexRevision: "official-update")
+        let communitySnapshot = try validatedSnapshot(repositoryID: community.id, order: 1,
+                                                      packs: [communityIndex], catalogPacks: [communityPack],
+                                                      indexRevision: "community-update")
+        let inputs = [
+            readyInput(repository: official, order: 0, snapshot: officialSnapshot, catalogPacks: [officialPack]),
+            readyInput(repository: community, order: 1, snapshot: communitySnapshot, catalogPacks: [communityPack]),
+        ]
+        var states: [String: OnlinePackInstallState] = [:]
+        states[stateKey(official, officialPack)] = .update
+        states[stateKey(community, communityPack)] = .update
+        let installed = installedRoute(packRevision: "alpha-map-1")
+        let presentation = LibraryRepositoryRouteSearchMerger.make(
+            query: "lake",
+            customRoutes: [],
+            installedRoutes: [installed],
+            installedPacks: [LibraryRepositoryRouteInstalledPackInput(regionID: "alpha", revision: "alpha-map-1")],
+            repositories: inputs,
+            installState: resolver(states)
+        )
+
+        try require(presentation.rows.count == 1,
+                    "ambiguous update fixture did not collapse into the single authoritative installed row")
+        let row = presentation.rows[0]
+        try require(row.selectableRouteID == installed.typedID,
+                    "ambiguous update metadata made the installed row unselectable")
+        try require(row.installIntent == nil && row.actionState == .unavailable(.ambiguousUpdateRevisions),
+                    "two different opaque replacement revisions produced an arbitrary update intent")
+        try require(Set(row.remoteCandidates.map { $0.reference.packRevision }) == ["alpha-map-2", "alpha-map-3"],
+                    "ambiguous update row did not preserve both exact replacement revisions")
     }
 
     private static func checkNoIndexGracefulBehavior() throws {

@@ -437,24 +437,17 @@ enum LibraryRepositoryRouteSearchMerger {
         repositories: [LibraryRepositoryRouteRepositoryInput]
     ) -> Set<RepositoryRouteSearchPackIdentity> {
         // A recorded catalog source binds the installed bytes to exactly that
-        // repository. Source-less bundled/legacy bytes may satisfy any exact
-        // mirror of the same region/revision because no repository provenance
-        // exists, but a known source is never widened to another repository.
-        // In every case the opaque revision must still match exactly.
+        // repository. Source-less bundled, legacy, or manually imported bytes
+        // have no repository identity to widen; they never make an arbitrary
+        // mirror the "installed source". In every case the opaque revision must
+        // still match exactly.
         var identities = Set<RepositoryRouteSearchPackIdentity>()
         for pack in installedPacks {
-            if let catalogSourceID = pack.catalogSourceID {
-                guard repositories.contains(where: { $0.repository.id == catalogSourceID }) else { continue }
-                identities.insert(RepositoryRouteSearchPackIdentity(repositoryID: catalogSourceID,
-                                                                    regionID: pack.regionID,
-                                                                    packRevision: pack.revision))
-            } else {
-                for repositoryInput in repositories {
-                    identities.insert(RepositoryRouteSearchPackIdentity(repositoryID: repositoryInput.repository.id,
-                                                                        regionID: pack.regionID,
-                                                                        packRevision: pack.revision))
-                }
-            }
+            guard let catalogSourceID = pack.catalogSourceID,
+                  repositories.contains(where: { $0.repository.id == catalogSourceID }) else { continue }
+            identities.insert(RepositoryRouteSearchPackIdentity(repositoryID: catalogSourceID,
+                                                                regionID: pack.regionID,
+                                                                packRevision: pack.revision))
         }
         return identities
     }
@@ -821,6 +814,156 @@ private extension LibraryRepositoryRouteTransferStatus {
 }
 
 #if !TRAILMAP_PORTABLE_CORE
+/// Non-UI integration controller for the unified route-search model.
+///
+/// The controller has one network seam: `refreshCatalogs(repositories:)`, which
+/// fetches each repository's raw catalog once, decodes those exact bytes for
+/// pack identity, and passes the same bytes to `RepositoryRouteSearchStore`.
+/// Query construction is pure in-memory merging. No initializer, row accessor,
+/// or install-intent type performs network IO, and this type has no pack
+/// download implementation.
+@MainActor
+final class LibraryRepositoryRouteSearchController: ObservableObject {
+    typealias CatalogDataFetch = @Sendable (URL) async throws -> Data
+
+    private struct CatalogCompletion {
+        let repository: MapRepository
+        let order: Int
+        let result: MapRepositoryCatalogAggregator.CatalogResult
+        let catalogData: Data?
+    }
+
+    /// Sparse per-repository results in the same style as the existing Offline
+    /// Maps catalog loader. A missing key means loading/not refreshed; a failure
+    /// never displaces another repository's successful rows.
+    @Published private(set) var catalogResults: [String: MapRepositoryCatalogAggregator.CatalogResult] = [:]
+    /// Bumped when catalog or route-index state changes. SwiftUI wiring can use
+    /// this token to recompute `presentation` without making this model aware
+    /// of any view type.
+    @Published private(set) var refreshRevision = UUID()
+
+    let routeSearchStore: RepositoryRouteSearchStore
+    private let fetchCatalogData: CatalogDataFetch
+    private var verifiedCatalogDataByRepositoryID: [String: Data] = [:]
+    private var refreshGeneration = 0
+
+    /// Production construction is network-inert: it only prepares the ephemeral
+    /// transport object and disposable cache path. Tests must inject both the
+    /// store and fetch closure rather than touching production endpoints.
+    convenience init() {
+        self.init(routeSearchStore: RepositoryRouteSearchStore(
+            cache: .applicationSupportCache(),
+            transport: RepositoryRouteSearchURLSessionTransport()
+        ))
+    }
+
+    init(routeSearchStore: RepositoryRouteSearchStore,
+         fetchCatalogData: @escaping CatalogDataFetch = { url in
+             try await OnlineRegionPackCatalogClient.fetchCatalogData(from: url)
+         }) {
+        self.routeSearchStore = routeSearchStore
+        self.fetchCatalogData = fetchCatalogData
+    }
+
+    /// Refresh all configured repository catalogs independently. The exact raw
+    /// bytes are retained only for successfully decoded catalogs; they are the
+    /// sole catalog publication allowed to back install/update intent metadata.
+    /// Catalog rows remain available even when that repository has no index or
+    /// its index artifact fails, because artifact validation is isolated inside
+    /// `RepositoryRouteSearchStore`.
+    func refreshCatalogs(repositories: [MapRepository]) async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let requestedIDs = Set(repositories.map(\.id))
+        for repositoryID in Array(catalogResults.keys) where !requestedIDs.contains(repositoryID) {
+            catalogResults.removeValue(forKey: repositoryID)
+        }
+        for repositoryID in Array(verifiedCatalogDataByRepositoryID.keys) where !requestedIDs.contains(repositoryID) {
+            verifiedCatalogDataByRepositoryID.removeValue(forKey: repositoryID)
+        }
+        for repository in repositories {
+            // Starting a revalidation immediately withdraws install authority
+            // from the previous catalog bytes. Stale route metadata may remain
+            // visible read-only, but cannot produce an enabled action.
+            catalogResults.removeValue(forKey: repository.id)
+            verifiedCatalogDataByRepositoryID.removeValue(forKey: repository.id)
+        }
+        refreshRevision = UUID()
+
+        let fetch = fetchCatalogData
+        await withTaskGroup(of: CatalogCompletion.self) { group in
+            for (order, repository) in repositories.enumerated() {
+                group.addTask {
+                    do {
+                        let data = try await fetch(repository.catalogURL)
+                        do {
+                            let catalog = try OnlineRegionPackCatalog.decode(data)
+                            return CatalogCompletion(repository: repository,
+                                                     order: order,
+                                                     result: .success(catalog),
+                                                     catalogData: data)
+                        } catch {
+                            return CatalogCompletion(repository: repository,
+                                                     order: order,
+                                                     result: .failure(error),
+                                                     catalogData: nil)
+                        }
+                    } catch {
+                        return CatalogCompletion(repository: repository,
+                                                 order: order,
+                                                 result: .failure(error),
+                                                 catalogData: nil)
+                    }
+                }
+            }
+
+            for await completion in group {
+                guard generation == self.refreshGeneration, !Task.isCancelled else { continue }
+                catalogResults[completion.repository.id] = completion.result
+                if let catalogData = completion.catalogData {
+                    verifiedCatalogDataByRepositoryID[completion.repository.id] = catalogData
+                    await routeSearchStore.refresh(repositoryID: completion.repository.id,
+                                                   repositoryOrder: completion.order,
+                                                   catalogData: catalogData)
+                }
+                refreshRevision = UUID()
+            }
+        }
+    }
+
+    /// Build the current unified route-search presentation entirely in memory.
+    /// This method is safe on every keystroke: it performs no file enumeration,
+    /// catalog fetch, index fetch, or pack download. `OfflinePackStore` remains
+    /// the sole owner of install state and transfer state through the two small
+    /// closures passed to the merger.
+    func presentation(query: String,
+                      repositories: [MapRepository],
+                      library: MapLibrary,
+                      packStore: OfflinePackStore,
+                      options: LibraryRepositoryRouteSearchOptions = LibraryRepositoryRouteSearchOptions()) -> LibraryRepositoryRouteSearchPresentation {
+        let inputs = LibraryRepositoryRouteSearchMerger.repositoryInputs(
+            repositories: repositories,
+            catalogResults: catalogResults,
+            catalogDataByRepositoryID: verifiedCatalogDataByRepositoryID,
+            routeSearchStore: routeSearchStore
+        )
+        return LibraryRepositoryRouteSearchMerger.make(
+            query: query,
+            customRoutes: library.libraryRepositoryRouteSearchCustomInputs(),
+            installedRoutes: library.libraryRepositoryRouteSearchInstalledInputs(),
+            installedPacks: packStore.libraryRepositoryRouteSearchInstalledPackInputs(),
+            repositories: inputs,
+            options: options,
+            installState: { pack, repository in
+                packStore.catalogState(for: pack, from: repository)
+            },
+            transferStatus: { pack, _ in
+                packStore.libraryRepositoryRouteTransferStatus(for: pack)
+            }
+        )
+    }
+}
+
 /// Production execution seam. Intentionally no second download implementation
 /// exists: the store recomputes catalog state, source pinning, duplicate
 /// transfer protection, free-space checks, and archive integrity before any
@@ -844,7 +987,7 @@ extension MapLibrary {
                                               normalizedName: RepositoryRouteSearchMerge.normalizedSearchText(route.name),
                                               distanceMeters: route.summaryDistanceMeters,
                                               gainMeters: route.summaryGainMeters,
-                                              ownerMapID: ownerMap(for: route)?.id.uuidString)
+                                              ownerMapID: linkedMap(for: route)?.id.uuidString)
         }
     }
 
@@ -907,29 +1050,41 @@ extension OfflinePackStore {
 }
 
 extension LibraryRepositoryRouteSearchMerger {
-    /// Assemble exact per-repository inputs from the already decoded online
-    /// catalog results plus the validated route-index store. A missing/failed
-    /// catalog result is deliberately unverified and contributes no install
-    /// authority; a ready artifact without exact catalog rows can remain visible
-    /// as metadata but cannot produce an intent.
+    /// Assemble exact per-repository inputs from decoded online catalog results,
+    /// the same raw catalog bytes that produced them, and the validated
+    /// route-index store. The raw-byte digest check is deliberate: an artifact
+    /// validated against one catalog publication must never be mixed with pack
+    /// rows from a different catalog response. A missing/failed catalog result
+    /// leaves a prior snapshot visible only as unverified read-only metadata.
     @MainActor
     static func repositoryInputs(
         repositories: [MapRepository],
         catalogResults: [String: MapRepositoryCatalogAggregator.CatalogResult],
+        catalogDataByRepositoryID: [String: Data],
         routeSearchStore: RepositoryRouteSearchStore
     ) -> [LibraryRepositoryRouteRepositoryInput] {
         repositories.enumerated().map { order, repository in
             var packs: [OnlineRegionPack] = []
             var verified = false
+            var snapshot = routeSearchStore.snapshots[repository.id]
             if let result = catalogResults[repository.id], case .success(let catalog) = result {
                 packs = catalog.packs
-                verified = true
+                if let catalogData = catalogDataByRepositoryID[repository.id] {
+                    verified = true
+                    let catalogDigest = RepositoryRouteSearchSHA256.hexDigest(catalogData)
+                    if snapshot?.catalogSha256 != catalogDigest { snapshot = nil }
+                } else {
+                    // Decoded rows alone cannot prove which catalog publication
+                    // validated the artifact. Without the exact bytes, suppress
+                    // the snapshot rather than mixing two publications.
+                    snapshot = nil
+                }
             }
             return LibraryRepositoryRouteRepositoryInput(
                 repository: repository,
                 order: order,
                 indexStatus: routeSearchStore.statuses[repository.id] ?? .notRefreshed,
-                snapshot: routeSearchStore.snapshots[repository.id],
+                snapshot: snapshot,
                 catalogPacks: packs,
                 availabilityVerified: verified
             )
@@ -937,4 +1092,3 @@ extension LibraryRepositoryRouteSearchMerger {
     }
 }
 #endif
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          

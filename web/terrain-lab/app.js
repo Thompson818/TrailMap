@@ -676,6 +676,29 @@ function ensureTahoeVector(){
   map.addLayer({id:'tahoe-transportation-labels-roads-minor',type:'symbol',source:'tahoe-base','source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['unclassified','residential','service','living_street']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],13,9,15,10.5],'symbol-spacing':420,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':48,'text-optional':true},paint:{'text-color':'#aba69c','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],13.5,0,14.5,.75]}});
   for(const id of [...TAHOE_BASE_LAYERS,...TAHOE_TRAIL_LAYERS,...TAHOE_BOUNDARY_LAYERS,...TAHOE_LABEL_LAYERS,...TAHOE_CONTOUR_LAYERS])if(map.getLayer(id))map.setLayoutProperty(id,'visibility','none');
 }
+function addWashingtonOrientationBase(id){
+  const sourceId=`${id}-orientation-overlay`;
+  if(!map.getSource(sourceId))map.addSource(sourceId,{type:'geojson',data:WASHINGTON_ORIENTATION_OVERLAY_URL,attribution:'Made with Natural Earth · public domain'});
+  map.addLayer({id:`${id}-orientation-ocean-fill`,type:'fill',source:sourceId,filter:['==',['get','role'],'ocean-fill'],paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],5,.62,9,.78]}});
+}
+function addWashingtonOrientationLabels(id){
+  const sourceId=`${id}-orientation-overlay`;
+  if(!map.getSource(sourceId))return;
+  // Natural Earth publishes scale ranges per feature. GeoJSON sources cannot
+  // vary a layer minzoom per feature, so these three class layers follow the
+  // source ranges closely without inventing or renaming any marine feature.
+  const specs=[
+    ['ocean',['==',['get','featurecla'],'ocean'],5,7,['interpolate',['linear'],['zoom'],5,.72,6,.95,6.5,.85,7,0],['interpolate',['linear'],['zoom'],5,11.5,6.5,14],.16,'uppercase'],
+    ['sea',['==',['get','featurecla'],'sea'],5.9,10.5,['interpolate',['linear'],['zoom'],5.9,0,6.5,.82,9,.95,10.5,0],['interpolate',['linear'],['zoom'],6,10.5,9,13,10.5,13.5],.1,'none'],
+    ['detail',['in',['get','featurecla'],['literal',['strait','sound']]],7.45,10.5,['interpolate',['linear'],['zoom'],7.45,0,8,.86,10,.9,10.5,0],['interpolate',['linear'],['zoom'],7.5,9.5,10,11.5],.04,'none']
+  ];
+  for(const [suffix,classFilter,minzoom,maxzoom,opacity,size,letterSpacing,transform] of specs){
+    map.addLayer({id:`${id}-orientation-marine-labels-${suffix}`,type:'symbol',source:sourceId,minzoom,maxzoom,
+      filter:['all',['==',['get','role'],'marine-label'],classFilter],
+      layout:{'symbol-placement':'point','text-field':['get','name'],'text-font':['Open Sans Regular'],'text-size':size,'text-transform':transform,'text-letter-spacing':letterSpacing,'text-padding':5,'text-max-width':12,'text-optional':true},
+      paint:{'text-color':'#9fc8dc','text-halo-color':'#20242a','text-halo-width':1.35,'text-halo-blur':.2,'text-opacity':opacity}});
+  }
+}
 function ensureHydroVector(id){
   const files = HYDRO_PACKS[id];
   if(map.getSource(`${id}-base`))return;
@@ -690,6 +713,7 @@ function ensureHydroVector(id){
     map.addSource(`${id}-terrain-mask`,{type:'geojson',data:files.footprint ? inversePackFootprint(files.footprint) : inverseFootprintGeoJSON([COVERAGE_FOOTPRINTS[id]])});
     map.addLayer({id:`${id}-terrain-mask`,type:'fill',source:`${id}-terrain-mask`,paint:{'fill-color':'#20242a','fill-antialias':false}});
   }
+  if (usesWashingtonOrientationOverlay(id,files)) addWashingtonOrientationBase(id);
   map.addLayer({id:`${id}-water-fill`,type:'fill',source:`${id}-base`,'source-layer':'water',filter:OSM_WATER_FILL_FILTER,paint:{'fill-color':'#274b5f','fill-opacity':['interpolate',['linear'],['zoom'],6,.25,7,.5]}});
   map.addLayer({id:`${id}-water-line-river`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:8,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'river'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],8,.8,11,1.8,15,2.6],'line-opacity':['interpolate',['linear'],['zoom'],8,0,9.5,.75]}});
   map.addLayer({id:`${id}-water-line-stream`,type:'line',source:`${id}-base`,'source-layer':'water',minzoom:11,filter:['all',['==',['geometry-type'],'LineString'],['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes'],['!=',['coalesce',['get','source'],''],'USGS GNIS']],paint:{'line-color':'#4f7f9b','line-width':['interpolate',['linear'],['zoom'],11,.6,13,1.1,15,1.5],'line-opacity':['interpolate',['linear'],['zoom'],11,0,12.5,.6]}});
@@ -708,6 +732,10 @@ function ensureHydroVector(id){
   map.addLayer({id:`${id}-places`,type:'circle',source:`${id}-base`,'source-layer':'place',minzoom:12,paint:{'circle-radius':3,'circle-color':'#e8e4d8','circle-stroke-color':'#20242a','circle-stroke-width':1,'circle-opacity':0.85}});
   map.addLayer({id:`${id}-place-labels`,type:'symbol',source:`${id}-base`,'source-layer':'place',minzoom:8,filter:['all',['has','name'],['in',['get','kind'],['literal',['peak','saddle','place','valley','ridge','basin','flat','range']]]],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-offset':[0,0.9],'text-anchor':'top','text-optional':true},paint:{'text-color':'#f0eadb','text-halo-color':'#20242a','text-halo-width':1.5,'text-halo-blur':0.4,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,.85,13,1]}});
   map.addLayer({id:`${id}-water-area-labels`,type:'symbol',source:`${id}-base`,'source-layer':'water',minzoom:5,filter:['all',['has','name'],['==',['geometry-type'],'Polygon']],layout:{'symbol-placement':'point','symbol-sort-key':['coalesce',['get','label_rank'],999999],'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,10,14,13],'text-optional':true},paint:{'text-color':'#9fc8dc','text-halo-color':'#20242a','text-halo-width':1.5,'text-opacity':['interpolate',['linear'],['zoom'],8,0,10,1]}});
+  // Natural Earth's low-zoom marine names are fallback orientation labels, so
+  // they win collisions against overlapping OSM area labels only through their
+  // scale-limited z5-z10.5 window; detailed OSM water labels take over beyond it.
+  if (usesWashingtonOrientationOverlay(id,files)) addWashingtonOrientationLabels(id);
   map.addLayer({id:`${id}-water-line-labels`,type:'symbol',source:`${id}-base`,'source-layer':'water',minzoom:9,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['!=',['coalesce',['get','source'],''],'USGS GNIS'],['any',['==',['get','waterway'],'river'],['all',['==',['get','waterway'],'stream'],['!=',['get','intermittent'],'yes']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],11,9,14,12],'symbol-spacing':380,'text-max-angle':35,'text-keep-upright':true,'text-optional':true},paint:{'text-color':'#8ec2dc','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],9,0,10.5,.9]}});
   map.addLayer({id:`${id}-transportation-labels-trails-major`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:10,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['in',['get','name'],['literal',files.majorTrails]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],10,12,14,15],'symbol-spacing':450,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':11,'text-optional':true},paint:{'text-color':'#ecd8b2','text-halo-color':'#20242a','text-halo-width':1.4,'text-opacity':['interpolate',['linear'],['zoom'],10,0,11.5,1]}});
   map.addLayer({id:`${id}-transportation-labels-trails`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:11.5,maxzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],12,10,15,12.5],'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':30,'symbol-sort-key':22,'text-optional':true},paint:{'text-color':'#e4d4b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],11.5,0,13,.92]}});
