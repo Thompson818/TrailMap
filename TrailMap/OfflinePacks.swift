@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreFoundation)
+import CoreFoundation
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -710,6 +713,183 @@ enum MapRepositoryCatalogAggregator {
     }
 }
 
+/// Platform-neutral presentation model for Offline maps' unified catalog list.
+/// Keeping row identity, filtering, deterministic ordering, and compact
+/// repository status grouping out of SwiftUI makes the multi-repository edge
+/// cases directly testable on a host while the view remains a thin renderer.
+struct OfflineMapsCatalogPresentation: Equatable {
+    struct Row: Equatable, Identifiable {
+        let pack: OnlineRegionPack
+        let repository: MapRepository
+        /// Order in the currently configured repository list. This is a final
+        /// tie-breaker so equal names/region IDs never depend on network
+        /// completion order or dictionary iteration order.
+        let repositoryOrder: Int
+        /// Order in the repository's own catalog document.
+        let catalogOrder: Int
+
+        /// The install source is part of row identity. Duplicate region IDs in
+        /// different repositories therefore remain distinct rows and actions.
+        var id: String { repository.id + "\u{0}" + pack.regionID }
+
+        var accessibilityIdentifier: String {
+            "offlineMaps.packRow.\(pack.regionID).\(Self.accessibilityToken(repository.id))"
+        }
+
+        var installActionAccessibilityIdentifier: String {
+            "offlineMaps.installAction.\(pack.regionID).\(Self.accessibilityToken(repository.id))"
+        }
+
+        var cancelActionAccessibilityIdentifier: String {
+            "offlineMaps.cancelAction.\(pack.regionID).\(Self.accessibilityToken(repository.id))"
+        }
+
+        /// Stable, platform-independent token used only to keep accessibility
+        /// identifiers compact. It is not a security or integrity hash.
+        static func accessibilityToken(_ repositoryID: String) -> String {
+            var hash: UInt64 = 14_695_981_039_346_656_037
+            for byte in repositoryID.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 1_099_511_628_211
+            }
+            return String(hash, radix: 16)
+        }
+    }
+
+    /// Failures with the same user-facing message are coalesced into one
+    /// compact status group while retaining every affected repository in
+    /// deterministic repository order.
+    struct RepositoryFailureGroup: Equatable, Identifiable {
+        let message: String
+        var repositories: [MapRepository]
+
+        var id: String {
+            message + "\u{0}" + repositories.map(\.id).joined(separator: "\u{1}")
+        }
+
+        var repositoryNames: [String] { repositories.map(\.name) }
+    }
+
+    let visibleRepositories: [MapRepository]
+    let rows: [Row]
+    let loadingRepositories: [MapRepository]
+    let failureGroups: [RepositoryFailureGroup]
+    /// Number of visible repositories whose catalogs loaded successfully.
+    let successfulCatalogCount: Int
+    /// Number of packs in successful visible catalogs before search filtering.
+    let publishedPackCount: Int
+    let searchQuery: String
+
+    var hasSearch: Bool { !searchQuery.isEmpty }
+
+    /// A global "none published" statement is accurate only when every visible
+    /// repository has finished successfully and none published a pack. While a
+    /// catalog is loading or unavailable, its contents are unknown and the
+    /// compact status row is the truthful state.
+    var showsNoPublishedPacks: Bool {
+        successfulCatalogCount > 0 && publishedPackCount == 0 &&
+            loadingRepositories.isEmpty && failureGroups.isEmpty
+    }
+
+    /// Search feedback describes the currently loaded rows. Suppress it during
+    /// an in-flight catalog load so a transient partial list does not look like
+    /// a definitive no-match result.
+    var showsNoMatches: Bool {
+        hasSearch && publishedPackCount > 0 && rows.isEmpty && loadingRepositories.isEmpty
+    }
+
+    static func make(repositories: [MapRepository],
+                     selectedRepositoryID: String?,
+                     search: String,
+                     catalogResults: [String: MapRepositoryCatalogAggregator.CatalogResult]) -> OfflineMapsCatalogPresentation {
+        let visible = visibleRepositories(repositories: repositories, selectedRepositoryID: selectedRepositoryID)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rows: [Row] = []
+        var loading: [MapRepository] = []
+        var failures: [(repository: MapRepository, message: String)] = []
+        var successfulCatalogCount = 0
+        var publishedPackCount = 0
+
+        for (repositoryOrder, repository) in visible.enumerated() {
+            guard let result = catalogResults[repository.id] else {
+                loading.append(repository)
+                continue
+            }
+            switch result {
+            case .success(let catalog):
+                successfulCatalogCount += 1
+                publishedPackCount += catalog.packs.count
+                for (catalogOrder, pack) in catalog.packs.enumerated() where matches(pack, query: query) {
+                    rows.append(Row(pack: pack, repository: repository,
+                                    repositoryOrder: repositoryOrder, catalogOrder: catalogOrder))
+                }
+            case .failure(let error):
+                failures.append((repository: repository, message: error.localizedDescription))
+            }
+        }
+
+        rows.sort(by: rowIsOrderedBefore)
+        return OfflineMapsCatalogPresentation(
+            visibleRepositories: visible,
+            rows: rows,
+            loadingRepositories: loading,
+            failureGroups: groupedFailures(failures),
+            successfulCatalogCount: successfulCatalogCount,
+            publishedPackCount: publishedPackCount,
+            searchQuery: query
+        )
+    }
+
+    /// A selected repository that no longer exists falls back to showing all
+    /// repositories rather than an empty list.
+    static func visibleRepositories(repositories: [MapRepository], selectedRepositoryID: String?) -> [MapRepository] {
+        if let selectedRepositoryID, repositories.contains(where: { $0.id == selectedRepositoryID }) {
+            return repositories.filter { $0.id == selectedRepositoryID }
+        }
+        return repositories
+    }
+
+    private static func matches(_ pack: OnlineRegionPack, query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        return pack.name.localizedCaseInsensitiveContains(query) ||
+            pack.regionID.localizedCaseInsensitiveContains(query)
+    }
+
+    private static func groupedFailures(_ failures: [(repository: MapRepository, message: String)]) -> [RepositoryFailureGroup] {
+        var groups: [RepositoryFailureGroup] = []
+        var indexes: [String: Int] = [:]
+        for failure in failures {
+            if let index = indexes[failure.message] {
+                groups[index].repositories.append(failure.repository)
+            } else {
+                indexes[failure.message] = groups.count
+                groups.append(RepositoryFailureGroup(message: failure.message, repositories: [failure.repository]))
+            }
+        }
+        return groups
+    }
+
+    /// Total ordering independent of catalog completion and dictionary order.
+    /// Display names sort case-insensitively; exact ties fall through to the
+    /// region, configured repository priority, revision, catalog order, and
+    /// finally the composite identity. The final tie cannot be equal for two
+    /// distinct valid rows because one catalog cannot contain duplicate IDs.
+    private static func rowIsOrderedBefore(_ lhs: Row, _ rhs: Row) -> Bool {
+        let localizedNameOrder = lhs.pack.name.localizedCaseInsensitiveCompare(rhs.pack.name)
+        if localizedNameOrder != .orderedSame { return localizedNameOrder == .orderedAscending }
+        let lhsFoldedName = lhs.pack.name.lowercased()
+        let rhsFoldedName = rhs.pack.name.lowercased()
+        if lhsFoldedName != rhsFoldedName { return lhsFoldedName < rhsFoldedName }
+        if lhs.pack.name != rhs.pack.name { return lhs.pack.name < rhs.pack.name }
+        if lhs.pack.regionID != rhs.pack.regionID { return lhs.pack.regionID < rhs.pack.regionID }
+        if lhs.repositoryOrder != rhs.repositoryOrder { return lhs.repositoryOrder < rhs.repositoryOrder }
+        if lhs.repository.id != rhs.repository.id { return lhs.repository.id < rhs.repository.id }
+        if lhs.pack.revision != rhs.pack.revision { return lhs.pack.revision < rhs.pack.revision }
+        if lhs.catalogOrder != rhs.catalogOrder { return lhs.catalogOrder < rhs.catalogOrder }
+        return lhs.id < rhs.id
+    }
+}
+
 /// Ordered built-in repository definition before URL validation. The values
 /// are bundle configuration, not user-editable persistence.
 struct BundledMapRepositoryDefinition: Equatable {
@@ -814,9 +994,16 @@ enum OnlinePackCatalogSource {
     }
 
     private static func integerValue(_ value: Any?) -> Int? {
-        if value is Bool { return nil }
-        if let integer = value as? Int { return integer }
-        return (value as? NSNumber)?.intValue
+        // Darwin bridging lets an integer NSNumber satisfy `is Bool` (and a
+        // Boolean satisfy `is Int`), so the type check must ask CoreFoundation
+        // what the number actually is rather than what it can cast to.
+        guard let number = value as? NSNumber else { return nil }
+        #if canImport(CoreFoundation)
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        #else
+        guard !(value is Bool) else { return nil }
+        #endif
+        return Int(number.stringValue)
     }
 }
 
@@ -2188,23 +2375,17 @@ struct LocalMapPackInstaller: View {
         CatalogRequest(repositories: preferences.repositories, retry: retry)
     }
 
-    /// A selected repository that no longer exists falls back to showing all
-    /// repositories rather than an empty list.
-    private var visibleRepositories: [MapRepository] {
-        if let repositoryID, preferences.repositories.contains(where: { $0.id == repositoryID }) {
-            return preferences.repositories.filter { $0.id == repositoryID }
-        }
-        return preferences.repositories
-    }
-
-    /// Display-only filtering: catalog fetch results stay complete in state
-    /// and are narrowed here when rendering rows.
-    private func filteredPacks(_ packs: [OnlineRegionPack]) -> [OnlineRegionPack] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return packs }
-        return packs.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.regionID.localizedCaseInsensitiveContains(query)
-        }
+    /// Display-only filtering and ordering: catalog fetch results stay complete
+    /// in state and are narrowed here when rendering rows. The model also makes
+    /// row identity source-aware so duplicate region IDs in separate catalogs do
+    /// not collapse in the unified list.
+    private var catalogPresentation: OfflineMapsCatalogPresentation {
+        OfflineMapsCatalogPresentation.make(
+            repositories: preferences.repositories,
+            selectedRepositoryID: repositoryID,
+            search: search,
+            catalogResults: catalogResults
+        )
     }
 
 
@@ -2221,43 +2402,72 @@ struct LocalMapPackInstaller: View {
         )
     }
 
+    /// Compact catalog status. All loading repositories share one progress row,
+    /// and failures with the same user-facing message share one error row that
+    /// names each affected repository instead of repeating the message.
     @ViewBuilder
-    private func catalogRows(for repository: MapRepository) -> some View {
-        if let result = catalogResults[repository.id] {
-            switch result {
-            case .success(let catalog):
-                if catalog.packs.isEmpty {
-                    Text("No online map packs are published yet.").foregroundStyle(.secondary)
-                }
-                let filtered = filteredPacks(catalog.packs)
-                if !catalog.packs.isEmpty && filtered.isEmpty {
-                    Text("No matching maps.").foregroundStyle(.secondary)
-                }
-                ForEach(filtered) { pack in catalogRow(pack, from: repository) }
-            case .failure(let error):
-                Text(error.localizedDescription).font(.subheadline).foregroundStyle(.secondary)
-                Button("Try again") { retry = UUID() }
+    private func catalogStatusRows(for presentation: OfflineMapsCatalogPresentation) -> some View {
+        if !presentation.loadingRepositories.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Checking \(presentation.loadingRepositories.map(\.name).joined(separator: ", "))…")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
-        } else {
-            ProgressView("Checking for online map packs…")
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("offlineMaps.catalogLoading")
+        }
+        if !presentation.failureGroups.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(presentation.failureGroups) { group in
+                    Text("\(group.repositoryNames.joined(separator: ", ")): \(group.message)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Try again") { retry = UUID() }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("offlineMaps.retryCatalogs")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("offlineMaps.catalogErrors")
         }
     }
 
-    private func catalogRow(_ pack: OnlineRegionPack, from repository: MapRepository) -> some View {
+    @ViewBuilder
+    private func catalogEmptyRows(for presentation: OfflineMapsCatalogPresentation) -> some View {
+        if presentation.showsNoPublishedPacks {
+            Text("No online map packs are published yet.").foregroundStyle(.secondary)
+        } else if presentation.showsNoMatches {
+            Text("No matching maps.").foregroundStyle(.secondary)
+        }
+    }
+
+    private func catalogRow(_ row: OfflineMapsCatalogPresentation.Row) -> some View {
+        let pack = row.pack
+        let repository = row.repository
         let state = store.catalogState(for: pack, from: repository)
         let transfer = store.transfers.first { $0.id == pack.id.lowercased() }
         let transferActive = transfer?.error == nil && transfer != nil
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pack.name).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(repository.name)
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityLabel("Repository: \(repository.name)")
+                    if !transferActive {
+                        Text("·").font(.caption).foregroundStyle(.secondary)
+                        Text(ByteCountFormatter.string(fromByteCount: pack.bytes, countStyle: .file))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 if let transfer, transferActive {
                     ProgressView(value: transfer.phase == .downloading ? transfer.progress : nil, total: 1)
                         .progressViewStyle(.linear)
                         .tint(Palette.orange)
                     Text(transfer.statusText)
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(ByteCountFormatter.string(fromByteCount: pack.bytes, countStyle: .file))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -2265,6 +2475,7 @@ struct LocalMapPackInstaller: View {
             if transferActive {
                 Button("Cancel") { store.cancelOrDismissTransfer(pack.id.lowercased()) }
                     .font(.subheadline)
+                    .accessibilityIdentifier(row.cancelActionAccessibilityIdentifier)
             } else if state == .installed {
                 Text("Installed").font(.subheadline).foregroundStyle(.secondary)
             } else if state == .differentRevision {
@@ -2272,14 +2483,17 @@ struct LocalMapPackInstaller: View {
             } else {
                 Button(state == .update ? "Update" : "Download") { store.startDownload(pack, from: repository) }
                     .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier(row.installActionAccessibilityIdentifier)
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(row.accessibilityIdentifier)
     }
 
 
     var body: some View {
         let request = catalogRequest
+        let presentation = catalogPresentation
         List {
             Section {
                 Picker("Repository", selection: $repositoryID) {
@@ -2298,18 +2512,18 @@ struct LocalMapPackInstaller: View {
                     Text("Available to download")
                 }
             } else {
-                // One section per source keeps a missing future catalog visibly
-                // unavailable without hiding packs that already loaded elsewhere.
-                ForEach(visibleRepositories) { repository in
-                    Section {
-                        catalogRows(for: repository)
-                    } header: {
-                        Text(repository.name)
-                    } footer: {
-                        if repository.id == visibleRepositories.last?.id {
-                            Text("Online map packs download over HTTPS and are verified before they are installed.")
-                        }
-                    }
+                // All rows live in one catalog section, regardless of source.
+                // Status rows are deliberately compact and separate from pack
+                // rows so a failed or slow repository cannot conceal successful
+                // catalogs, while every pack row itself names its repository.
+                Section {
+                    catalogStatusRows(for: presentation)
+                    ForEach(presentation.rows) { row in catalogRow(row) }
+                    catalogEmptyRows(for: presentation)
+                } header: {
+                    Text("Available to download")
+                } footer: {
+                    Text("Online map packs download over HTTPS and are verified before they are installed.")
                 }
             }
             Section {

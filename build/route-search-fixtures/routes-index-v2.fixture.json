@@ -1,0 +1,108 @@
+{
+  "format": "trailmap-routes-index",
+  "schemaVersion": 2,
+  "indexRevision": "fixture-routes-index-2026-12-31.1",
+  "generatedAt": "2026-12-31T00:00:00Z",
+  "producer": {
+    "name": "trailmap-route-search-fixture",
+    "version": "0"
+  },
+  "packs": [
+    {
+      "regionID": "fixture-alpine",
+      "packRevision": "fixture-alpine-map-1",
+      "packName": "Fixture Alpine",
+      "packKind": "standard",
+      "routeCatalogRevision": "fixture-alpine-routes-1",
+      "routeCatalogSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "routes": [
+        {
+          "id": "fixture-lake-loop",
+          "name": "Fixture Lake Loop",
+          "normalizedName": "fixture lake loop",
+          "tripType": "loop",
+          "distanceMeters": 7200.0,
+          "gainMeters": 240.0,
+          "lossMeters": 240.0,
+          "bounds": {
+            "west": -120.2,
+            "south": 38.7,
+            "east": -120.1,
+            "north": 38.8
+          },
+          "startCoordinate": [-120.15, 38.75],
+          "startName": "Fixture Trailhead",
+          "endName": "Fixture Trailhead",
+          "routeRevision": 1,
+          "updatedAt": "2026-12-31T00:00:00Z",
+          "aliases": ["Alpine Fixture Loop"],
+          "difficulty": "moderate",
+          "difficultySource": "Fixture authority",
+          "area": "Fixture Alpine North",
+          "areaSource": "Fixture authority"
+        },
+        {
+          "id": "fixture-ridge-out-and-back",
+          "name": "Fixture Ridge",
+          "normalizedName": "fixture ridge",
+          "tripType": "out-and-back",
+          "distanceMeters": 11200.0,
+          "gainMeters": 610.0,
+          "lossMeters": 610.0,
+          "bounds": {
+            "west": -120.3,
+            "south": 38.65,
+            "east": -120.18,
+            "north": 38.78
+          },
+          "startCoordinate": [-120.25, 38.7],
+          "startName": "Ridge Trailhead",
+          "endName": "Fixture Ridge",
+          "routeRevision": 2,
+          "updatedAt": "2026-12-31T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "regionID": "fixture-desert",
+      "packRevision": "fixture-desert-map-1",
+      "packName": "Fixture Desert",
+      "packKind": "thru-hike",
+      "routeCatalogRevision": "fixture-desert-routes-1",
+      "routeCatalogSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "routes": [
+        {
+          "id": "fixture-lake-loop",
+          "name": "Fixture Lake Loop",
+          "normalizedName": "fixture lake loop",
+          "tripType": "point-to-point",
+          "distanceMeters": 18600.0,
+          "gainMeters": 420.0,
+          "lossMeters": 390.0,
+          "bounds": {
+            "west": -119.9,
+            "south": 36.1,
+            "east": -119.7,
+            "north": 36.3
+          },
+          "startCoordinate": [-119.85, 36.2],
+          "startName": "South Fixture Trailhead",
+          "endName": "North Fixture Trailhead",
+          "routeRevision": 1,
+          "updatedAt": "2026-12-31T00:00:00Z",
+          "area": "Fixture Desert",
+          "areaSource": "Fixture authority"
+        }
+      ]
+    },
+    {
+      "regionID": "fixture-ultralight",
+      "packRevision": "fixture-ultralight-map-1",
+      "packName": "Fixture Ultralight",
+      "packKind": "ultralight",
+      "routeCatalogRevision": null,
+      "routeCatalogSha256": null,
+      "routes": []
+    }
+  ]
+}

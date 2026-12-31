@@ -1,0 +1,1 @@
+synthetic routing artifact for schema-v2 fixture; not a routable graph

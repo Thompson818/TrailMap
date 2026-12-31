@@ -55,9 +55,15 @@
       && (!hasLabelFade || settings.labelFade === 'defer')
       && (!hasLabelColor || ['cool-white', 'warm-white', 'lift'].includes(settings.labelColor))
       && (!hasLabelCrisp || settings.labelCrisp === 'strong')
-      && (!hasMapStyle || ['field-atlas', 'night-signal', 'field-atlas-depth', 'night-signal-native', 'alpine-blueprint', 'classic-optimized', 'classic-inverted', 'field-atlas-pro'].includes(settings.mapStyle))
+      && (!hasMapStyle || ['field-atlas', 'night-signal', 'field-atlas-depth', 'night-signal-native', 'alpine-blueprint', 'classic-optimized', 'classic-inverted', 'field-atlas-pro', 'ultralight-no-terrain'].includes(settings.mapStyle))
       && ['tahoe', 'glacier', 'santa-cruz', 'yosemite'].includes(settings.region) && typeof settings.terrain === 'boolean'
-      && (settings.hillshadeIntensity === null || inRange(settings.hillshadeIntensity, 0, 1));
+      && (settings.hillshadeIntensity === null || inRange(settings.hillshadeIntensity, 0, 1))
+      // The ultralight candidate means no rendered DEM, not merely a very
+      // faint hillshade. Zero is the explicit no-hillshade wire state; null
+      // would mean the Lab's default relief ramp. Keep the contract aligned
+      // so a snapshot cannot silently become a terrain/hillshade comparison.
+      && (settings.mapStyle !== 'ultralight-no-terrain'
+        || (settings.terrain === false && settings.hillshadeIntensity === 0));
   }
   const sameSettings = (a, b) => a.region === b.region && a.terrain === b.terrain
     && a.hillshadeIntensity === b.hillshadeIntensity && a.artifactSet === b.artifactSet

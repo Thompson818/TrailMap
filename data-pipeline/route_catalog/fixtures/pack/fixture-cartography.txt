@@ -1,0 +1,1 @@
+synthetic cartography artifact for schema-v2 fixture; not map cartography

@@ -1,0 +1,325 @@
+{
+  "exceptions": [],
+  "pack": {
+    "effectiveBounds": [
+      -120.14,
+      39.01,
+      -120.11,
+      39.04
+    ],
+    "region": {
+      "coverageRevision": "fixture-map-1",
+      "elevationSourceRevision": "fixture-terrain-1",
+      "elevationVerticalDatum": "NAVD88",
+      "graphRevision": "fixture-routing-1",
+      "id": "tahoe-desolation"
+    },
+    "sources": {
+      "elevation": {
+        "sha256": "31287308026fb0d309f2e6b18373f51c235fd9863d84d95b3356af5c87336ba2"
+      },
+      "routing": {
+        "sha256": "0893a5764a115897d45116054dc9ec95d1f4a1a763ef7b1964cc70f0c1d450f8"
+      }
+    }
+  },
+  "routes": [
+    {
+      "distanceMeters": 7200.0,
+      "gainMeters": 180.0,
+      "geometry": [
+        [
+          -120.12,
+          39.02
+        ],
+        [
+          -120.125,
+          39.025
+        ],
+        [
+          -120.13,
+          39.03
+        ],
+        [
+          -120.12,
+          39.02
+        ]
+      ],
+      "id": "angora-ridge-loop",
+      "lossMeters": 180.0,
+      "name": "Angora Ridge Loop",
+      "profile": {
+        "distanceMeters": 7200.0,
+        "gainMeters": 180.0,
+        "lossMeters": 180.0,
+        "maxElevationMeters": 2080.0,
+        "minElevationMeters": 1900.0,
+        "missingSamples": 0,
+        "sampleCount": 3,
+        "samples": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 0.0,
+            "elevationMeters": 1900.0
+          },
+          {
+            "coordinates": [
+              -120.125,
+              39.025
+            ],
+            "distanceMeters": 3600.0,
+            "elevationMeters": 2080.0
+          },
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 7200.0,
+            "elevationMeters": 1900.0
+          }
+        ]
+      },
+      "recipe": {
+        "anchors": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Trailhead"
+          },
+          {
+            "coordinates": [
+              -120.125,
+              39.025
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Ridge Turn"
+          },
+          {
+            "coordinates": [
+              -120.13,
+              39.03
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Far Point"
+          },
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Trailhead"
+          }
+        ],
+        "id": "angora-ridge-loop",
+        "name": "Angora Ridge Loop",
+        "notes": "Fixture-only review note; the publisher must not copy this note into routes.sqlite.",
+        "reference": {
+          "basis": "Synthetic contract fixture itinerary; not evidence for a real route",
+          "url": "https://example.com/trailmap-schema-v2-fixture"
+        },
+        "tripType": "loop"
+      },
+      "status": "candidate-review-required",
+      "tripType": "loop",
+      "warnings": [
+        {
+          "code": "alignment-access-review",
+          "message": "Fixture draft review warning; approval input controls production warnings."
+        }
+      ]
+    },
+    {
+      "distanceMeters": 3200.0,
+      "gainMeters": 250.0,
+      "geometry": [
+        [
+          -120.12,
+          39.02
+        ],
+        [
+          -120.125,
+          39.025
+        ],
+        [
+          -120.12,
+          39.02
+        ]
+      ],
+      "id": "echo-lakes-trail",
+      "lossMeters": 250.0,
+      "name": "Echo Lakes Trail",
+      "profile": {
+        "distanceMeters": 3200.0,
+        "gainMeters": 250.0,
+        "lossMeters": 250.0,
+        "maxElevationMeters": 2150.0,
+        "minElevationMeters": 1900.0,
+        "missingSamples": 0,
+        "sampleCount": 3,
+        "samples": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 0.0,
+            "elevationMeters": 1900.0
+          },
+          {
+            "coordinates": [
+              -120.125,
+              39.025
+            ],
+            "distanceMeters": 1600.0,
+            "elevationMeters": 2150.0
+          },
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 3200.0,
+            "elevationMeters": 1900.0
+          }
+        ]
+      },
+      "recipe": {
+        "anchors": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Trailhead"
+          },
+          {
+            "coordinates": [
+              -120.125,
+              39.025
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Destination"
+          }
+        ],
+        "id": "echo-lakes-trail",
+        "name": "Echo Lakes Trail",
+        "notes": "Fixture-only review note; the publisher must not copy this note into routes.sqlite.",
+        "reference": {
+          "basis": "Synthetic contract fixture itinerary; not evidence for a real route",
+          "url": "https://example.com/trailmap-schema-v2-fixture"
+        },
+        "tripType": "out-and-back"
+      },
+      "status": "candidate-review-required",
+      "tripType": "out-and-back",
+      "warnings": [
+        {
+          "code": "alignment-access-review",
+          "message": "Fixture draft review warning; approval input controls production warnings."
+        }
+      ]
+    },
+    {
+      "distanceMeters": 15800.0,
+      "gainMeters": 1100.0,
+      "geometry": [
+        [
+          -120.12,
+          39.02
+        ],
+        [
+          -120.13,
+          39.03
+        ],
+        [
+          -120.12,
+          39.02
+        ]
+      ],
+      "id": "tallac-summit-route",
+      "lossMeters": 1100.0,
+      "name": "Tallac Summit Route",
+      "profile": {
+        "distanceMeters": 15800.0,
+        "gainMeters": 1100.0,
+        "lossMeters": 1100.0,
+        "maxElevationMeters": 3000.0,
+        "minElevationMeters": 1900.0,
+        "missingSamples": 0,
+        "sampleCount": 3,
+        "samples": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 0.0,
+            "elevationMeters": 1900.0
+          },
+          {
+            "coordinates": [
+              -120.13,
+              39.03
+            ],
+            "distanceMeters": 7900.0,
+            "elevationMeters": 3000.0
+          },
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "distanceMeters": 15800.0,
+            "elevationMeters": 1900.0
+          }
+        ]
+      },
+      "recipe": {
+        "anchors": [
+          {
+            "coordinates": [
+              -120.12,
+              39.02
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Trailhead"
+          },
+          {
+            "coordinates": [
+              -120.13,
+              39.03
+            ],
+            "evidence": "synthetic fixture source evidence; not a real route approval",
+            "label": "Destination"
+          }
+        ],
+        "id": "tallac-summit-route",
+        "name": "Tallac Summit Route",
+        "notes": "Fixture-only review note; the publisher must not copy this note into routes.sqlite.",
+        "reference": {
+          "basis": "Synthetic contract fixture itinerary; not evidence for a real route",
+          "url": "https://example.com/trailmap-schema-v2-fixture"
+        },
+        "tripType": "out-and-back"
+      },
+      "status": "candidate-review-required",
+      "tripType": "out-and-back",
+      "warnings": [
+        {
+          "code": "alignment-access-review",
+          "message": "Fixture draft review warning; approval input controls production warnings."
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}

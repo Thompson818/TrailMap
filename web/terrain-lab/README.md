@@ -21,6 +21,31 @@ This replaces only the base, terrain (hillshade and mesh), and contour PMTiles i
 
 This is a **web baseline**, not a pixel reference for the iPhone app. CSS viewport dimensions do not emulate iOS device scale, fonts, GPU, gestures, or the native renderer. The Lab still uses its normal CDN dependencies. The iOS loader continues to read installed artifacts; match the generated and installed artifact versions manually before comparing web and iPhone. Snapshots reproduce settings and camera, not tiles, app/pack versions, or screenshots. No shipping styles or packs are changed.
 
+### Ultralight no-terrain prototype
+
+`ultralight-no-terrain` is a compare-only style arm for testing whether the existing ultralight visual language can remain legible when hillshade and the terrain mesh are absent. It intentionally stays close to Field Atlas Pro instead of using a global saturation or brightness treatment:
+
+- **Before:** Field Atlas Pro carries terrain meaning primarily through hillshade, with contour, trail, road, water, and label styling layered over that relief.
+- **After:** the candidate hides hillshade and clears any live mesh, then makes the same meaning explicit: darker/thicker index contours and contour labels where contour tiles exist, clearer water fills/rivers and muted landcover material fills, dashed hiking trails distinct from longer-dashed tracks, a motorway/trunk/primary casing-core-label hierarchy from z5, protected-area boundary emphasis where a `boundary` source layer exists, and earlier place/peak/water/major-road labels.
+
+Paste this snapshot in **Comparison JSON** and choose **Import JSON** for the current web-first A/B pair. It uses Tahoe because that is real data already wired into the Lab; zoom or pan normally after import.
+
+```json
+{
+  "schemaVersion": 1,
+  "viewport": {"width": 460, "height": 420},
+  "camera": {"center": [-120.18, 38.93], "zoom": 8.8, "bearing": 0, "pitch": 0},
+  "variants": {
+    "a": {"region": "tahoe", "terrain": false, "hillshadeIntensity": null, "mapStyle": "field-atlas-pro"},
+    "b": {"region": "tahoe", "terrain": false, "hillshadeIntensity": 0, "mapStyle": "ultralight-no-terrain"}
+  }
+}
+```
+
+The protocol rejects `ultralight-no-terrain` messages or snapshots that enable the mesh or use any hillshade intensity other than explicit zero. This keeps the wire state aligned with the no-DEM arm (`null` would mean the Lab's default relief ramp). The style also calls `setTerrain(null)` defensively when applied. For a dark Classic-derived control, replace A's `mapStyle` with `classic-optimized`; Field Atlas Pro is the cleaner first comparison because it shares the candidate's light-map visual language.
+
+A real far-out Washington guided round is **not yet available** in this prototype. The comparison host and region registry currently expose only Tahoe, Glacier, Santa Cruz, and Yosemite; the local pack server does not serve `data-pipeline/build/washington-ultralight` through `/pack/` or the restricted compare-pack slot, and this prototype does not edit those server/catalog/pipeline surfaces. The z5 orientation expressions are therefore validated deterministically with a synthetic `washington-ultralight` style fixture, not presented as rendered Washington evidence. The current Washington ultralight vector metadata also has no `boundary` vector layer, so state/protected-area lines appear only when real boundary data exists (for example Tahoe's PAD-US layer); no state outline is fabricated from the rectangular coverage footprint. Other limitations: hiding hillshade in the Lab is a visual/no-render test, not a pack-size or tile-download measurement; contour availability still depends on each region's vector contour tiles; and this is not an iPhone implementation or native pixel baseline.
+
 Run the comparison and route-editor regressions with:
 
 ```powershell

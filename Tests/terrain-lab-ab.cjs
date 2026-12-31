@@ -169,6 +169,28 @@ test('mapStyle round trips on both arms as a paired style-system comparison', ()
   }
 });
 
+test('ultralight no-terrain round trips as a strict no-DEM pair at state-scale zoom', () => {
+  const overviewCamera = {...camera, center: [-120.18, 38.93], zoom: 5.4, pitch: 0};
+  const ultralight = {...snapshot, camera: overviewCamera, variants: {
+    a: {...baseline, mapStyle: 'field-atlas-pro'},
+    b: {...baseline, hillshadeIntensity: 0, mapStyle: 'ultralight-no-terrain'}
+  }};
+  assert.deepEqual(parseSnapshot(JSON.stringify(ultralight)), ultralight);
+  const source = {};
+  const message = readMessage({origin, source, data: {type: SETTINGS, settings: ultralight.variants.b}}, origin, source);
+  assert.equal(message.settings.mapStyle, 'ultralight-no-terrain');
+  assert.equal(message.settings.terrain, false);
+  assert.equal(message.settings.hillshadeIntensity, 0);
+  for (const invalid of [
+    {...ultralight.variants.b, terrain: true},
+    {...ultralight.variants.b, hillshadeIntensity: null},
+    {...ultralight.variants.b, hillshadeIntensity: 0.2}
+  ]) {
+    assert.equal(readMessage({origin, source, data: {type: SETTINGS, settings: invalid}}, origin, source), null);
+    assert.throws(() => parseSnapshot(JSON.stringify({...ultralight, variants: {a: ultralight.variants.a, b: invalid}})));
+  }
+});
+
 test('messages require the configured origin, expected source, and the exact contract', () => {
   const source = {};
   const event = {origin, source, data: {type: CAMERA, camera}};
@@ -751,4 +773,156 @@ test('Tahoe dedicated peak labels are retimed and paired with earlier peak icons
   assert.deepEqual(layer(`${region}-place-labels-peaks`).paint['text-opacity'],
     ['interpolate', ['linear'], ['zoom'], 10.25, 0, 11, 0.95]);
   assert.ok(harness.order.indexOf(`${region}-peak-icons`) < harness.order.indexOf(`${region}-place-labels-peaks`));
+});
+
+test('ultralight no-terrain hides DEM and builds deterministic contour, water, road, and label orientation', () => {
+  const region = 'washington-ultralight';
+  const base = `${region}-base`;
+  const layers = [
+    ...hydroMockLayers(region),
+    {id: `${region}-water-line-stream`, type: 'line', source: base, 'source-layer': 'water', minzoom: 11, paint: {}},
+    {id: `${region}-water-line-intermittent`, type: 'line', source: base, 'source-layer': 'water', minzoom: 12.5, paint: {}},
+    textLayer(`${region}-contour-labels`, `${region}-contours`, 'contour', 10,
+      ['interpolate', ['linear'], ['zoom'], 10, 0, 12, 0.85]),
+    textLayer(`${region}-transportation-labels-roads-major`, base, 'transportation', 10.5,
+      ['interpolate', ['linear'], ['zoom'], 10.5, 0, 12, 0.85])
+  ];
+  const harness = createMockStyleMap(region, layers);
+  const terrainCalls = [];
+  harness.map.setTerrain = value => terrainCalls.push(value);
+  const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  const layer = harness.layer;
+
+  assert.deepEqual(terrainCalls, [null]);
+  assert.equal(layer(`${region}-background`).paint['background-color'], '#f4eddb');
+  assert.equal(layer(`${region}-hillshade`).layout.visibility, 'none');
+  assert.equal(layer(`${region}-hillshade`).paint['hillshade-exaggeration'], 0);
+  assert.equal(layer(`${region}-terrain-mask`).layout.visibility, 'none');
+
+  assert.equal(layer(`${region}-contours-minor`).paint['line-color'], '#8a7050');
+  assert.equal(layer(`${region}-contours-index`).paint['line-color'], '#755c3f');
+  assert.deepEqual(layer(`${region}-contours-index`).paint['line-width'],
+    ['interpolate', ['linear'], ['zoom'], 6, 0.45, 8, 0.68, 10, 0.98, 12, 1.32, 15, 1.82]);
+  assert.deepEqual(layer(`${region}-contours-index`).paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 6, 0, 7, 0.16, 9, 0.36, 11, 0.6, 13, 0.75, 15, 0.82]);
+  assert.equal(layer(`${region}-contour-labels`).minzoom, 9.5);
+  assert.equal(layer(`${region}-contour-labels`).paint['text-color'], '#755c3f');
+  assert.deepEqual(layer(`${region}-contour-labels`).paint['text-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 9.5, 0, 10.5, 0.55, 12, 0.75, 14, 0.88]);
+
+  assert.equal(layer(`${region}-landcover-fill`).source, base);
+  assert.equal(layer(`${region}-landcover-fill`)['source-layer'], 'landcover');
+  assert.deepEqual(layer(`${region}-landcover-fill`).paint['fill-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5, 0.12, 8, 0.2, 11, 0.27, 14, 0.32]);
+  const landcoverColor = JSON.stringify(layer(`${region}-landcover-fill`).paint['fill-color']);
+  assert.ok(landcoverColor.includes('glacier'));
+  assert.ok(landcoverColor.includes('wetland'));
+  assert.ok(landcoverColor.includes('#c3d0ae'));
+  assert.deepEqual(layer(`${region}-water-fill`).paint['fill-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5, 0.34, 8, 0.54, 11, 0.68]);
+  assert.equal(layer(`${region}-water-line-river`).minzoom, 6.5);
+  assert.deepEqual(layer(`${region}-water-line-river`).paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 6, 0, 7, 0.48, 9, 0.74, 12, 0.9]);
+  assert.equal(layer(`${region}-water-line-stream`).minzoom, 10.5);
+
+  const majorCore = layer(`${region}-orientation-major-roads`);
+  const majorCasing = layer(`${region}-orientation-major-road-casing`);
+  const majorLabels = layer(`${region}-orientation-major-road-labels`);
+  for (const orientationLayer of [majorCore, majorCasing]) {
+    assert.equal(orientationLayer.source, base);
+    assert.equal(orientationLayer['source-layer'], 'transportation');
+    assert.equal(orientationLayer.minzoom, 5);
+    assert.deepEqual(orientationLayer.filter, ['all',
+      ['==', ['geometry-type'], 'LineString'],
+      ['in', ['get', 'highway'], ['literal', ['motorway', 'trunk', 'primary']]]]);
+  }
+  assert.equal(majorCore.paint['line-color'], '#4f575c');
+  assert.deepEqual(majorCore.paint['line-width'][4], ['match', ['get', 'highway'],
+    'motorway', 1.15, 'trunk', 0.95, 'primary', 0.6, 0.55]);
+  assert.deepEqual(majorCasing.paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5, 0.24, 7, 0.48, 10, 0.68, 13, 0.78]);
+  assert.equal(majorLabels.minzoom, 5.4);
+  assert.deepEqual(majorLabels.layout['text-field'], ['case', ['has', 'ref'], ['get', 'ref'], ['get', 'name']]);
+  assert.deepEqual(majorLabels.layout['text-size'],
+    ['interpolate', ['linear'], ['zoom'], 5, 8.2, 8, 9.2, 12, 10.8, 15, 11.8]);
+  assert.equal(majorLabels.layout['symbol-spacing'], 520);
+
+  assert.deepEqual(layer(`${region}-roads`).paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5, 0.1, 7, 0.3, 9, 0.75, 12, 0.96]);
+  assert.deepEqual(layer(`${region}-roads-minor`).paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 9, 0.04, 11, 0.3, 13, 0.72, 15, 0.9]);
+  assert.deepEqual(layer(`${region}-trails`).paint['line-dasharray'], [1.35, 1.25]);
+  assert.deepEqual(layer(`${region}-tracks`).paint['line-dasharray'], [3, 1.6]);
+  assert.deepEqual(layer(`${region}-trails`).paint['line-width'],
+    ['interpolate', ['linear'], ['zoom'], 8, 1, 11, 1.5, 13, 2.2, 15, 3.1]);
+  assert.equal(layer(`${region}-trail-casing`).paint['line-opacity'], 0.62);
+
+  const boundaries = layer(`${region}-orientation-boundaries`);
+  assert.equal(boundaries.source, base);
+  assert.equal(boundaries['source-layer'], 'boundary');
+  assert.equal(boundaries.minzoom, 4.5);
+  assert.deepEqual(boundaries.paint['line-dasharray'], [3, 2]);
+  assert.deepEqual(boundaries.paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+
+  assert.equal(layer(`${region}-place-labels`).minzoom, 7.25);
+  assert.equal(layer(`${region}-water-area-labels`).minzoom, 4.25);
+  assert.equal(layer(`${region}-water-line-labels`).minzoom, 8.25);
+  assert.equal(layer(`${region}-transportation-labels-roads-major`).minzoom, 9.75);
+  assert.deepEqual(layer(`${region}-place-labels`).paint['text-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 7.25, 0, 9.25, 0.85, 12.25, 1]);
+  assert.deepEqual(layer(`${region}-water-area-labels`).layout['text-size'],
+    ['interpolate', ['linear'], ['zoom'], 5, 10, 9, 12, 14, 15.2]);
+  assert.equal(layer(`${region}-place-labels-peaks`).minzoom, 9.75);
+  assert.equal(layer(`${region}-peak-icons`).minzoom, 8.3);
+  assert.ok(harness.images.has(`terrain-lab-ultralight-no-terrain-peak`));
+  assert.ok(harness.images.has(`terrain-lab-ultralight-no-terrain-camp`));
+
+  const casingOrder = harness.order.indexOf(`${region}-orientation-major-road-casing`);
+  const coreOrder = harness.order.indexOf(`${region}-orientation-major-roads`);
+  const trailOrder = harness.order.indexOf(`${region}-trails`);
+  assert.ok(casingOrder >= 0 && coreOrder > casingOrder && trailOrder > coreOrder);
+
+  // Reapplication is deterministic: fixed expressions are replayed and the
+  // supplemental orientation layers are updated rather than duplicated.
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  for (const id of [
+    `${region}-orientation-major-road-casing`,
+    `${region}-orientation-major-roads`,
+    `${region}-orientation-major-road-labels`,
+    `${region}-orientation-boundaries`,
+    `${region}-landcover-fill`
+  ]) {
+    assert.equal(harness.order.filter(candidate => candidate === id).length, 1, id);
+  }
+  assert.deepEqual(harness.layer(`${region}-contours-index`).paint['line-width'],
+    ['interpolate', ['linear'], ['zoom'], 6, 0.45, 8, 0.68, 10, 0.98, 12, 1.32, 15, 1.82]);
+});
+
+test('ultralight no-terrain strengthens authored protected-area boundaries without duplicating them', () => {
+  const region = 'tahoe';
+  const base = `${region}-base`;
+  const layers = hydroMockLayers(region);
+  const coverage = layers.pop();
+  layers.push(
+    {id: `${region}-boundary-fill`, type: 'fill', source: base, 'source-layer': 'boundary', paint: {'fill-opacity': 0.1}},
+    {id: `${region}-boundary-line`, type: 'line', source: base, 'source-layer': 'boundary', paint: {'line-dasharray': [3, 2]}},
+    coverage
+  );
+  const harness = createMockStyleMap(region, layers);
+  harness.map.setTerrain = () => {};
+  const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  const layer = harness.layer;
+
+  assert.deepEqual(layer(`${region}-boundary-fill`).paint['fill-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5, 0.04, 8, 0.07, 12, 0.1]);
+  assert.deepEqual(layer(`${region}-boundary-line`).paint['line-width'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]);
+  assert.deepEqual(layer(`${region}-boundary-line`).paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+  assert.deepEqual(layer(`${region}-boundary-line`).paint['line-dasharray'], [3, 2]);
+  assert.equal(layer(`${region}-orientation-boundaries`), undefined);
+  assert.ok(harness.order.indexOf(`${region}-boundary-line`) < harness.order.indexOf(`${region}-roads`));
 });

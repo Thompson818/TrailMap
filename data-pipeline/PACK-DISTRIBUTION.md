@@ -33,9 +33,20 @@ publishing policy are owned separately.
       "sha256": "<64 lowercase-or-uppercase hex chars>",
       "downloadURL": "https://github.com/OWNER/trailmap-region-packs/releases/download/TAG/file.trailmappack"
     }
-  ]
+  ],
+  "routesIndex": {
+    "url": "https://github.com/OWNER/trailmap-region-packs/releases/download/routes-index-2026-01/routes-index-7f3c.example.json.gz",
+    "schemaVersion": 2,
+    "encoding": "gzip",
+    "bytes": 183442,
+    "sha256": "<64 lowercase hex of exact compressed bytes>"
+  }
 }
 ```
+
+The top-level `routesIndex` descriptor is optional. Older clients ignore it.
+A malformed or unsupported route index must never make an otherwise valid map
+pack uninstallable; it only makes repository-wide route search unavailable.
 
 Client-side validation rejects the whole catalog when any entry has:
 
@@ -88,9 +99,17 @@ geometry:
   "schemaVersion": 1,
   "regionID": "glacier-national-park",
   "revision": "2026-12-29.1",
-  "routes": [{"id": "highline-trail", "name": "Highline Trail"}]
+  "routes": [{"id": "highline-trail", "name": "Highline Trail", "distanceMeters": 17700, "gainMeters": 1200}]
 }
 ```
+
+`distanceMeters` and `gainMeters` are optional, non-negative finite JSON
+numbers in meters. Either or both may be omitted when unknown; consumers must
+treat absence as unknown rather than zero. They are scalar summary metadata
+for search rows, not geometry, and are compatible with row consumers that use
+only `id` and `name`. No other route-level fields are part of schemaVersion 1
+yet: coordinates, geometry or profile blobs, bounding boxes, provenance blobs,
+and user data must remain in the pack or its private build records.
 
 Keep route IDs unique within a pack and stable across revisions for the same
 route, including when its display name changes. Do not reuse an ID for a
@@ -108,9 +127,92 @@ An unavailable, invalid, or mismatched index also cannot confirm that a pack
 has no routes. Only a validated index with an empty `routes` array confirms an
 empty index for that pack revision.
 
+#### Producing and validating the artifact
+
+`scripts/build-route-index.py` is the producer-side reference implementation.
+It reads a schema-v2 `routes.sqlite`, requires `PRAGMA user_version=2`, checks
+the database `regionID` and `compatibleMapRevision` literally against the
+public catalog tuple, requires every row to be `published`, requires unique
+lowercase slug IDs and non-empty names, and emits no geometry or profile data.
+Rows are sorted by ascending route ID because IDs are stable even when display
+names change. The canonical artifact is UTF-8 compact JSON with one trailing
+newline, fixed key order, no timestamps, and integral metric values emitted
+without a fractional suffix. Its default cap is 1 MiB; the CLI report always
+includes the route count, actual byte count, and cap.
+
+```sh
+python scripts/build-route-index.py build \
+  --database path/to/routes.sqlite \
+  --region-id glacier-national-park \
+  --revision 2026-12-29.1 \
+  --output glacier-route-index.json \
+  --json
+
+python scripts/build-route-index.py validate \
+  --index glacier-route-index.json \
+  --region-id glacier-national-park \
+  --revision 2026-12-29.1 \
+  --json
+```
+
+The producer includes documented `distanceMeters`/`gainMeters` metrics by
+default for useful search rows; `--no-metrics` emits the minimal `id`/`name`
+rows. The positional input form and flat `--mode build`/`--mode validate`
+spellings are also accepted for release-script compatibility. Validate mode
+checks the schema version, exact region/revision strings, byte cap, required
+and allowed keys, unique IDs, canonical ordering, non-empty names, and metric
+types. It rejects duplicate IDs and revision mismatches with exit status 1.
+Checksums and byte counts are useful local release evidence, but they are not
+fields in the schemaVersion-1 index or its catalog descriptor; do not invent
+them there.
+
+If any producer or index validation step fails, leave `routeIndex` absent.
+That means the pack is unindexed; do not represent the routes as searchable
+from remote index data and do not treat the failure as approval.
+
 Phase 1 implements manifest decoding only. The catalog and index examples
 describe the contract for later integration; no production catalogs, archives,
 endpoints, or publishing settings change.
+
+### Repository-wide routes index (schemaVersion 2)
+
+For unified cross-repository route search, the preferred artifact is one
+small immutable gzip-compressed index per repository, referenced by the
+optional top-level `routesIndex` descriptor shown in the catalog example.
+The descriptor is additive to catalog schemaVersion 1; it does not replace or
+alter per-pack install validation. Its compressed artifact is validated by
+exact byte count and SHA-256 before decompression. Unsupported or invalid
+index data affects only route search, never pack installation.
+
+The schema-v2 artifact is repository-neutral JSON with format
+`trailmap-routes-index`; pack sections are keyed by exact `regionID` and
+`packRevision` and contain public route metadata only: stable route IDs,
+names/normalized names, trip type, summary metrics, bounds, endpoints,
+revisions, and source-qualified difficulty/area metadata. It must not contain
+geometry, elevation profiles, provenance payloads, custom/user data, URLs,
+or executable content. Absence of a pack section means unindexed/unknown;
+only a validated empty `routes` array means no routes for that exact indexed
+pack revision.
+
+The artifact is bound externally by `(repository catalog URL, artifact sha256,
+regionID, packRevision, routeID)`. Every indexed section must exactly match
+the candidate catalog's region ID, revision, name, and pack kind. Missing
+sections are allowed; extra or mismatched sections invalidate the whole
+artifact. Resource caps are release gates, not targets: at most 2 MiB
+compressed, 8 MiB decompressed, 512 packs, 20,000 routes per artifact, and
+2,000 routes per pack. `ultralight` sections must not contain routes.
+
+Generate the artifact deterministically from validated schema-v2
+`routes.sqlite` files, never from divergent hand-written route rows. Use
+canonical JSON, sorted packs/routes, gzip level 9 with zero modification time,
+no stored filename, and a publisher-supplied frozen release timestamp. Build
+twice from the same inputs and require the same compressed SHA-256. Publish
+immutable pack and index assets first, verify them anonymously, and update
+`catalog.json` last. See `Plans/TrailMap-Repository-Route-Search.md` for the
+full client cache, privacy, merge, install-action, and validation contract.
+The legacy per-pack schemaVersion-1 form above remains compatibility history;
+new unified search implementations should use the repository-wide schema-v2
+artifact.
 
 ## Download and install flow
 
@@ -170,6 +272,29 @@ verifying its byte count and digest. Before publication:
 - Assign a new revision to modified packs. Regenerate the included catalog's
   compatible-map revision and dependency digests, update the manifest and
   verify the actual archive inventory.
+
+For a pack that will advertise the per-pack schemaVersion-1 compatibility
+index, generate the catalog `routeIndex` descriptor only in the
+verified-release flow:
+
+1. Validate the exact staged archive inventory and schema-v2
+   `routes.sqlite` locally, then upload the immutable `.trailmappack` release
+   asset.
+2. Download that pack asset anonymously, without GitHub credentials or a
+   browser session, and verify the expected byte count and SHA-256 before
+   trusting the revision for publication.
+3. After that anonymous pack verification, run
+   `scripts/build-route-index.py build` against the same retained
+   `routes.sqlite`, using the exact public `regionID` and pack `revision`.
+   Run the tool's `validate` mode on the resulting JSON. Publish that small
+   index as its own immutable HTTPS release asset, download it anonymously,
+   and validate the downloaded copy against the same tuple and byte cap.
+4. Only then materialize the catalog field as
+   `"routeIndex": {"url": "<final anonymous HTTPS asset URL>", "schemaVersion": 1}`.
+   The schemaVersion-1 descriptor has no digest or byte-count fields; record
+   those only as external release evidence if desired. Publish the catalog
+   last. If any verification fails, omit `routeIndex` rather than marking the
+   revision searchable from an invalid index.
 
 For the first-device trial, leave the target region uninstalled on the test
 phone. In Library > Import Offline Region Maps, select the official source,

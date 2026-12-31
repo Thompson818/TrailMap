@@ -105,6 +105,31 @@ compareStyles['field-atlas-pro'] = {
   }
 };
 
+// Web-first no-DEM ultralight candidate. The palette stays close to Field
+// Atlas Pro so the comparison isolates the loss of hillshade rather than
+// testing a new saturated color system. The extra tokens are used only by the
+// orientation compensation pass: contours, hydrology, major roads, boundaries,
+// and low-zoom labels have to carry the terrain meaning explicitly.
+compareStyles['ultralight-no-terrain'] = {
+  ...compareStyles['field-atlas-pro'],
+  ground: '#f4eddb', forest: '#c3d0ae', water: '#9cc6d1', stream: '#3f7a8c',
+  contour: '#8a7050', contourIndex: '#755c3f', road: '#596064', majorRoad: '#4f575c',
+  minor: '#7c776d', track: '#756552', trail: '#9e4127',
+  ink: '#273027', hydroInk: '#25586a', campInk: '#315a3a', trailInk: '#74301f',
+  halo: '#f7f0df', relief: 0, noTerrain: true,
+  boundary: '#687765', peakLabelZoom: 9.75,
+  labelZoomShift: {
+    ...compareStyles['field-atlas-pro'].labelZoomShift,
+    'transportation-labels-roads-major': 0.75,
+    'place-labels': 0.75,
+    'place-labels-towns': 0.75,
+    'place-labels-peaks': 0.75,
+    'place-labels-peaks-ele': 0.75,
+    'water-area-labels': 0.75,
+    'water-line-labels': 0.75
+  }
+};
+
 // Mirrors the current iPhone native 2D cartography's pack-specific relief tones.
 function nativeReliefTones(region) {
   if (region === 'yosemite') return ['rgba(241, 231, 207, 0.72)', 'rgba(27, 36, 42, 0.46)', 'rgba(0, 0, 0, 0)'];
@@ -453,6 +478,314 @@ function applyPrototypeSymbols(map, region, theme, p) {
   upsertLayer(map, campIconSpec(region, sourceId, images.camp, p.campIconZoom), `${region}-service-labels-overnight`);
 }
 
+function zoomInterpolation(stops) {
+  return ['interpolate', ['linear'], ['zoom'], ...stops];
+}
+
+function setLayerMinZoom(map, id, minzoom) {
+  if (!map.getLayer(id) || typeof map.setLayerZoomRange !== 'function') return;
+  const layer = serializedLayer(map, id);
+  const maxzoom = typeof layer?.maxzoom === 'number' && layer.maxzoom < 24 ? layer.maxzoom : 24;
+  map.setLayerZoomRange(id, minzoom, maxzoom);
+}
+
+function majorRoadWidth(stops) {
+  const expression = ['interpolate', ['linear'], ['zoom']];
+  for (const [zoom, motorway, trunk, primary, fallback] of stops) {
+    expression.push(zoom, ['match', ['get', 'highway'],
+      'motorway', motorway,
+      'trunk', trunk,
+      'primary', primary,
+      fallback]);
+  }
+  return expression;
+}
+
+function orientationMajorRoadSpecs(region, sourceId, p) {
+  const roadFilter = ['all',
+    ['==', ['geometry-type'], 'LineString'],
+    ['in', ['get', 'highway'], ['literal', ['motorway', 'trunk', 'primary']]]
+  ];
+  const labelFilter = ['all', ...roadFilter.slice(1), ['any', ['has', 'ref'], ['has', 'name']]];
+  return [
+    {
+      id: `${region}-orientation-major-road-casing`,
+      type: 'line', source: sourceId, 'source-layer': 'transportation', minzoom: 5,
+      filter: roadFilter,
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {
+        'line-color': p.halo,
+        'line-width': majorRoadWidth([
+          [5, 2.10, 1.80, 1.35, 1.25],
+          [8, 2.75, 2.35, 1.75, 1.55],
+          [12, 3.75, 3.25, 2.45, 2.15],
+          [15, 5.00, 4.40, 3.30, 2.90]
+        ]),
+        'line-opacity': zoomInterpolation([5, 0.24, 7, 0.48, 10, 0.68, 13, 0.78])
+      }
+    },
+    {
+      id: `${region}-orientation-major-roads`,
+      type: 'line', source: sourceId, 'source-layer': 'transportation', minzoom: 5,
+      filter: roadFilter,
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {
+        'line-color': p.majorRoad,
+        'line-width': majorRoadWidth([
+          [5, 1.15, 0.95, 0.60, 0.55],
+          [8, 1.65, 1.35, 0.90, 0.80],
+          [12, 2.45, 2.05, 1.45, 1.25],
+          [15, 3.45, 2.95, 2.10, 1.85]
+        ]),
+        'line-opacity': zoomInterpolation([5, 0.38, 7, 0.66, 10, 0.88, 13, 0.96])
+      }
+    },
+    {
+      id: `${region}-orientation-major-road-labels`,
+      type: 'symbol', source: sourceId, 'source-layer': 'transportation', minzoom: 5.4,
+      filter: labelFilter,
+      layout: {
+        'symbol-placement': 'line',
+        'text-field': ['case', ['has', 'ref'], ['get', 'ref'], ['get', 'name']],
+        'text-font': [p.networkFont],
+        'text-size': zoomInterpolation([5, 8.2, 8, 9.2, 12, 10.8, 15, 11.8]),
+        'symbol-spacing': 520,
+        'text-keep-upright': true,
+        'text-max-angle': 28,
+        'text-padding': 3,
+        'symbol-sort-key': 7,
+        'text-optional': true
+      },
+      paint: {
+        'text-color': p.majorRoad,
+        'text-halo-color': p.halo,
+        'text-halo-width': 1.35,
+        'text-halo-blur': 0.15,
+        'text-opacity': zoomInterpolation([5.4, 0, 6.5, 0.5, 9, 0.78, 13, 0.9])
+      }
+    }
+  ];
+}
+
+function boundaryLineColor(fallback) {
+  return ['match', ['get', 'agency'],
+    'National Park', '#c47769',
+    'National Forest', '#698c76',
+    'State Park', '#d39b58',
+    'BLM', '#9c83ba',
+    fallback];
+}
+
+function orientationBoundarySpec(region, sourceId, p) {
+  return {
+    id: `${region}-orientation-boundaries`,
+    type: 'line', source: sourceId, 'source-layer': 'boundary', minzoom: 4.5,
+    layout: {'line-join': 'round'},
+    paint: {
+      'line-color': boundaryLineColor(p.boundary),
+      'line-width': zoomInterpolation([4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]),
+      'line-opacity': zoomInterpolation([4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]),
+      'line-dasharray': [3, 2]
+    }
+  };
+}
+
+function vegetationSpec(region, sourceId, p) {
+  return {
+    id: `${region}-landcover-fill`,
+    type: 'fill', source: sourceId, 'source-layer': 'landcover',
+    filter: ['any',
+      ['in', ['get', 'natural'], ['literal', ['wood', 'forest', 'glacier', 'bare_rock', 'wetland', 'scree', 'talus']]],
+      ['in', ['get', 'landuse'], ['literal', ['forest']]]
+    ],
+    paint: {
+      // Keep the existing muted earth palette, but do not flatten every retained
+      // ultralight landcover class into forest green. These are material cues,
+      // not a saturation or elevation tint.
+      'fill-color': ['match', ['coalesce', ['get', 'natural'], ['get', 'landuse'], ''],
+        'glacier', '#d8e3e3',
+        'bare_rock', '#cec5b4',
+        'scree', '#cbc2b1',
+        'talus', '#c8bdae',
+        'wetland', '#b8c7b2',
+        'wood', p.forest,
+        'forest', p.forest,
+        p.forest],
+      'fill-opacity': zoomInterpolation([5, 0.12, 8, 0.20, 11, 0.27, 14, 0.32])
+    }
+  };
+}
+
+function applyUltralightContours(map, region, p) {
+  const minor = `${region}-contours-minor`;
+  const index = `${region}-contours-index`;
+  if (map.getLayer(minor)) {
+    map.setPaintProperty(minor, 'line-color', p.contour);
+    map.setPaintProperty(minor, 'line-width', zoomInterpolation([11, 0.25, 13, 0.5, 15, 0.72]));
+    map.setPaintProperty(minor, 'line-opacity', zoomInterpolation([11, 0, 12, 0.22, 13, 0.36, 15, 0.5]));
+  }
+  if (map.getLayer(index)) {
+    map.setPaintProperty(index, 'line-color', p.contourIndex);
+    map.setPaintProperty(index, 'line-width', zoomInterpolation([6, 0.45, 8, 0.68, 10, 0.98, 12, 1.32, 15, 1.82]));
+    map.setPaintProperty(index, 'line-opacity', zoomInterpolation([6, 0, 7, 0.16, 9, 0.36, 11, 0.6, 13, 0.75, 15, 0.82]));
+  }
+  for (const suffix of ['contour-labels', 'contour-labels-index']) {
+    const id = `${region}-${suffix}`;
+    if (!map.getLayer(id)) continue;
+    setLayerMinZoom(map, id, 9.5);
+    map.setPaintProperty(id, 'text-color', p.contourIndex);
+    map.setPaintProperty(id, 'text-halo-color', p.halo);
+    map.setPaintProperty(id, 'text-halo-width', 1.35);
+    map.setPaintProperty(id, 'text-opacity', zoomInterpolation([9.5, 0, 10.5, 0.55, 12, 0.75, 14, 0.88]));
+    map.setLayoutProperty(id, 'text-size', zoomInterpolation([9, 8.5, 12, 9.5, 15, 10.5]));
+    moveLayerBefore(map, id, coverageBeforeId(map));
+  }
+}
+
+function applyUltralightWaterVegetation(map, region, p) {
+  const sourceId = `${region}-base`;
+  if (typeof map.getSource !== 'function' || map.getSource(sourceId)) {
+    upsertLayer(map, vegetationSpec(region, sourceId, p), `${region}-water-fill`);
+  }
+  const waterFill = `${region}-water-fill`;
+  if (map.getLayer(waterFill)) {
+    map.setPaintProperty(waterFill, 'fill-color', p.water);
+    map.setPaintProperty(waterFill, 'fill-opacity', zoomInterpolation([5, 0.34, 8, 0.54, 11, 0.68]));
+  }
+  const waterLineSpecs = [
+    ['water-line-river', 6.5,
+      zoomInterpolation([6, 0.7, 9, 1.55, 12, 2.25, 15, 3.1]),
+      zoomInterpolation([6, 0, 7, 0.48, 9, 0.74, 12, 0.9])],
+    ['water-line-stream', 10.5,
+      zoomInterpolation([10, 0.45, 13, 1.05, 15, 1.65]),
+      zoomInterpolation([10.5, 0, 12, 0.5, 14, 0.68])],
+    ['water-line-intermittent', 12,
+      zoomInterpolation([12, 0.5, 15, 1.35]),
+      zoomInterpolation([12, 0, 13.5, 0.42, 15, 0.52])]
+  ];
+  for (const [suffix, minzoom, width, opacity] of waterLineSpecs) {
+    const id = `${region}-${suffix}`;
+    if (!map.getLayer(id)) continue;
+    setLayerMinZoom(map, id, minzoom);
+    map.setPaintProperty(id, 'line-color', p.stream);
+    map.setPaintProperty(id, 'line-width', width);
+    map.setPaintProperty(id, 'line-opacity', opacity);
+  }
+  const waterArea = `${region}-water-area-labels`;
+  if (map.getLayer(waterArea)) {
+    map.setLayoutProperty(waterArea, 'text-size', zoomInterpolation([5, 10, 9, 12, 14, 15.2]));
+    map.setPaintProperty(waterArea, 'text-opacity', zoomInterpolation([5, 0, 6, 0.58, 9, 0.9, 12, 1]));
+  }
+  const waterLines = `${region}-water-line-labels`;
+  if (map.getLayer(waterLines)) {
+    map.setLayoutProperty(waterLines, 'text-size', zoomInterpolation([8, 8.5, 12, 10, 15, 12]));
+    map.setPaintProperty(waterLines, 'text-opacity', zoomInterpolation([8, 0, 9.5, 0.65, 12, 0.9]));
+  }
+  for (const suffix of ['place-labels', 'place-labels-towns']) {
+    const id = `${region}-${suffix}`;
+    if (map.getLayer(id)) {
+      map.setLayoutProperty(id, 'text-size', zoomInterpolation([5, 10, 8, 11.5, 12, 13, 15, 14.5]));
+    }
+  }
+  for (const suffix of ['place-labels-peaks', 'place-labels-peaks-ele']) {
+    const id = `${region}-${suffix}`;
+    if (map.getLayer(id)) {
+      map.setLayoutProperty(id, 'text-size', zoomInterpolation([9, 10, 12, 12, 15, 13.5]));
+    }
+  }
+}
+
+function applyUltralightNetwork(map, region, p) {
+  const roads = `${region}-roads`;
+  if (map.getLayer(roads)) {
+    map.setPaintProperty(roads, 'line-color', p.road);
+    map.setPaintProperty(roads, 'line-width', [
+      'interpolate', ['linear'], ['zoom'],
+      5, ['match', ['get', 'highway'], 'primary', 0.7, 'secondary', 0.45, 'tertiary', 0.2, 0.35],
+      9, ['match', ['get', 'highway'], 'primary', 1.1, 'secondary', 0.85, 'tertiary', 0.55, 0.7],
+      12, ['match', ['get', 'highway'], 'primary', 1.8, 'secondary', 1.5, 'tertiary', 1.15, 1.3],
+      15, ['match', ['get', 'highway'], 'primary', 2.8, 'secondary', 2.45, 'tertiary', 2.0, 2.2]
+    ]);
+    map.setPaintProperty(roads, 'line-opacity', zoomInterpolation([5, 0.1, 7, 0.3, 9, 0.75, 12, 0.96]));
+  }
+  const minor = `${region}-roads-minor`;
+  if (map.getLayer(minor)) {
+    map.setPaintProperty(minor, 'line-color', p.minor);
+    map.setPaintProperty(minor, 'line-width', zoomInterpolation([9, 0.55, 12, 1.2, 15, 2.2]));
+    map.setPaintProperty(minor, 'line-opacity', zoomInterpolation([9, 0.04, 11, 0.3, 13, 0.72, 15, 0.9]));
+  }
+  const networkWidths = [
+    ['trails', zoomInterpolation([8, 1, 11, 1.5, 13, 2.2, 15, 3.1]), zoomInterpolation([8, 0.45, 10, 0.8, 12, 0.96]), [1.35, 1.25]],
+    ['tracks', zoomInterpolation([8, 0.85, 11, 1.2, 13, 1.7, 15, 2.5]), zoomInterpolation([9, 0.25, 11, 0.55, 13, 0.9]), [3, 1.6]]
+  ];
+  for (const [suffix, width, opacity, dash] of networkWidths) {
+    const id = `${region}-${suffix}`;
+    if (!map.getLayer(id)) continue;
+    map.setPaintProperty(id, 'line-color', suffix === 'trails' ? p.trail : p.track);
+    map.setPaintProperty(id, 'line-width', width);
+    map.setPaintProperty(id, 'line-opacity', opacity);
+    map.setPaintProperty(id, 'line-dasharray', dash);
+  }
+  for (const [suffix, opacity] of [['trail-casing', 0.62], ['track-casing', 0.48]]) {
+    const id = `${region}-${suffix}`;
+    if (!map.getLayer(id)) continue;
+    map.setPaintProperty(id, 'line-color', p.halo);
+    map.setPaintProperty(id, 'line-opacity', opacity);
+  }
+
+  const sourceId = `${region}-base`;
+  if (typeof map.getSource === 'function' && !map.getSource(sourceId)) return;
+  const networkBefore = map.getLayer(`${region}-trail-casing`) ? `${region}-trail-casing` : roads;
+  const [casing, core, labels] = orientationMajorRoadSpecs(region, sourceId, p);
+  upsertLayer(map, casing, networkBefore);
+  upsertLayer(map, core, networkBefore);
+  upsertLayer(map, labels, coverageBeforeId(map));
+}
+
+function applyUltralightBoundaries(map, region, p) {
+  const fill = `${region}-boundary-fill`;
+  const line = `${region}-boundary-line`;
+  if (map.getLayer(fill)) {
+    map.setPaintProperty(fill, 'fill-opacity', zoomInterpolation([5, 0.04, 8, 0.07, 12, 0.1]));
+    moveLayerBefore(map, fill, `${region}-water-fill`);
+  }
+  const width = zoomInterpolation([4.5, 0.55, 7, 1.05, 10, 1.55, 13, 2.1]);
+  const opacity = zoomInterpolation([4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+  if (map.getLayer(line)) {
+    map.setPaintProperty(line, 'line-color', boundaryLineColor(p.boundary));
+    map.setPaintProperty(line, 'line-width', width);
+    map.setPaintProperty(line, 'line-opacity', opacity);
+    map.setPaintProperty(line, 'line-dasharray', [3, 2]);
+    moveLayerBefore(map, line, `${region}-roads`);
+    return;
+  }
+  const sourceId = `${region}-base`;
+  if (typeof map.getSource === 'function' && !map.getSource(sourceId)) return;
+  upsertLayer(map, orientationBoundarySpec(region, sourceId, p), `${region}-roads`);
+}
+
+function applyUltralightNoTerrain(map, region, p) {
+  // The candidate is intentionally terrainless. In addition to hiding the
+  // hillshade layer, drop any live terrain mesh so an imported comparison cannot
+  // accidentally reintroduce DEM meaning through 3D relief.
+  if (typeof map.setTerrain === 'function') map.setTerrain(null);
+  const prefix = `${region}-`;
+  for (const layer of map.getStyle().layers) {
+    if (!layer.id.startsWith(prefix)) continue;
+    const role = layer.id.slice(prefix.length);
+    if (layer.type === 'hillshade') {
+      map.setPaintProperty(layer.id, 'hillshade-exaggeration', 0);
+      map.setLayoutProperty(layer.id, 'visibility', 'none');
+    } else if (role === 'terrain-mask') {
+      map.setLayoutProperty(layer.id, 'visibility', 'none');
+    }
+  }
+  applyUltralightContours(map, region, p);
+  applyUltralightWaterVegetation(map, region, p);
+  applyUltralightNetwork(map, region, p);
+  applyUltralightBoundaries(map, region, p);
+}
+
 function applyCompareStyle(map, region, theme) {
   const p = compareStyles[theme];
   if (!p || !map || typeof map.getStyle !== 'function') return;
@@ -510,4 +843,8 @@ function applyCompareStyle(map, region, theme) {
   if (p.zoomfadeFast) applyFastAccessFade(map, region);
   applyLabelZoomShifts(map, region, p.labelZoomShift);
   if (p.prototypeIcons) applyPrototypeSymbols(map, region, theme, p);
+  // The no-terrain compensation pass runs after the shared Pro label/icon
+  // treatment. It owns the final network, contour, hydrology, boundary, and
+  // DEM-visibility state instead of layering hidden hillshade tweaks on top.
+  if (p.noTerrain) applyUltralightNoTerrain(map, region, p);
 }

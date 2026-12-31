@@ -1,0 +1,1 @@
+synthetic elevation artifact for schema-v2 fixture; not an elevation grid

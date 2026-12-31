@@ -1,0 +1,39 @@
+{
+  "routes": [
+    {
+      "decision": "approved",
+      "endName": "Destination",
+      "id": "angora-ridge-loop",
+      "routeRevision": 1,
+      "startName": "Trailhead",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "warnings": [
+        "fixture-string-review"
+      ]
+    },
+    {
+      "decision": "approved",
+      "endName": "Destination",
+      "id": "echo-lakes-trail",
+      "routeRevision": 1,
+      "startName": "Trailhead",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "warnings": []
+    },
+    {
+      "decision": "approved",
+      "endName": "Destination",
+      "id": "tallac-summit-route",
+      "routeRevision": 1,
+      "startName": "Trailhead",
+      "updatedAt": "2026-12-28T00:00:00Z",
+      "warnings": [
+        {
+          "message": "Fixture structured warning.",
+          "type": "fixture-object-review"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -1,23 +1,61 @@
 {
   "artifacts": [
     {
-      "bytes": 45056,
+      "bytes": 57344,
       "catalogRevision": "fixture-routes-1",
       "compatibleMapRevision": "fixture-map-1",
       "dependencies": {
-        "cartography": "fixture-cartography-sha256",
-        "routing": "fixture-routing-sha256",
-        "terrain": "fixture-terrain-sha256"
+        "cartography": "52d4c06c6480fc2330ce1a6c8fb00cb099c916839ce5abb30fbe96ca31f1a172",
+        "elevationSha256": "31287308026fb0d309f2e6b18373f51c235fd9863d84d95b3356af5c87336ba2",
+        "elevationSourceRevision": "fixture-terrain-1",
+        "profileAlgorithm": "trailmap-median-3m-v1",
+        "profileSpacingMeters": 25,
+        "routing": "0893a5764a115897d45116054dc9ec95d1f4a1a763ef7b1964cc70f0c1d450f8",
+        "routingRevision": "fixture-routing-1",
+        "routingSha256": "0893a5764a115897d45116054dc9ec95d1f4a1a763ef7b1964cc70f0c1d450f8",
+        "terrain": "31287308026fb0d309f2e6b18373f51c235fd9863d84d95b3356af5c87336ba2",
+        "verticalDatum": "NAVD88"
       },
-      "downloadBytes": 45056,
+      "downloadBytes": 57344,
       "encoding": "identity",
       "filename": "routes.sqlite",
       "id": "includedRoutes",
-      "installedBytes": 45056,
+      "installedBytes": 57344,
       "regionID": "tahoe-desolation",
       "required": false,
+      "routeCount": 3,
       "schemaVersion": 2,
-      "sha256": "d251ba04848c809799528105ad840043706511ff38aa8d7a79f3dd9c6bb1b352"
+      "sha256": "7f8832164f8e75d9dd0be35a8af4e60215132403f74b2116a27da9ef8adbcdc9"
+    },
+    {
+      "bytes": 70,
+      "downloadBytes": 70,
+      "encoding": "identity",
+      "filename": "fixture-routing.txt",
+      "id": "routing",
+      "installedBytes": 70,
+      "required": false,
+      "sha256": "0893a5764a115897d45116054dc9ec95d1f4a1a763ef7b1964cc70f0c1d450f8"
+    },
+    {
+      "bytes": 73,
+      "downloadBytes": 73,
+      "encoding": "identity",
+      "filename": "fixture-elevation.txt",
+      "id": "terrain",
+      "installedBytes": 73,
+      "required": false,
+      "sha256": "31287308026fb0d309f2e6b18373f51c235fd9863d84d95b3356af5c87336ba2"
+    },
+    {
+      "bytes": 73,
+      "downloadBytes": 73,
+      "encoding": "identity",
+      "filename": "fixture-cartography.txt",
+      "id": "cartography",
+      "installedBytes": 73,
+      "required": false,
+      "sha256": "52d4c06c6480fc2330ce1a6c8fb00cb099c916839ce5abb30fbe96ca31f1a172"
     }
   ],
   "name": "Fixture Tahoe Routes",

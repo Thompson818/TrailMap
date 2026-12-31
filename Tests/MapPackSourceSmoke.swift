@@ -339,6 +339,29 @@ struct MapPackSourceSmoke {
                 "versioned built-in repository URLs, normalization, and first-wins dedupe")
         require(configured.allSatisfy(\.isOfficial), "versioned built-ins are marked official")
 
+        // Regression: real bundles deliver the version through plist bridging,
+        // where an integer NSNumber can satisfy `is Bool` on Darwin. Round-trip
+        // a binary plist so the parser sees bridged values, not Swift literals.
+        let roundTrip = try PropertyListSerialization.data(
+            fromPropertyList: ["version": 1, "repositories": Array(versionedEntries.prefix(3))],
+            format: .binary, options: 0)
+        let bridged = try PropertyListSerialization.propertyList(from: roundTrip, format: nil) as? [String: Any]
+        let bridgedDefinitions = OnlinePackCatalogSource.repositoryDefinitions(
+            repositoriesValue: bridged?["repositories"],
+            versionValue: bridged?["version"],
+            legacyCatalogURLValue: "https://example.com/legacy.json")
+        require(OnlinePackCatalogSource.makeOfficialRepositories(from: bridgedDefinitions).map(\.id) ==
+                [regionCatalog, thruHikeCatalog, ultralightCatalog],
+                "binary-plist bridged integer version keeps all three configured repositories")
+        for rejected in [NSNumber(value: true), NSNumber(value: 1.5)] {
+            let fallback = OnlinePackCatalogSource.repositoryDefinitions(
+                repositoriesValue: Array(versionedEntries.prefix(3)),
+                versionValue: rejected,
+                legacyCatalogURLValue: "https://example.com/legacy.json")
+            require(fallback.count == 1 && fallback[0].catalogURL == "https://example.com/legacy.json",
+                    "boolean or non-integer version \(rejected) falls back to the legacy catalog")
+        }
+
         let legacyDefinitions = OnlinePackCatalogSource.repositoryDefinitions(
             repositoriesValue: versionedEntries, versionValue: 2,
             legacyCatalogURLValue: "HTTPS://EXAMPLE.COM:443/Legacy.json")

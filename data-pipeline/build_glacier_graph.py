@@ -64,13 +64,29 @@ def iter_lines(path):
             yield json.loads(line)
 
 
+def line_coordinate_parts(geometry: dict) -> list[list]:
+    """Return line coordinate lists, preserving MultiLineString parts.
+
+    Boundary/corridor clipping can split one OSM way into disjoint parts.  The
+    original rectangular Glacier inputs were usually simple LineStrings, but
+    treating a MultiLineString as one continuous coordinate list would create a
+    false routable edge across the gap (and dropping it would lose connectivity).
+    """
+    geom_type = geometry.get('type')
+    if geom_type == 'LineString':
+        return [geometry.get('coordinates') or []]
+    if geom_type == 'MultiLineString':
+        return geometry.get('coordinates') or []
+    return []
+
+
 def build_graph(work: Path, bounds):
     west, south, east, north = bounds
     source = work / 'transportation.geojsonl'
     nodes = {}          # (lon,lat) rounded -> index
     node_coords = []
     directed = set()    # (ia, ib)
-    stats = {'ways': 0, 'skippedPermission': 0, 'skippedGeometry': 0}
+    stats = {'ways': 0, 'skippedPermission': 0, 'skippedGeometry': 0, 'multiLineParts': 0}
 
     def node_index(coord):
         key = (round(coord[0], 6), round(coord[1], 6))
@@ -87,14 +103,13 @@ def build_graph(work: Path, bounds):
         if highway not in TRAILS | ROADS:
             continue
         geom = feature.get('geometry') or {}
-        if geom.get('type') != 'LineString':
-            stats['skippedGeometry'] += 1
-            continue
-        coords = geom.get('coordinates') or []
-        if len(coords) < 2:
+        parts = [part for part in line_coordinate_parts(geom) if len(part) >= 2]
+        if not parts:
             stats['skippedGeometry'] += 1
             continue
         stats['ways'] += 1
+        if len(parts) > 1:
+            stats['multiLineParts'] += len(parts) - 1
         # Permission logic mirrors build_tahoe_development.source_osm.
         permitted = (props.get('foot') not in ('no', 'private') and
                      (props.get('access') not in ('no', 'private') or
@@ -104,19 +119,20 @@ def build_graph(work: Path, bounds):
         # also respect vehicle oneway for road classes when no foot override
         if oneway is None and highway in ROADS:
             oneway = props.get('oneway') if props.get('oneway') in ('yes', '1', 'true', '-1') else None
-        for a, b in zip(coords, coords[1:]):
-            if a == b:
-                continue
-            ia, ib = node_index(a), node_index(b)
-            if ia == ib:
-                continue
-            if not permitted:
-                stats['skippedPermission'] += 1
-                continue
-            if oneway != '-1':
-                directed.add((ia, ib))
-            if oneway not in ('yes', '1', 'true'):
-                directed.add((ib, ia))
+        for coords in parts:
+            for a, b in zip(coords, coords[1:]):
+                if a == b:
+                    continue
+                ia, ib = node_index(a), node_index(b)
+                if ia == ib:
+                    continue
+                if not permitted:
+                    stats['skippedPermission'] += 1
+                    continue
+                if oneway != '-1':
+                    directed.add((ia, ib))
+                if oneway not in ('yes', '1', 'true'):
+                    directed.add((ib, ia))
     return node_coords, sorted(directed), stats
 
 
@@ -218,18 +234,54 @@ def write_places_sqlite(work: Path, output: Path, bounds):
             best[normalized] = (prio, name, lon, lat)
 
     def rep_point(geom):
+        """Representative point for simple and multi-part place geometry.
+
+        The places index only needs a searchable point.  Multi-part inputs are
+        reduced to their largest/longest part rather than dropped; no part is
+        connected to another part, which is the important routing invariant.
+        """
+        def line_length(coords):
+            return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(coords, coords[1:]))
+
+        def ring_area(ring):
+            if len(ring) < 3:
+                return 0.0
+            return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
+
+        def polygon_area(rings):
+            if not rings:
+                return 0.0
+            return max(0.0, ring_area(rings[0]) - sum(ring_area(ring) for ring in rings[1:]))
+
         if not geom:
             return None
         t = geom.get('type')
         c = geom.get('coordinates')
         if t == 'Point' and c:
             return float(c[0]), float(c[1])
+        if t == 'MultiPoint' and c:
+            return float(c[0][0]), float(c[0][1])
         if t == 'LineString' and c:
             p = c[len(c) // 2]
             return float(p[0]), float(p[1])
+        if t == 'MultiLineString' and c:
+            part = max((part for part in c if part), key=line_length, default=None)
+            if part:
+                p = part[len(part) // 2]
+                return float(p[0]), float(p[1])
         if t == 'Polygon' and c and c[0]:
             ring = c[0]
             return (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+        if t == 'MultiPolygon' and c:
+            polygon = max((part for part in c if part and part[0]), key=polygon_area, default=None)
+            if polygon:
+                ring = polygon[0]
+                return (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+        if t == 'GeometryCollection':
+            for part in geom.get('geometries') or []:
+                point = rep_point(part)
+                if point is not None:
+                    return point
         return None
 
     for layer, default_kind in (('place.geojsonl', 'place'), ('water.geojsonl', 'water'),

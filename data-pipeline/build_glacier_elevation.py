@@ -31,12 +31,15 @@ latitude coordinate of every source row.
 
 Usage:
   python3 build_glacier_elevation.py [--output build/glacier-elevation]
+  python3 build_glacier_elevation.py --region-id <region> \
+      --validation-references <references.json> --bounds W,S,E,N --output <dir>
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
 import io
+import json
 import math
 import sqlite3
 import sys
@@ -53,6 +56,12 @@ from build_region_contours_from_terrarium import (  # noqa: E402
 )
 
 BOUNDS = (-114.25, 48.40, -113.12, 49.02)  # west, south, east, north
+DEFAULT_REGION_ID = 'glacier-national-park'
+DEFAULT_VALIDATION_REFERENCES = [
+    {'name': 'Logan Pass', 'lon': -113.7117, 'lat': 48.6967, 'expectedMeters': 2026.0},
+    {'name': 'Mount Cleveland', 'lon': -113.8481, 'lat': 48.9249, 'expectedMeters': 3194.0},
+    {'name': 'Lake McDonald surface', 'lon': -113.9360, 'lat': 48.5690, 'expectedMeters': 960.0},
+]
 STEP_LON = 1.0 / 9000.0    # degrees/pixel, same as Tahoe elevation.sqlite
 STEP_LAT = 1.0 / 12000.0
 BLOCK = 256
@@ -128,7 +137,7 @@ def load_mosaic(source: Path, bounds):
     return lons, lats_desc[::-1].copy(), np.flipud(elevation), z
 
 
-def build(bounds, out_dir: Path):
+def build(bounds, out_dir: Path, region_id: str = DEFAULT_REGION_ID):
     west, south, east, north = bounds
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -171,7 +180,7 @@ def build(bounds, out_dir: Path):
         'INSERT INTO grid VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         (1, west, north, STEP_LON, STEP_LAT, columns, rows, 'int16-le',
          'EPSG:4326', 'NAVD88', NODATA,
-         f'glacier-terrarium-z{zsrc}-{time.strftime("%Y%m%d")}'))
+         f'{region_id}-terrarium-z{zsrc}-{time.strftime("%Y%m%d")}'))
     db.commit()
 
     total_bytes = 0
@@ -281,15 +290,62 @@ def swift_height(db_path, lon, lat):
     return total
 
 
-def validate(db_path):
+def load_validation_references(path: Path):
+    """Load validation points from a small JSON file or region config.
+
+    Accepted shapes are either a bare array, ``{"references": [...]}``,
+    ``{"validationReferences": [...]}``, or a region config containing
+    ``elevation.validationReferences``.  Each reference requires ``name``,
+    ``lon``, ``lat`` and ``expectedMeters`` (``elevationMeters`` is accepted as
+    a synonym).  Keeping these outside the script prevents Glacier landmarks
+    from becoming silent validation truth for other regions.
+    """
+    payload = json.loads(Path(path).read_text(encoding='utf-8'))
+    if isinstance(payload, list):
+        raw_refs = payload
+    elif isinstance(payload, dict):
+        if isinstance(payload.get('references'), list):
+            raw_refs = payload['references']
+        elif isinstance(payload.get('validationReferences'), list):
+            raw_refs = payload['validationReferences']
+        elif isinstance((payload.get('elevation') or {}).get('validationReferences'), list):
+            raw_refs = payload['elevation']['validationReferences']
+        else:
+            raise ValueError(f'no validation reference array found in {path}')
+    else:
+        raise ValueError(f'validation references in {path} must be an array or object')
+
+    references = []
+    for index, item in enumerate(raw_refs):
+        if not isinstance(item, dict):
+            raise ValueError(f'validation reference {index} must be an object')
+        expected = item.get('expectedMeters', item.get('elevationMeters'))
+        try:
+            name = str(item['name']).strip()
+            lon = float(item['lon'])
+            lat = float(item['lat'])
+            expected = float(expected)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'validation reference {index} requires name/lon/lat/expectedMeters') from exc
+        if not name or not all(math.isfinite(value) for value in (lon, lat, expected)):
+            raise ValueError(f'validation reference {index} has a blank name or non-finite number')
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            raise ValueError(f'validation reference {index} is outside WGS84 longitude/latitude')
+        references.append({'name': name, 'lon': lon, 'lat': lat, 'expectedMeters': expected})
+    if not references:
+        raise ValueError(f'validation references in {path} are empty')
+    return references
+
+
+def validate(db_path, references=None):
     print('\nvalidation (Swift-reader round-trip):', flush=True)
-    refs = [
-        ('Logan Pass', -113.7117, 48.6967, 2026.0),
-        ('Mount Cleveland', -113.8481, 48.9249, 3194.0),
-        ('Lake McDonald surface', -113.9360, 48.5690, 960.0),
-    ]
+    refs = DEFAULT_VALIDATION_REFERENCES if references is None else references
+    if not refs:
+        print('  no validation references configured; skipped', flush=True)
+        return []
     results = []
-    for name, lon, lat, expected in refs:
+    for ref in refs:
+        name, lon, lat, expected = ref['name'], ref['lon'], ref['lat'], ref['expectedMeters']
         got = swift_height(db_path, lon, lat)
         diff = None if got is None else got - expected
         print(f'  {name}: sampled {got} m (reference ~{expected} m, diff '
@@ -298,16 +354,44 @@ def validate(db_path):
     return results
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path,
-                        default=Path(__file__).parent / 'build' / 'glacier-elevation')
+                        help='output directory; defaults to build/glacier-elevation for Glacier, '
+                             'or build/<region-id>-elevation for another --region-id')
     parser.add_argument('--bounds', default=','.join(str(v) for v in BOUNDS))
-    args = parser.parse_args()
-    bounds = tuple(float(v) for v in args.bounds.split(','))
-    out_dir = args.output.resolve()
-    db_path = build(bounds, out_dir)
-    validate(db_path)
+    parser.add_argument('--region-id', default=DEFAULT_REGION_ID,
+                        help='region identity recorded in grid.sourceRevision')
+    parser.add_argument('--validation-references', type=Path,
+                        help='JSON file or region config containing elevation validation references')
+    parser.add_argument('--skip-validation', action='store_true',
+                        help='build without sampling validation references')
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    parts = [float(v) for v in args.bounds.split(',')]
+    if len(parts) != 4 or not (parts[0] < parts[2] and parts[1] < parts[3]):
+        parser.error('--bounds must be west,south,east,north with west < east and south < north')
+    bounds = tuple(parts)
+    if args.output is not None:
+        out_dir = args.output.resolve()
+    elif args.region_id == DEFAULT_REGION_ID:
+        out_dir = (Path(__file__).parent / 'build' / 'glacier-elevation').resolve()
+    else:
+        out_dir = (Path(__file__).parent / 'build' / f'{args.region_id}-elevation').resolve()
+
+    references = None
+    if args.validation_references:
+        references = load_validation_references(args.validation_references)
+    elif args.region_id != DEFAULT_REGION_ID and not args.skip_validation:
+        parser.error('--validation-references is required for a non-Glacier --region-id '
+                     '(or pass --skip-validation)')
+    db_path = build(bounds, out_dir, region_id=args.region_id)
+    if not args.skip_validation:
+        validate(db_path, references)
 
 
 if __name__ == '__main__':
