@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Synthetic Trail"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-122.005, 37.992],
+          [-122.0, 38.0],
+          [-121.995, 37.996],
+          [-121.993, 38.007]
+        ]
+      }
+    }
+  ]
+}

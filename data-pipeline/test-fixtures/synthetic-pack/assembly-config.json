@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "regionID": "synthetic-test-region",
+  "name": "Synthetic Test Region",
+  "packKind": "standard",
+  "footprint": {
+    "path": "footprint.geojson"
+  },
+  "coverage": {
+    "cellDegrees": 0.001
+  },
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true,
+    "cartography": true,
+    "includedRoutes": false
+  },
+  "rendering": {
+    "tileSchema": "ranked-v1",
+    "relief": "balanced",
+    "attribution": "Synthetic fixture data"
+  },
+  "attribution": "Synthetic fixture data",
+  "sources": [
+    {
+      "id": "synthetic-osm",
+      "sourceType": "tiny checked-in fixture bytes; not geographic data",
+      "attribution": "Synthetic fixture",
+      "license": "test-only"
+    },
+    {
+      "id": "synthetic-elevation",
+      "sourceType": "tiny checked-in fixture bytes; not elevation data",
+      "attribution": "Synthetic fixture",
+      "license": "test-only"
+    }
+  ],
+  "icon": {
+    "centerline": "centerline.geojson"
+  },
+  "artifacts": [
+    {
+      "id": "baseTiles",
+      "source": "base.pmtiles",
+      "encoding": "identity",
+      "required": true,
+      "metadata": {
+        "minZoom": 6,
+        "maxZoom": 15
+      }
+    },
+    {
+      "id": "terrainTiles",
+      "source": "terrain.pmtiles",
+      "encoding": "terrarium",
+      "required": false,
+      "metadata": {
+        "minZoom": 8,
+        "maxZoom": 12,
+        "sourceMaxZoom": 13
+      }
+    },
+    {
+      "id": "contours",
+      "source": "contours.pmtiles",
+      "encoding": "identity",
+      "required": false,
+      "metadata": {
+        "minZoom": 10,
+        "maxZoom": 14,
+        "intervalMeters": 20
+      }
+    },
+    {
+      "id": "routingGraph",
+      "source": "graph.sqlite",
+      "encoding": "sqlite",
+      "required": false
+    },
+    {
+      "id": "places",
+      "source": "places.sqlite",
+      "encoding": "sqlite",
+      "required": false
+    },
+    {
+      "id": "terrain",
+      "source": "elevation.sqlite",
+      "encoding": "deflate-blocks",
+      "required": true
+    },
+    {
+      "id": "cartography",
+      "source": "cartography-synthetic-test-region.json",
+      "encoding": "identity",
+      "required": false
+    }
+  ]
+}

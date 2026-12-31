@@ -1,0 +1,810 @@
+{
+  "candidates": [
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "dup-ridge-clockwise-corridor",
+        "destination": "dup-ridge-clockwise-destination",
+        "gateway": "dup-ridge-clockwise-gateway"
+      },
+      "dedupeGroup": "dup-ridge-outing",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "dup-ridge-clockwise",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "dup-ridge-clockwise end",
+        "startName": "dup-ridge-clockwise start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-clockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Dup Ridge Clockwise",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "dup-ridge-counterclockwise-corridor",
+        "destination": "dup-ridge-counterclockwise-destination",
+        "gateway": "dup-ridge-counterclockwise-gateway"
+      },
+      "dedupeGroup": "dup-ridge-outing",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "dup-ridge-counterclockwise",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "counterclockwise",
+        "endName": "dup-ridge-counterclockwise end",
+        "startName": "dup-ridge-counterclockwise start",
+        "variant": "reverse copy"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-counterclockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Dup Ridge Counterclockwise",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.9,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "shared-corridor",
+        "destination": "shared-destination",
+        "gateway": "shared-gateway"
+      },
+      "dedupeGroup": "dup-same-corridor-a",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "dup-same-corridor-a",
+      "incrementalPayloadBytes": 200,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "dup-same-corridor-a end",
+        "startName": "dup-same-corridor-a start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-same-corridor-a itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Dup Same Corridor A",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.5,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 5000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "shared-corridor",
+        "destination": "shared-destination",
+        "gateway": "shared-gateway"
+      },
+      "dedupeGroup": "dup-same-corridor-b",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "dup-same-corridor-b",
+      "incrementalPayloadBytes": 200,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "dup-same-corridor-b end",
+        "startName": "dup-same-corridor-b start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-same-corridor-b itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Dup Same Corridor B",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.4,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 4000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "closed"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-closed-corridor",
+        "destination": "ax-closed-destination",
+        "gateway": "ax-closed-gateway"
+      },
+      "dedupeGroup": "ax-closed",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-closed",
+      "incrementalPayloadBytes": 100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-closed end",
+        "startName": "ax-closed start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "ax-closed itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Closed",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.99,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9900,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "unknown"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-unknown-corridor",
+        "destination": "ax-unknown-destination",
+        "gateway": "ax-unknown-gateway"
+      },
+      "dedupeGroup": "ax-unknown",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-unknown",
+      "incrementalPayloadBytes": 100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-unknown end",
+        "startName": "ax-unknown start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "ax-unknown itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Unknown",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.98,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9800,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "reviewed": true,
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "permit-required"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-permit-reviewed-corridor",
+        "destination": "ax-permit-reviewed-destination",
+        "gateway": "ax-permit-reviewed-gateway"
+      },
+      "dedupeGroup": "ax-permit-reviewed",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-permit-reviewed",
+      "incrementalPayloadBytes": 100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-permit-reviewed end",
+        "startName": "ax-permit-reviewed start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "ax-permit-reviewed itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Permit Reviewed",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.8,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 8000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "reviewed": false,
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "permit-required"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-permit-unreviewed-corridor",
+        "destination": "ax-permit-unreviewed-destination",
+        "gateway": "ax-permit-unreviewed-gateway"
+      },
+      "dedupeGroup": "ax-permit-unreviewed",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-permit-unreviewed",
+      "incrementalPayloadBytes": 100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-permit-unreviewed end",
+        "startName": "ax-permit-unreviewed start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "ax-permit-unreviewed itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Permit Unreviewed",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.79,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7900,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "prohibited"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-prohibited-corridor",
+        "destination": "ax-prohibited-destination",
+        "gateway": "ax-prohibited-gateway"
+      },
+      "dedupeGroup": "ax-prohibited",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-prohibited",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-prohibited end",
+        "startName": "ax-prohibited start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-clockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Prohibited",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "reviewed": true,
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "seasonally-restricted"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-seasonal-reviewed-corridor",
+        "destination": "ax-seasonal-reviewed-destination",
+        "gateway": "ax-seasonal-reviewed-gateway"
+      },
+      "dedupeGroup": "ax-seasonal-reviewed",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-seasonal-reviewed",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-seasonal-reviewed end",
+        "startName": "ax-seasonal-reviewed start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-clockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Seasonal Reviewed",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "unverified",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-geom-unverified-corridor",
+        "destination": "ax-geom-unverified-destination",
+        "gateway": "ax-geom-unverified-gateway"
+      },
+      "dedupeGroup": "ax-geom-unverified",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-geom-unverified",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-geom-unverified end",
+        "startName": "ax-geom-unverified start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-clockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Geom Unverified",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": false,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ax-coverage-missing-corridor",
+        "destination": "ax-coverage-missing-destination",
+        "gateway": "ax-coverage-missing-gateway"
+      },
+      "dedupeGroup": "ax-coverage-missing",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "ax-coverage-missing",
+      "incrementalPayloadBytes": 300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "ax-coverage-missing end",
+        "startName": "ax-coverage-missing start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "dup-ridge-clockwise itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Ax Coverage Missing",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    }
+  ],
+  "demandContext": {},
+  "metadata": {
+    "fixtureOnly": true,
+    "note": "synthetic selection fixture; no real trail is approved"
+  },
+  "networkSupply": {},
+  "region": {
+    "id": "synthetic-dedupe-access-region",
+    "name": "Synthetic Dedupe Access Region"
+  },
+  "schemaVersion": 1
+}

@@ -90,6 +90,9 @@ def make_schema_v1_draft_fixture(root):
         db.commit()
         db.close()
 
+    (pack / 'cartography.txt').write_text('synthetic cartography fixture\n', encoding='utf-8')
+    (pack / 'terrain-tiles.bin').write_bytes(b'synthetic raster terrain tiles\n')
+
     def artifact(role, filename, encoding):
         data = (pack / filename).read_bytes()
         return {
@@ -105,6 +108,8 @@ def make_schema_v1_draft_fixture(root):
         'artifacts': [
             artifact('routing', 'graph.sqlite', 'sqlite'),
             artifact('terrain', 'elevation.sqlite', 'deflate-blocks'),
+            artifact('cartography', 'cartography.txt', 'identity'),
+            artifact('terrainTiles', 'terrain-tiles.bin', 'identity'),
         ],
     }
     (pack / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
@@ -363,7 +368,7 @@ class IncludedRoutesPackContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             pack, draft, approvals = make_schema_v1_draft_fixture(folder)
-            dependency_files = ('coverage.json', 'graph.sqlite', 'places.sqlite', 'elevation.sqlite', 'manifest.json')
+            dependency_files = ('coverage.json', 'graph.sqlite', 'places.sqlite', 'elevation.sqlite', 'cartography.txt', 'terrain-tiles.bin', 'manifest.json')
             before = {name: hashlib.sha256((pack / name).read_bytes()).hexdigest() for name in dependency_files}
             output = folder / 'published-v1'
             result = subprocess.run([
@@ -401,6 +406,9 @@ class IncludedRoutesPackContractTest(unittest.TestCase):
                 dependencies = json.loads(meta['dependenciesJson'])
                 self.assertEqual(dependencies['routingSha256'], before['graph.sqlite'])
                 self.assertEqual(dependencies['elevationSha256'], before['elevation.sqlite'])
+                self.assertEqual(dependencies['cartography'], before['cartography.txt'])
+                self.assertEqual(dependencies['routing'], before['graph.sqlite'])
+                self.assertNotIn('terrain', dependencies)
                 artifact = json.loads((output / 'included-routes-artifact.json').read_text())
                 self.assertEqual(artifact['dependencies'], dependencies)
                 db.close()
@@ -464,10 +472,10 @@ class IncludedRoutesPackContractTest(unittest.TestCase):
                 self.assertEqual(provenance['approval']['decision'], 'approved')
                 self.assertIn('reference', provenance['source'])
             warnings_by_id = {route_id: json.loads(warnings_json) for route_id, _provenance, warnings_json in details}
-            self.assertEqual(warnings_by_id['angora-ridge-loop'], ['fixture-string-review'])
+            self.assertEqual(warnings_by_id['angora-ridge-loop'], ['fixture-string-caution'])
             self.assertEqual(warnings_by_id['echo-lakes-trail'], [])
             self.assertEqual(warnings_by_id['tallac-summit-route'],
-                             [{'type': 'fixture-object-review', 'message': 'Fixture structured warning.'}])
+                             [{'type': 'fixture-object-caution', 'message': 'Fixture structured warning.'}])
 
 
 if __name__ == '__main__':

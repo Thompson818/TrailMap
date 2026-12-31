@@ -191,6 +191,18 @@ test('ultralight no-terrain round trips as a strict no-DEM pair at state-scale z
   }
 });
 
+test('README ultralight snapshot is an importable strict no-DEM comparison', () => {
+  const readme = readFileSync(join(lab, 'README.md'), 'utf8');
+  const block = readme.match(/```json\r?\n([\s\S]*?)\r?\n```/);
+  assert.ok(block, 'expected a documented JSON comparison snapshot');
+  const documented = parseSnapshot(block[1]);
+  assert.equal(documented.variants.a.mapStyle, 'field-atlas-pro');
+  assert.equal(documented.variants.b.mapStyle, 'ultralight-no-terrain');
+  assert.equal(documented.variants.b.terrain, false);
+  assert.equal(documented.variants.b.hillshadeIntensity, 0);
+  assert.equal(documented.camera.zoom, 8.8);
+});
+
 test('messages require the configured origin, expected source, and the exact contract', () => {
   const source = {};
   const event = {origin, source, data: {type: CAMERA, camera}};
@@ -434,7 +446,7 @@ function cloneTestValue(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function createMockStyleMap(region, layers) {
+function createMockStyleMap(region, layers, baseVectorLayers) {
   const layerMap = new Map();
   const order = [];
   const images = new Map();
@@ -454,7 +466,10 @@ function createMockStyleMap(region, layers) {
       return {layers: order.map(id => cloneTestValue(layerMap.get(id))).filter(Boolean)};
     },
     getLayer(id) { return layerMap.get(id); },
-    getSource(id) { return sources.has(id) ? {id} : undefined; },
+    getSource(id) {
+      if (!sources.has(id)) return undefined;
+      return id === `${region}-base` && baseVectorLayers ? {id, vectorLayerIds: baseVectorLayers} : {id};
+    },
     setPaintProperty(id, key, value) {
       const layer = requireLayer(id);
       layer.paint ||= {};
@@ -776,6 +791,8 @@ test('Tahoe dedicated peak labels are retimed and paired with earlier peak icons
 });
 
 test('ultralight no-terrain hides DEM and builds deterministic contour, water, road, and label orientation', () => {
+  // Synthetic hydro-schema fixture. It proves the style logic is region/data
+  // independent; it is not evidence that Washington is wired into the web lab.
   const region = 'washington-ultralight';
   const base = `${region}-base`;
   const layers = [
@@ -787,7 +804,7 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
     textLayer(`${region}-transportation-labels-roads-major`, base, 'transportation', 10.5,
       ['interpolate', ['linear'], ['zoom'], 10.5, 0, 12, 0.85])
   ];
-  const harness = createMockStyleMap(region, layers);
+  const harness = createMockStyleMap(region, layers, ['transportation', 'water', 'landcover', 'place']);
   const terrainCalls = [];
   harness.map.setTerrain = value => terrainCalls.push(value);
   const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
@@ -820,7 +837,7 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
   assert.ok(landcoverColor.includes('wetland'));
   assert.ok(landcoverColor.includes('#c3d0ae'));
   assert.deepEqual(layer(`${region}-water-fill`).paint['fill-opacity'],
-    ['interpolate', ['linear'], ['zoom'], 5, 0.34, 8, 0.54, 11, 0.68]);
+    ['interpolate', ['linear'], ['zoom'], 5, 0.42, 8, 0.58, 11, 0.7]);
   assert.equal(layer(`${region}-water-line-river`).minzoom, 6.5);
   assert.deepEqual(layer(`${region}-water-line-river`).paint['line-opacity'],
     ['interpolate', ['linear'], ['zoom'], 6, 0, 7, 0.48, 9, 0.74, 12, 0.9]);
@@ -843,11 +860,16 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
   assert.deepEqual(majorCasing.paint['line-opacity'],
     ['interpolate', ['linear'], ['zoom'], 5, 0.24, 7, 0.48, 10, 0.68, 13, 0.78]);
   assert.equal(majorLabels.minzoom, 5.4);
+  assert.equal(majorLabels.maxzoom, 9.75);
   assert.deepEqual(majorLabels.layout['text-field'], ['case', ['has', 'ref'], ['get', 'ref'], ['get', 'name']]);
   assert.deepEqual(majorLabels.layout['text-size'],
-    ['interpolate', ['linear'], ['zoom'], 5, 8.2, 8, 9.2, 12, 10.8, 15, 11.8]);
+    ['interpolate', ['linear'], ['zoom'], 5, 8.2, 8, 9.2, 9.75, 10]);
   assert.equal(majorLabels.layout['symbol-spacing'], 520);
+  assert.deepEqual(majorLabels.paint['text-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 5.4, 0, 6.5, 0.5, 9, 0.78, 9.75, 0.85]);
 
+  assert.deepEqual(layer(`${region}-roads`).filter,
+    ['in', ['get', 'highway'], ['literal', ['secondary', 'tertiary']]]);
   assert.deepEqual(layer(`${region}-roads`).paint['line-opacity'],
     ['interpolate', ['linear'], ['zoom'], 5, 0.1, 7, 0.3, 9, 0.75, 12, 0.96]);
   assert.deepEqual(layer(`${region}-roads-minor`).paint['line-opacity'],
@@ -858,13 +880,9 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
     ['interpolate', ['linear'], ['zoom'], 8, 1, 11, 1.5, 13, 2.2, 15, 3.1]);
   assert.equal(layer(`${region}-trail-casing`).paint['line-opacity'], 0.62);
 
-  const boundaries = layer(`${region}-orientation-boundaries`);
-  assert.equal(boundaries.source, base);
-  assert.equal(boundaries['source-layer'], 'boundary');
-  assert.equal(boundaries.minzoom, 4.5);
-  assert.deepEqual(boundaries.paint['line-dasharray'], [3, 2]);
-  assert.deepEqual(boundaries.paint['line-opacity'],
-    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+  // The current Washington ultralight vector metadata has no boundary layer;
+  // the style must leave it absent rather than inventing a coverage outline.
+  assert.equal(layer(`${region}-orientation-boundaries`), undefined);
 
   assert.equal(layer(`${region}-place-labels`).minzoom, 7.25);
   assert.equal(layer(`${region}-water-area-labels`).minzoom, 4.25);
@@ -891,13 +909,36 @@ test('ultralight no-terrain hides DEM and builds deterministic contour, water, r
     `${region}-orientation-major-road-casing`,
     `${region}-orientation-major-roads`,
     `${region}-orientation-major-road-labels`,
-    `${region}-orientation-boundaries`,
     `${region}-landcover-fill`
   ]) {
     assert.equal(harness.order.filter(candidate => candidate === id).length, 1, id);
   }
   assert.deepEqual(harness.layer(`${region}-contours-index`).paint['line-width'],
     ['interpolate', ['linear'], ['zoom'], 6, 0.45, 8, 0.68, 10, 0.98, 12, 1.32, 15, 1.82]);
+});
+
+test('ultralight no-terrain adds a supplemental boundary only when vector metadata declares one', () => {
+  const region = 'synthetic-boundary';
+  const base = `${region}-base`;
+  const harness = createMockStyleMap(region, hydroMockLayers(region), ['transportation', 'water', 'landcover', 'place', 'boundary']);
+  harness.map.setTerrain = () => {};
+  const applyCompareStyle = loadApplyCompareStyle(fakeCanvasDocument());
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  const boundaries = harness.layer(`${region}-orientation-boundaries`);
+  assert.equal(boundaries.source, base);
+  assert.equal(boundaries['source-layer'], 'boundary');
+  assert.equal(boundaries.minzoom, 4.5);
+  assert.deepEqual(boundaries.paint['line-dasharray'], [3, 2]);
+  assert.deepEqual(boundaries.paint['line-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5.5, 0.34, 8, 0.66, 12, 0.88]);
+
+  applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
+  assert.equal(harness.order.filter(id => id === `${region}-orientation-boundaries`).length, 1);
+
+  const unknown = createMockStyleMap('unknown-boundary', hydroMockLayers('unknown-boundary'));
+  unknown.map.setTerrain = () => {};
+  applyCompareStyle(unknown.map, 'unknown-boundary', 'ultralight-no-terrain');
+  assert.equal(unknown.layer('unknown-boundary-orientation-boundaries'), undefined);
 });
 
 test('ultralight no-terrain strengthens authored protected-area boundaries without duplicating them', () => {

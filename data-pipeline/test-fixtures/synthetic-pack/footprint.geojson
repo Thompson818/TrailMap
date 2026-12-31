@@ -1,0 +1,18 @@
+{
+  "type": "Feature",
+  "properties": {
+    "name": "Synthetic test footprint"
+  },
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [-122.01, 37.99],
+        [-121.99, 37.99],
+        [-121.99, 38.01],
+        [-122.01, 38.01],
+        [-122.01, 37.99]
+      ]
+    ]
+  }
+}

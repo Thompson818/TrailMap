@@ -8,7 +8,7 @@
       "startName": "Trailhead",
       "updatedAt": "2026-12-28T00:00:00Z",
       "warnings": [
-        "fixture-string-review"
+        "fixture-string-caution"
       ]
     },
     {
@@ -30,7 +30,7 @@
       "warnings": [
         {
           "message": "Fixture structured warning.",
-          "type": "fixture-object-review"
+          "type": "fixture-object-caution"
         }
       ]
     }

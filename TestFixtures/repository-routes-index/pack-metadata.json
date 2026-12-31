@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "packs": [
+    {
+      "regionID": "fixture-alpine",
+      "routesSqlite": "fixture-alpine-routes.sqlite",
+      "packRevision": "fixture-alpine-map-1",
+      "packName": "Fixture Alpine",
+      "packKind": "standard"
+    },
+    {
+      "regionID": "fixture-desert",
+      "routesSqlite": "fixture-desert-routes.sqlite",
+      "packRevision": "fixture-desert-map-1",
+      "packName": "Fixture Desert",
+      "packKind": "thru-hike"
+    }
+  ]
+}

@@ -541,14 +541,17 @@ function orientationMajorRoadSpecs(region, sourceId, p) {
       }
     },
     {
+      // z5.4-z9.75 is the orientation handoff: refs carry the state-scale view,
+      // then the inherited named-road label layer takes over at its shifted
+      // z9.75 minimum instead of drawing duplicate labels.
       id: `${region}-orientation-major-road-labels`,
-      type: 'symbol', source: sourceId, 'source-layer': 'transportation', minzoom: 5.4,
+      type: 'symbol', source: sourceId, 'source-layer': 'transportation', minzoom: 5.4, maxzoom: 9.75,
       filter: labelFilter,
       layout: {
         'symbol-placement': 'line',
         'text-field': ['case', ['has', 'ref'], ['get', 'ref'], ['get', 'name']],
         'text-font': [p.networkFont],
-        'text-size': zoomInterpolation([5, 8.2, 8, 9.2, 12, 10.8, 15, 11.8]),
+        'text-size': zoomInterpolation([5, 8.2, 8, 9.2, 9.75, 10]),
         'symbol-spacing': 520,
         'text-keep-upright': true,
         'text-max-angle': 28,
@@ -561,7 +564,7 @@ function orientationMajorRoadSpecs(region, sourceId, p) {
         'text-halo-color': p.halo,
         'text-halo-width': 1.35,
         'text-halo-blur': 0.15,
-        'text-opacity': zoomInterpolation([5.4, 0, 6.5, 0.5, 9, 0.78, 13, 0.9])
+        'text-opacity': zoomInterpolation([5.4, 0, 6.5, 0.5, 9, 0.78, 9.75, 0.85])
       }
     }
   ];
@@ -588,6 +591,18 @@ function orientationBoundarySpec(region, sourceId, p) {
       'line-dasharray': [3, 2]
     }
   };
+}
+
+function vectorLayerAvailable(map, sourceId, sourceLayer, defaultWhenUnknown = true) {
+  if (typeof map.getSource !== 'function') return false;
+  const source = map.getSource(sourceId);
+  if (!source) return false;
+  // MapLibre exposes vectorLayerIds after TileJSON/PMTiles metadata is loaded.
+  // Transportation/landcover are schema expectations, so unknown metadata keeps
+  // the previous data-independent behavior there. Boundary is optional and more
+  // sensitive: when metadata is unknown, do not add a speculative boundary layer.
+  if (!Array.isArray(source.vectorLayerIds)) return defaultWhenUnknown;
+  return source.vectorLayerIds.includes(sourceLayer);
 }
 
 function vegetationSpec(region, sourceId, p) {
@@ -644,13 +659,13 @@ function applyUltralightContours(map, region, p) {
 
 function applyUltralightWaterVegetation(map, region, p) {
   const sourceId = `${region}-base`;
-  if (typeof map.getSource !== 'function' || map.getSource(sourceId)) {
+  if (vectorLayerAvailable(map, sourceId, 'landcover')) {
     upsertLayer(map, vegetationSpec(region, sourceId, p), `${region}-water-fill`);
   }
   const waterFill = `${region}-water-fill`;
   if (map.getLayer(waterFill)) {
     map.setPaintProperty(waterFill, 'fill-color', p.water);
-    map.setPaintProperty(waterFill, 'fill-opacity', zoomInterpolation([5, 0.34, 8, 0.54, 11, 0.68]));
+    map.setPaintProperty(waterFill, 'fill-opacity', zoomInterpolation([5, 0.42, 8, 0.58, 11, 0.7]));
   }
   const waterLineSpecs = [
     ['water-line-river', 6.5,
@@ -698,13 +713,19 @@ function applyUltralightWaterVegetation(map, region, p) {
 function applyUltralightNetwork(map, region, p) {
   const roads = `${region}-roads`;
   if (map.getLayer(roads)) {
+    // Primary roads move to the orientation casing/core pair so they are not
+    // painted twice. The inherited local layer keeps secondary/tertiary access
+    // context, while motorway/trunk/primary carry the low-zoom hierarchy.
+    if (typeof map.setFilter === 'function') {
+      map.setFilter(roads, ['in', ['get', 'highway'], ['literal', ['secondary', 'tertiary']]]);
+    }
     map.setPaintProperty(roads, 'line-color', p.road);
     map.setPaintProperty(roads, 'line-width', [
       'interpolate', ['linear'], ['zoom'],
-      5, ['match', ['get', 'highway'], 'primary', 0.7, 'secondary', 0.45, 'tertiary', 0.2, 0.35],
-      9, ['match', ['get', 'highway'], 'primary', 1.1, 'secondary', 0.85, 'tertiary', 0.55, 0.7],
-      12, ['match', ['get', 'highway'], 'primary', 1.8, 'secondary', 1.5, 'tertiary', 1.15, 1.3],
-      15, ['match', ['get', 'highway'], 'primary', 2.8, 'secondary', 2.45, 'tertiary', 2.0, 2.2]
+      5, ['match', ['get', 'highway'], 'secondary', 0.45, 'tertiary', 0.2, 0.35],
+      9, ['match', ['get', 'highway'], 'secondary', 0.85, 'tertiary', 0.55, 0.7],
+      12, ['match', ['get', 'highway'], 'secondary', 1.5, 'tertiary', 1.15, 1.3],
+      15, ['match', ['get', 'highway'], 'secondary', 2.45, 'tertiary', 2.0, 2.2]
     ]);
     map.setPaintProperty(roads, 'line-opacity', zoomInterpolation([5, 0.1, 7, 0.3, 9, 0.75, 12, 0.96]));
   }
@@ -734,7 +755,7 @@ function applyUltralightNetwork(map, region, p) {
   }
 
   const sourceId = `${region}-base`;
-  if (typeof map.getSource === 'function' && !map.getSource(sourceId)) return;
+  if (!vectorLayerAvailable(map, sourceId, 'transportation')) return;
   const networkBefore = map.getLayer(`${region}-trail-casing`) ? `${region}-trail-casing` : roads;
   const [casing, core, labels] = orientationMajorRoadSpecs(region, sourceId, p);
   upsertLayer(map, casing, networkBefore);
@@ -760,7 +781,7 @@ function applyUltralightBoundaries(map, region, p) {
     return;
   }
   const sourceId = `${region}-base`;
-  if (typeof map.getSource === 'function' && !map.getSource(sourceId)) return;
+  if (!vectorLayerAvailable(map, sourceId, 'boundary', false)) return;
   upsertLayer(map, orientationBoundarySpec(region, sourceId, p), `${region}-roads`);
 }
 

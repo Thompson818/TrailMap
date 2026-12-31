@@ -1,0 +1,299 @@
+{
+  "candidates": [
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "cx-first-corridor",
+        "destination": "cx-first-destination",
+        "gateway": "cx-first-gateway"
+      },
+      "dedupeGroup": "cx-first",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "cx-first",
+      "incrementalPayloadBytes": 100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "cx-first end",
+        "startName": "cx-first start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "cx-first itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Cx First",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.9,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "cx-second-corridor",
+        "destination": "cx-second-destination",
+        "gateway": "cx-second-gateway"
+      },
+      "dedupeGroup": "cx-second",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "cx-second",
+      "incrementalPayloadBytes": 150,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "cx-second end",
+        "startName": "cx-second start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "cx-second itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Cx Second",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.8,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 8000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "cx-third-corridor",
+        "destination": "cx-third-destination",
+        "gateway": "cx-third-gateway"
+      },
+      "dedupeGroup": "cx-third",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "cx-third",
+      "incrementalPayloadBytes": 75,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "cx-third end",
+        "startName": "cx-third start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "cx-third itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Cx Third",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.7,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "cx-fourth-corridor",
+        "destination": "cx-fourth-destination",
+        "gateway": "cx-fourth-gateway"
+      },
+      "dedupeGroup": "cx-fourth",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "cx-fourth",
+      "incrementalPayloadBytes": 50,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "cx-fourth end",
+        "startName": "cx-fourth start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "cx-fourth itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Cx Fourth",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.6,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 6000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    }
+  ],
+  "demandContext": {},
+  "metadata": {
+    "fixtureOnly": true,
+    "note": "synthetic selection fixture; no real trail is approved"
+  },
+  "networkSupply": {},
+  "region": {
+    "id": "synthetic-constraint-region",
+    "name": "Synthetic Constraint Region"
+  },
+  "schemaVersion": 1,
+  "stoppingConditions": [
+    {
+      "id": "fixture-byte-capacity",
+      "kind": "maxApprovedIncrementalPayloadBytes",
+      "limit": 250,
+      "measuredAt": "2026-01-15",
+      "measuredBy": "synthetic byte audit",
+      "reason": "fixture-only explicit byte stopping condition",
+      "unit": "bytes"
+    },
+    {
+      "id": "fixture-qa-capacity",
+      "kind": "maxApprovedForQa",
+      "limit": 3,
+      "measuredAt": "2026-01-15",
+      "measuredBy": "synthetic QA audit",
+      "reason": "fixture-only explicit QA stopping condition",
+      "unit": "routes"
+    }
+  ]
+}

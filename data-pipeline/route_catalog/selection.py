@@ -535,13 +535,17 @@ def normalized_use(candidate):
 
 
 def _evidence_summary(evidence):
+    """Copy one evidence object into the external decision log.
+
+    The log is deliberately outside installable artifacts, so retaining the
+    complete dated evidence record (including operating days, direction, and
+    sampling limitations when present) is preferable to reducing provenance to
+    a score input.  Required source/date/period keys have already been
+    validated before this copy is made.
+    """
     if evidence is None:
         return None
-    return {
-        'source': evidence.get('source'),
-        'sourceDate': evidence.get('sourceDate'),
-        'period': evidence.get('period'),
-    }
+    return copy.deepcopy(evidence)
 
 
 def _candidate_evidence_summary(candidate):
@@ -648,12 +652,28 @@ def _precedence_edges(candidates):
     return outgoing, incoming_count
 
 
-def _serialization_key(candidate, uniqueness):
+def _prominence_hierarchy_component(candidate):
+    """Return the explicit prominence component when policy permits it.
+
+    Official prominence is a fallback for outings without direct measured use.
+    It is intentionally neutral for the measured-use tier, including when two
+    measured cohorts are incompatible with one another.
+    """
+    if evidence_tier(candidate) == TIER_MEASURED_USE:
+        return (False, 0)
     prominence = _prominence_rank(candidate)
-    unique = uniqueness[candidate['id']]
     return (
         prominence is None,
         prominence if prominence is not None else 0,
+    )
+
+
+def _serialization_key(candidate, uniqueness):
+    prominence_missing, prominence_value = _prominence_hierarchy_component(candidate)
+    unique = uniqueness[candidate['id']]
+    return (
+        prominence_missing,
+        prominence_value,
         not unique['gateway'],
         not unique['destination'],
         not unique['corridor'],
@@ -661,24 +681,23 @@ def _serialization_key(candidate, uniqueness):
     )
 
 
-def rank_candidates(candidates):
-    """Return canonical candidates in deterministic hierarchical rank order.
+def _dedupe_serialization_key(candidate):
+    prominence_missing, prominence_value = _prominence_hierarchy_component(candidate)
+    return (
+        prominence_missing,
+        prominence_value,
+        candidate['id'],
+    )
 
-    Evidence tier and comparable measured use form a partial order.  A Kahn
-    topological traversal preserves those constraints; the remaining
-    hierarchical evidence (official prominence, gateway/destination/corridor
-    uniqueness, stable ID) deterministically serializes candidates that are
-    otherwise tied or incomparable.  This avoids pretending incompatible use
-    measurements are numerically comparable.
-    """
+
+def _topologically_rank(candidates, serialization_key):
     if not candidates:
         return []
     candidates = sorted(candidates, key=lambda item: item['id'])
-    uniqueness = _coverage_uniqueness(candidates)
     outgoing, incoming_count = _precedence_edges(candidates)
     available = sorted(
         (candidate for candidate in candidates if incoming_count[candidate['id']] == 0),
-        key=lambda candidate: _serialization_key(candidate, uniqueness),
+        key=serialization_key,
     )
     by_id = {candidate['id']: candidate for candidate in candidates}
     ordered = []
@@ -696,13 +715,31 @@ def rank_candidates(candidates):
                 newly_available.append(by_id[after_id])
         if newly_available:
             available.extend(newly_available)
-            available.sort(key=lambda candidate: _serialization_key(candidate, uniqueness))
+            available.sort(key=serialization_key)
     if len(ordered) != len(candidates):
         # The edge construction should be acyclic by design.  If a future edit
         # violates that invariant, fail loudly instead of emitting a partial or
         # input-order-dependent ranking.
         raise RuntimeError('route ranking precedence graph contains a cycle')
     return ordered
+
+
+def rank_candidates(candidates):
+    """Return canonical candidates in deterministic hierarchical rank order.
+
+    Evidence tier and comparable measured use form a partial order.  A Kahn
+    topological traversal preserves those constraints; the remaining
+    hierarchical evidence (official prominence where no direct count exists,
+    gateway/destination/corridor uniqueness, stable ID) deterministically
+    serializes candidates that are otherwise tied or incomparable.  This avoids
+    pretending incompatible use measurements are numerically comparable.
+    """
+    candidates = sorted(candidates, key=lambda item: item['id'])
+    uniqueness = _coverage_uniqueness(candidates)
+    return _topologically_rank(
+        candidates,
+        lambda candidate: _serialization_key(candidate, uniqueness),
+    )
 
 
 def _base_queue_row(candidate, rank=None):
@@ -792,6 +829,12 @@ def _decision_log_entry(candidate, queue, decision, reason, rank=None, duplicate
         'accessStatus': candidate['accessEvidence']['status'],
         'geometryApproval': candidate['centerlineEvidence']['geometryApproval'],
         'normalizedUse': normalized_use(candidate),
+        'editorialReview': {
+            'state': candidate['editorialReview']['state'],
+            'reviewer': candidate['editorialReview'].get('reviewer'),
+            'decisionDate': candidate['editorialReview'].get('decisionDate'),
+            'reason': candidate['editorialReview'].get('reason'),
+        },
         'evidence': _candidate_evidence_summary(candidate),
     }
 
@@ -811,7 +854,17 @@ def select_routes(document):
     candidates = normalized['candidates']
     stop_conditions = normalized['stopConditions']
 
-    input_fingerprint = canonical_json_sha256(document)
+    # Candidate and constraint arrays are semantic sets in this contract.  The
+    # fingerprint therefore uses their deterministic canonical ordering rather
+    # than accidental input ordering, while still covering every input field.
+    fingerprint_document = copy.deepcopy(document)
+    fingerprint_document['candidates'] = sorted(
+        copy.deepcopy(candidates), key=lambda item: item['id'])
+    if isinstance(fingerprint_document.get('stoppingConditions'), list):
+        fingerprint_document['stoppingConditions'] = sorted(
+            copy.deepcopy(fingerprint_document['stoppingConditions']),
+            key=lambda item: (item.get('kind', ''), item.get('id', '')))
+    input_fingerprint = canonical_json_sha256(fingerprint_document)
     gated = []
     eligible = []
     log_by_id = {}
@@ -846,7 +899,6 @@ def select_routes(document):
     rank_by_id = {candidate['id']: index + 1 for index, candidate in enumerate(ranked)}
 
     for duplicate, representative in duplicates:
-        rank = rank_by_id.get(representative['id'])
         log_by_id[duplicate['id']] = _decision_log_entry(
             duplicate, 'deferred', 'deferred', 'duplicate-explicit-dedupe-group',
             rank=None, duplicate_of=representative['id'])
@@ -856,11 +908,10 @@ def select_routes(document):
     deferred = []
     stopping_events = []
     approved_payload_bytes = 0
+    approved_payload_bytes_complete = True
     approved_stopped = False
-    approved_stop_reason = None
     approved_stop_constraint = None
     review_stopped = False
-    review_stop_reason = None
     review_stop_constraint = None
 
     byte_limits = [condition for condition in stop_conditions if condition['kind'] == 'maxApprovedIncrementalPayloadBytes']
@@ -900,7 +951,6 @@ def select_routes(document):
 
             if blocking_reason is not None:
                 approved_stopped = True
-                approved_stop_reason = blocking_reason
                 approved_stop_constraint = blocking_constraint
                 stopping_events.append({
                     'queue': 'approved',
@@ -916,7 +966,11 @@ def select_routes(document):
                 continue
 
             approved.append(_approved_row(candidate, rank, len(approved) + 1))
-            approved_payload_bytes += candidate.get('incrementalPayloadBytes') or 0
+            payload = candidate.get('incrementalPayloadBytes')
+            if payload is None:
+                approved_payload_bytes_complete = False
+            else:
+                approved_payload_bytes += payload
             log_by_id[candidate['id']] = _decision_log_entry(
                 candidate, 'approved', 'approved', 'explicit-editorial-approval-selected', rank=rank)
         elif state == 'unreviewed':
@@ -936,7 +990,6 @@ def select_routes(document):
                     break
             if blocking_reason is not None:
                 review_stopped = True
-                review_stop_reason = blocking_reason
                 review_stop_constraint = blocking_constraint
                 stopping_events.append({
                     'queue': 'review',
@@ -1003,7 +1056,8 @@ def select_routes(document):
             'review': len(review),
             'deferred': len(deferred),
             'decisionLogEntries': len(decision_log),
-            'approvedIncrementalPayloadBytes': approved_payload_bytes,
+            'approvedIncrementalPayloadBytes': approved_payload_bytes if approved_payload_bytes_complete else None,
+            'approvedIncrementalPayloadBytesComplete': approved_payload_bytes_complete,
         },
         'includedCatalog': bool(approved),
         'approved': approved,
@@ -1023,45 +1077,12 @@ def rank_candidates_without_coverage_for_dedupe(candidates):
 
     This helper intentionally omits coverage uniqueness: copies in one
     dedupeGroup are defined as the same outing, so shared/unique coverage among
-    distinct outings is meaningless within the group.  It implements a small
-    deterministic hierarchy of evidence tier, comparable measured use,
-    prominence, and stable ID.
+    distinct outings is meaningless within the group.  It uses the same
+    evidence-tier/same-cohort-use partial order as the main ranking and then
+    serializes ties with prominence where permitted and stable ID.
     """
-    def key(candidate):
-        prominence = _prominence_rank(candidate)
-        return (
-            TIER_ORDER[evidence_tier(candidate)],
-            -(normalized_use(candidate) or 0) if normalized_use(candidate) is not None else 0,
-            prominence is None,
-            prominence if prominence is not None else 0,
-            candidate['id'],
-        )
-
-    same_group_candidates = sorted(candidates, key=lambda item: item['id'])
-    # Use is comparable only inside a source/season/comparison cohort.  In a
-    # duplicate group with mixed cohorts, the numeric component above must not
-    # decide.  Iteratively compare adjacent best candidates and fall through to
-    # prominence/ID when their cohorts differ.
-    best = same_group_candidates[0]
-    for challenger in same_group_candidates[1:]:
-        best_tier = TIER_ORDER[evidence_tier(best)]
-        challenger_tier = TIER_ORDER[evidence_tier(challenger)]
-        if challenger_tier < best_tier:
-            best = challenger
-            continue
-        if challenger_tier > best_tier:
-            continue
-        if (best_tier == TIER_ORDER[TIER_MEASURED_USE]
-                and use_comparison_key(best) == use_comparison_key(challenger)
-                and normalized_use(best) != normalized_use(challenger)):
-            if normalized_use(challenger) > normalized_use(best):
-                best = challenger
-            continue
-        best_key = key(best)[2:]
-        challenger_key = key(challenger)[2:]
-        if challenger_key < best_key:
-            best = challenger
-    return best
+    ordered = _topologically_rank(candidates, _dedupe_serialization_key)
+    return ordered[0]
 
 
 def load_selection_document(path):

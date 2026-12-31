@@ -1,0 +1,187 @@
+{
+  "candidates": [
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "sp-creek-loop-corridor",
+        "destination": "sp-creek-loop-destination",
+        "gateway": "sp-creek-loop-gateway"
+      },
+      "dedupeGroup": "sp-creek-loop",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sp-creek-loop",
+      "incrementalPayloadBytes": 700,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sp-creek-loop end",
+        "startName": "sp-creek-loop start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "officialFeatured": true,
+        "period": "reviewed 2025 itinerary",
+        "prominenceRank": 2,
+        "source": "sp-creek-loop itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sp Creek Loop",
+      "popularityEvidence": null,
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "loop"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "sp-overlook-corridor",
+        "destination": "sp-overlook-destination",
+        "gateway": "sp-overlook-gateway"
+      },
+      "dedupeGroup": "sp-overlook",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sp-overlook",
+      "incrementalPayloadBytes": 600,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sp-overlook end",
+        "startName": "sp-overlook start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "officialFeatured": true,
+        "period": "reviewed 2025 itinerary",
+        "prominenceRank": 1,
+        "source": "sp-overlook itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sp Overlook",
+      "popularityEvidence": null,
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "sp-ridge-walk-corridor",
+        "destination": "sp-ridge-walk-destination",
+        "gateway": "sp-ridge-walk-gateway"
+      },
+      "dedupeGroup": "sp-ridge-walk",
+      "editorialReview": {
+        "state": "unreviewed"
+      },
+      "id": "sp-ridge-walk",
+      "incrementalPayloadBytes": 500,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sp-ridge-walk end",
+        "startName": "sp-ridge-walk start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sp-ridge-walk itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sp Ridge Walk",
+      "popularityEvidence": null,
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    }
+  ],
+  "demandContext": {
+    "parkVisitation": {
+      "category": "low",
+      "period": "2025",
+      "source": "synthetic regional demand fixture",
+      "sourceDate": "2026-01-01"
+    }
+  },
+  "metadata": {
+    "fixtureOnly": true,
+    "note": "synthetic selection fixture; no real trail is approved"
+  },
+  "networkSupply": {
+    "distinctCandidateSupply": 3,
+    "maintainedTrailKilometers": 18,
+    "source": "synthetic network fixture",
+    "sourceDate": "2026-01-01"
+  },
+  "region": {
+    "id": "synthetic-small-park",
+    "name": "Synthetic Small Park"
+  },
+  "schemaVersion": 1
+}

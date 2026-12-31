@@ -156,9 +156,26 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def reject_json_constant(value):
+    raise ValueError(f'non-standard JSON constant {value}')
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'duplicate object key {key!r}')
+        result[key] = value
+    return result
+
+
+def strict_json_loads(text):
+    return json.loads(text, parse_constant=reject_json_constant, object_pairs_hook=unique_json_object)
+
+
 def read_json(path, label):
     try:
-        return json.loads(Path(path).read_text())
+        return strict_json_loads(Path(path).read_text(encoding='utf-8'))
     except OSError as exc:
         raise InputError(f'could not read {label}: {exc}') from exc
     except ValueError as exc:
@@ -391,8 +408,8 @@ def load_draft_output(draft_dir):
         meta = dict(db.execute('SELECT key,value FROM meta'))
         require('pack' in meta, 'draft meta is missing pack provenance')
         try:
-            draft_pack = json.loads(meta['pack'])
-        except ValueError as exc:
+            draft_pack = strict_json_loads(meta['pack'])
+        except (TypeError, ValueError) as exc:
             raise InputError(f'draft meta pack provenance is invalid JSON: {exc}') from exc
         require(isinstance(draft_pack, dict), 'draft meta pack provenance must be an object')
         for row in db.execute(
@@ -520,6 +537,9 @@ def inspect_pack(pack):
 
     coverage = read_json(paths['coverage.json'], 'coverage.json')
     require(isinstance(coverage, dict), 'coverage.json root must be an object')
+    require(coverage.get('schemaVersion') == 1, 'coverage.json schemaVersion must be 1')
+    require(isinstance(coverage.get('regionID'), str) and coverage['regionID'].strip(),
+            'coverage.json regionID must be nonblank text')
     bounds = coverage.get('bounds')
     require(isinstance(bounds, list) and len(bounds) == 4 and all(finite_number(value) for value in bounds),
             'coverage.json bounds must be four finite numbers')
@@ -623,7 +643,8 @@ def valid_artifact_filename(filename):
 
 def find_sibling_artifact(manifest, aliases, label, required=True):
     matches = [artifact for artifact in manifest.get('artifacts', [])
-               if artifact.get('id') != 'includedRoutes' and artifact.get('id') in aliases]
+               if isinstance(artifact.get('id'), str)
+               and artifact.get('id') != 'includedRoutes' and artifact.get('id') in aliases]
     if not matches:
         if required:
             raise InputError(f'pack manifest does not declare a sibling {label} artifact')
@@ -667,14 +688,15 @@ def load_pack_context(args, draft):
     require(isinstance(compatible_revision, str) and compatible_revision.strip(),
             'pack manifest does not declare the immutable map revision')
     require(isinstance(manifest.get('artifacts'), list), 'pack manifest artifacts must be an array')
+    for artifact_index, artifact in enumerate(manifest['artifacts']):
+        require(isinstance(artifact, dict), f'pack manifest artifacts[{artifact_index}] must be an object')
 
     routing_artifact = find_sibling_artifact(manifest, {'routing', 'routingGraph'}, 'routing')
     elevation_artifact = find_sibling_artifact(manifest, {'terrain', 'elevation'}, 'elevation')
-    cartography_artifact = find_sibling_artifact(manifest, {'cartography'}, 'cartography', required=False)
+    cartography_artifact = find_sibling_artifact(manifest, {'cartography'}, 'cartography')
     routing_file = verify_sibling_file(pack_dir, routing_artifact, 'routing')
     elevation_file = verify_sibling_file(pack_dir, elevation_artifact, 'elevation')
-    cartography_file = (verify_sibling_file(pack_dir, cartography_artifact, 'cartography')
-                        if cartography_artifact else None)
+    cartography_file = verify_sibling_file(pack_dir, cartography_artifact, 'cartography')
 
     if draft['kind'] == 'schema-v1-sqlite':
         preflight = inspect_pack(pack_dir)
@@ -715,7 +737,8 @@ def load_pack_context(args, draft):
     # alias rules.  In particular, a pack with both terrain and terrainTiles
     # must rely on elevationSha256; a broad "terrain" key could resolve to the
     # raster terrainTiles sibling instead of elevation.sqlite.
-    artifact_ids = {artifact.get('id') for artifact in manifest.get('artifacts', [])}
+    artifact_ids = {artifact.get('id') for artifact in manifest.get('artifacts', [])
+                    if isinstance(artifact.get('id'), str)}
     if routing_artifact.get('id') == 'routing' and 'routingGraph' not in artifact_ids:
         dependencies['routing'] = routing_file['sha256']
     if elevation_artifact.get('id') == 'terrain' and 'terrainTiles' not in artifact_ids:
@@ -737,8 +760,9 @@ def load_pack_context(args, draft):
 
 
 def parse_json_column(raw, route_id, label):
+    row_require(isinstance(raw, str), 'invalid-draft-json', f'{route_id}: draft {label} must be JSON text')
     try:
-        return json.loads(raw)
+        return strict_json_loads(raw)
     except ValueError as exc:
         raise RowRejection('invalid-draft-json', f'{route_id}: draft {label} is invalid JSON: {exc}')
 
@@ -862,12 +886,24 @@ def transform_candidate(raw, approval, draft, pack_context, generated_at):
 
     recipe = parse_json_column(raw['recipeJson'], route_id, 'recipe_json')
     row_require(isinstance(recipe, dict), 'invalid-recipe', f'{route_id}: recipe_json must decode to an object')
+    allowed_recipe_fields = {'id', 'name', 'tripType', 'anchors', 'reference', 'notes'}
+    row_require(set(recipe) <= allowed_recipe_fields, 'invalid-recipe',
+                f'{route_id}: recipe has unsupported fields {sorted(set(recipe) - allowed_recipe_fields)}')
+    row_require({'id', 'name', 'tripType', 'anchors', 'reference'} <= set(recipe), 'invalid-recipe',
+                f'{route_id}: recipe is missing required v1 fields')
+    if 'notes' in recipe:
+        row_require(isinstance(recipe['notes'], str), 'invalid-recipe', f'{route_id}: recipe notes must be text')
     row_require(recipe.get('id') == route_id, 'recipe-mismatch', f'{route_id}: recipe ID does not match the draft row')
     row_require(recipe.get('name') == raw['name'], 'recipe-mismatch', f'{route_id}: recipe name does not match the draft row')
     row_require(recipe.get('tripType') == raw['tripType'], 'recipe-mismatch',
                 f'{route_id}: recipe tripType does not match the draft row')
     reference = recipe.get('reference')
     row_require(isinstance(reference, dict), 'missing-source-reference', f'{route_id}: recipe reference must be an object')
+    allowed_reference_fields = {'url', 'basis', 'distanceMeters'}
+    row_require(set(reference) <= allowed_reference_fields, 'invalid-source-reference',
+                f'{route_id}: recipe reference has unsupported fields {sorted(set(reference) - allowed_reference_fields)}')
+    row_require({'url', 'basis'} <= set(reference), 'missing-source-reference',
+                f'{route_id}: recipe reference requires url and basis')
     row_require(isinstance(reference.get('url'), str) and reference['url'].strip(),
                 'missing-source-reference', f'{route_id}: recipe reference URL is missing')
     parsed_reference_url = urlparse(reference['url'])
@@ -940,6 +976,9 @@ def transform_candidate(raw, approval, draft, pack_context, generated_at):
     if anchors is not None:
         row_require(isinstance(anchors, list) and len(anchors) >= 2,
                     'invalid-recipe', f'{route_id}: recipe anchors must contain at least two entries')
+        if raw['tripType'] == 'loop':
+            row_require(len(anchors) >= 4, 'invalid-recipe',
+                        f'{route_id}: loop recipe anchors must contain at least four entries')
         clean_anchor_coordinates = []
         for anchor_index, anchor in enumerate(anchors):
             context = f'{route_id} anchors[{anchor_index}]'
@@ -950,7 +989,7 @@ def transform_candidate(raw, approval, draft, pack_context, generated_at):
             row_require(isinstance(anchor['evidence'], str) and anchor['evidence'].strip(),
                         'invalid-recipe', f'{context} evidence must be nonblank text')
             clean_anchor_coordinates.append(validate_coordinate(anchor['coordinates'], context, row_reject=True))
-        anchor_endpoints_close = coordinates_close(clean_anchor_coordinates[0], clean_anchor_coordinates[-1])
+        anchor_endpoints_close = clean_anchor_coordinates[0] == clean_anchor_coordinates[-1]
         if raw['tripType'] == 'loop':
             row_require(anchor_endpoints_close, 'invalid-recipe',
                         f'{route_id}: loop recipe anchors are not closed')
@@ -1037,6 +1076,7 @@ def compressed_json(value):
 def write_production_database(path, routes, meta):
     with closing(sqlite3.connect(path)) as db:
         db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA page_size=4096')
         db.executescript(SCHEMA_SQL)
         meta_values = {
             'schemaVersion': '2',
@@ -1082,6 +1122,8 @@ def write_production_database(path, routes, meta):
                     compact_json(route['warnings']),
                 ))
         db.commit()
+        quick_check = [row[0] for row in db.execute('PRAGMA quick_check')]
+        require(quick_check == ['ok'], f'production SQLite quick_check failed: {quick_check}')
 
 
 def validation_manifest(base_manifest, artifact, region_id, compatible_revision):
@@ -1276,7 +1318,7 @@ def publish(args):
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
-    return json.loads((output / 'publish-report.json').read_text()), 0
+    return json.loads((output / 'publish-report.json').read_text(encoding='utf-8')), 0
 
 
 def parser():
@@ -1299,7 +1341,7 @@ def parser():
     result.add_argument('--license', required=True, help='route catalog license string')
     result.add_argument('--attribution', required=True, help='route catalog attribution string')
     result.add_argument('--output', type=Path, required=True,
-                        help='new output directory; must not already exist (even with --dry-run)')
+                        help='new output directory; must not already exist for publication and is not written by --dry-run')
     result.add_argument('--dry-run', action='store_true',
                         help='validate and print the row report without writing the output directory')
     return result

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build elevation.sqlite for Glacier National Park in the exact format the
-iOS TahoeTerrain reader (TrailMap/TahoeRouting.swift) consumes.
+"""Build elevation.sqlite for a region in the exact format the
+iOS TahoeTerrain reader (TrailMap/TahoeRouting.swift) consumes.  Glacier
+National Park remains the default region/bounds for backwards compatibility.
 
 Format contract (reverse-engineered from TrailMap/TahoeDevelopment/elevation.sqlite
 and the Swift reader):
@@ -47,13 +48,61 @@ import time
 import zlib
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ModuleNotFoundError:  # CLI/help and lightweight validation-ref tests do not need numpy
+    np = None
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
-from build_region_contours_from_terrarium import (  # noqa: E402
-    ZOOM, fetch_tile, tile_xy, bounds_for_pixel_grid,
-)
+try:
+    from build_region_contours_from_terrarium import (  # noqa: E402
+        ZOOM, fetch_tile, tile_xy, bounds_for_pixel_grid,
+    )
+except ModuleNotFoundError:
+    # Keep CLI parsing and validation-reference tests usable in a lightweight
+    # Python environment.  These fallback definitions are semantically the
+    # same small Terrarium math/fetch helpers used by the contour builder; an
+    # actual grid build still requires numpy below.
+    import urllib.request
+
+    ZOOM = 13
+    TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
+
+    def tile_xy(lon: float, lat: float, zoom: int) -> tuple[int, int]:
+        n = 1 << zoom
+        x = int(math.floor((lon + 180) / 360 * n))
+        r = math.radians(max(-85.05112878, min(85.05112878, lat)))
+        y = int(math.floor((1 - math.asinh(math.tan(r)) / math.pi) / 2 * n))
+        return x, y
+
+    def bounds_for_pixel_grid(x0: int, y0: int, zoom: int, width: int, height: int):
+        require_numpy()
+        n = 1 << zoom
+        pixel_x = x0 * 256 + np.arange(width, dtype=np.float64) + 0.5
+        longitude = pixel_x / (256 * n) * 360 - 180
+        pixel_y = y0 * 256 + np.arange(height, dtype=np.float64) + 0.5
+        mercator = 1 - 2 * pixel_y / (256 * n)
+        latitude = np.degrees(np.arctan(np.sinh(np.pi * mercator)))
+        return longitude, latitude
+
+    def fetch_tile(x: int, y: int) -> tuple[int, int, bytes]:
+        url = TERRARIUM_URL.format(z=ZOOM, x=x, y=y)
+        last = None
+        for attempt in range(4):
+            try:
+                request = urllib.request.Request(url, headers={'User-Agent': 'TrailMap/1.0 elevation-builder'})
+                with urllib.request.urlopen(request, timeout=45) as response:
+                    data = response.read()
+                with Image.open(io.BytesIO(data)) as image:
+                    if image.size != (256, 256):
+                        raise ValueError(f'unexpected tile size {image.size}')
+                return x, y, data
+            except Exception as exc:
+                last = exc
+                if attempt < 3:
+                    time.sleep(2 ** attempt)
+        raise RuntimeError(f'could not fetch Terrarium tile z{ZOOM}/{x}/{y}: {last}')
 
 BOUNDS = (-114.25, 48.40, -113.12, 49.02)  # west, south, east, north
 DEFAULT_REGION_ID = 'glacier-national-park'
@@ -72,6 +121,18 @@ GRID_DDL = """CREATE TABLE grid(id INTEGER PRIMARY KEY, west REAL, north REAL, s
                 verticalDatum TEXT, noData INTEGER, sourceRevision TEXT)"""
 BLOCKS_DDL = """CREATE TABLE blocks(gridID INTEGER, blockX INTEGER, blockY INTEGER, encoding TEXT,
                 data BLOB, PRIMARY KEY(gridID,blockX,blockY)) WITHOUT ROWID"""
+
+
+def require_numpy():
+    """Import numpy only for mosaic/grid construction, not for CLI validation tests."""
+    global np
+    if np is None:
+        try:
+            import numpy as numpy_module
+        except ModuleNotFoundError as exc:
+            raise RuntimeError('numpy is required to build elevation.sqlite') from exc
+        np = numpy_module
+    return np
 
 
 def download_source(path: Path, bounds) -> None:
@@ -108,6 +169,7 @@ def load_mosaic(source: Path, bounds):
     non-uniform spacing because web mercator), and dem[row, col] with
     row 0 = southernmost, aligned with lats_asc.
     """
+    require_numpy()
     west, south, east, north = bounds
     with sqlite3.connect(source) as db:
         z = int(db.execute('SELECT MAX(zoom_level) FROM tiles').fetchone()[0])

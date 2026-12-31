@@ -1,0 +1,543 @@
+{
+  "candidates": [
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "ridge-corridor",
+        "destination": "sy-ridge-summit-destination",
+        "gateway": "east-gateway"
+      },
+      "dedupeGroup": "sy-ridge-summit",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-ridge-summit",
+      "incrementalPayloadBytes": 1200,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-ridge-summit end",
+        "startName": "sy-ridge-summit start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-ridge-summit itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy Ridge Summit",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.95,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9500,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "water-corridor",
+        "destination": "sy-waterfall-loop-destination",
+        "gateway": "east-gateway"
+      },
+      "dedupeGroup": "sy-waterfall-loop",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-waterfall-loop",
+      "incrementalPayloadBytes": 1100,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-waterfall-loop end",
+        "startName": "sy-waterfall-loop start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-waterfall-loop itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy Waterfall Loop",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.91,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 9100,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "loop"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "meadow-corridor",
+        "destination": "sy-meadow-loop-destination",
+        "gateway": "west-gateway"
+      },
+      "dedupeGroup": "sy-meadow-loop",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-meadow-loop",
+      "incrementalPayloadBytes": 900,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-meadow-loop end",
+        "startName": "sy-meadow-loop start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-meadow-loop itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy Meadow Loop",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.86,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 8600,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "loop"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "north-corridor",
+        "destination": "sy-north-view-destination",
+        "gateway": "north-gateway"
+      },
+      "dedupeGroup": "sy-north-view",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-north-view",
+      "incrementalPayloadBytes": 1000,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-north-view end",
+        "startName": "sy-north-view start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-north-view itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy North View",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.8,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 8000,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "reviewed": true,
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "permit-required"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "south-corridor",
+        "destination": "sy-south-ridge-destination",
+        "gateway": "south-gateway"
+      },
+      "dedupeGroup": "sy-south-ridge",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-south-ridge",
+      "incrementalPayloadBytes": 1300,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-south-ridge end",
+        "startName": "sy-south-ridge start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-south-ridge itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy South Ridge",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.72,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 7200,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "pass-corridor",
+        "destination": "sy-high-pass-destination",
+        "gateway": "north-gateway"
+      },
+      "dedupeGroup": "sy-high-pass",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-high-pass",
+      "incrementalPayloadBytes": 1400,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-high-pass end",
+        "startName": "sy-high-pass start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-high-pass itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy High Pass",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.68,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 6800,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "canyon-corridor",
+        "destination": "sy-canyon-outlook-destination",
+        "gateway": "west-gateway"
+      },
+      "dedupeGroup": "sy-canyon-outlook",
+      "editorialReview": {
+        "decisionDate": "2026-01-12",
+        "reason": "synthetic fixture approval; not a real trail decision",
+        "reviewer": "synthetic fixture reviewer",
+        "state": "approved"
+      },
+      "id": "sy-canyon-outlook",
+      "incrementalPayloadBytes": 800,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-canyon-outlook end",
+        "startName": "sy-canyon-outlook start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "officialFeatured": true,
+        "period": "reviewed 2025 itinerary",
+        "prominenceRank": 1,
+        "source": "sy-canyon-outlook itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy Canyon Outlook",
+      "popularityEvidence": null,
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    },
+    {
+      "accessEvidence": {
+        "period": "2026 access review",
+        "source": "synthetic access fixture",
+        "sourceDate": "2026-01-11",
+        "status": "open"
+      },
+      "centerlineEvidence": {
+        "compatibleCoverage": true,
+        "geometryApproval": "approved",
+        "period": "2025 geometry review",
+        "redistributionStatus": "cleared",
+        "revision": "synthetic-centerline-1",
+        "source": "synthetic centerline fixture",
+        "sourceDate": "2026-01-07"
+      },
+      "coverage": {
+        "corridor": "lake-corridor",
+        "destination": "sy-lake-traverse-destination",
+        "gateway": "east-gateway"
+      },
+      "dedupeGroup": "sy-lake-traverse",
+      "editorialReview": {
+        "state": "unreviewed"
+      },
+      "id": "sy-lake-traverse",
+      "incrementalPayloadBytes": 1000,
+      "itinerary": {
+        "direction": "clockwise",
+        "endName": "sy-lake-traverse end",
+        "startName": "sy-lake-traverse start",
+        "variant": "standard"
+      },
+      "itineraryEvidence": {
+        "maintained": true,
+        "period": "reviewed 2025 itinerary",
+        "source": "sy-lake-traverse itinerary fixture",
+        "sourceDate": "2026-01-08"
+      },
+      "metadata": {
+        "fixtureOnly": true,
+        "realWorldApproval": false
+      },
+      "name": "Sy Lake Traverse",
+      "popularityEvidence": {
+        "comparisonKey": "synthetic-counter-summer-2025",
+        "direction": "both",
+        "kind": "measured-use",
+        "measurementScope": "trailhead",
+        "normalizedUse": 0.61,
+        "operatingDays": 92,
+        "period": "2025 summer counter season",
+        "rawCount": 6100,
+        "samplingLimitations": "synthetic fixture; not a real count",
+        "season": "summer",
+        "source": "synthetic use fixture",
+        "sourceDate": "2026-01-09"
+      },
+      "quality": {
+        "status": "pass"
+      },
+      "tripType": "out-and-back"
+    }
+  ],
+  "demandContext": {
+    "note": "high-demand-shaped synthetic metadata only; no cap or weight is derived",
+    "parkVisitation": {
+      "category": "high",
+      "period": "2025",
+      "source": "synthetic regional demand fixture",
+      "sourceDate": "2026-01-01"
+    }
+  },
+  "metadata": {
+    "fixtureOnly": true,
+    "note": "synthetic selection fixture; no real trail is approved"
+  },
+  "networkSupply": {
+    "distinctCandidateSupply": 8,
+    "maintainedTrailKilometers": 1200,
+    "source": "synthetic network fixture",
+    "sourceDate": "2026-01-01"
+  },
+  "region": {
+    "id": "synthetic-yosemite-like-high-supply",
+    "name": "Synthetic Yosemite Like High Supply"
+  },
+  "schemaVersion": 1
+}

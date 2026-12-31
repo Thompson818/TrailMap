@@ -7,7 +7,7 @@ The fixture files under `fixtures/` are synthetic contract fixtures only. Their 
 ## Production workflow
 
 1. Build and review draft candidates with the existing draft builder. Keep `review.json`, reviewer notes, source evidence, and other editorial material outside the shipped package.
-2. Assemble or stage the base map package enough that it has a schema-v1 manifest, exact sibling routing/elevation artifact entries, and the referenced artifact files. The publisher reads this package but never mutates it.
+2. Assemble or stage the base map package enough that it has a schema-v1 manifest, exact sibling routing/elevation/cartography artifact entries, and the referenced artifact files. The publisher reads this package but never mutates it.
 3. Create an approval JSON document through the separate editorial approval workflow. Only rows with exact lowercase IDs and exact `decision: "approved"` are publishable.
 4. Run a dry run and inspect every rejected row:
 
@@ -27,6 +27,8 @@ python data-pipeline/route_catalog/publish_schema_v2.py \
 ```
 
 5. If the dry run is clean, omit `--dry-run`. The output directory must not already exist. The publisher writes into a temporary sibling directory, runs `scripts/validate-route-catalog.py`, and atomically renames the completed directory into place. Failures remove the temporary directory.
+
+Dry runs print the full JSON row report to stdout and do not create the output path. They exit 0 when at least one explicitly approved row is publishable and no approved row blocks publication, 1 when row validation rejects publication, and 2 for malformed inputs or infrastructure/dependency failures. A nonapproved row is reported but does not by itself make a dry run fail when another row is validly approved.
 
 A successful output directory contains:
 
@@ -66,9 +68,9 @@ Unsupported approval fields are rejected so reviewer notes or internal evidence 
 
 ## Dependency and integrity checks
 
-Before publishing, the producer requires the manifest `regionID` and `revision` to match the requested region and the generated catalog compatibility. It locates sibling routing (`routing` or `routingGraph`) and elevation (`terrain` or `elevation`) artifacts, verifies that each referenced file exists, and requires exact byte-count and SHA-256 equality with the manifest. Cartography is verified the same way when declared. The emitted dependency metadata contains exact `routingSha256` and `elevationSha256` fingerprints plus routing/elevation revisions, profile algorithm, spacing, and vertical datum. Legacy role keys are also emitted when the sibling artifact IDs are exactly `routing` or `terrain` and no aliased sibling (`routingGraph` or `terrainTiles`) makes those broad keys ambiguous, preserving compatibility with the original fixture/consumer shape without risking an inexact fingerprint comparison.
+Before publishing, the producer requires the manifest `regionID` and `revision` to match the requested region and the generated catalog compatibility. It locates sibling routing (`routing` or `routingGraph`), elevation (`terrain` or `elevation`), and cartography artifacts, verifies that each referenced file exists, and requires exact byte-count and SHA-256 equality with the manifest. The emitted dependency metadata contains exact `routingSha256` and `elevationSha256` fingerprints plus routing/elevation revisions, cartography fingerprint, profile algorithm, spacing, and vertical datum. Legacy role keys are also emitted when the sibling artifact IDs are exactly `routing` or `terrain` and no aliased sibling (`routingGraph` or `terrainTiles`) makes those broad keys ambiguous, preserving compatibility with the original fixture/consumer shape without risking an inexact fingerprint comparison.
 
-Every approved row is checked for lowercase stable IDs, publishable draft status, recipe consistency, WGS84 coordinate ranges, effective dependency bounds, endpoint/trip-type consistency, valid nonempty bounds, monotonic profile distances, profile endpoint agreement, metric/profile total agreement, source-pair rules, and production warning shape. Rows that fail are reported by stable rejection code. A normal publish refuses to silently drop an approved row that fails validation; use `--dry-run` to inspect all such rows.
+Every approved row is checked for lowercase stable IDs, publishable draft status, recipe consistency, WGS84 coordinate ranges, effective dependency bounds, endpoint/trip-type consistency, out-and-back turnaround/retrace consistency, valid nonempty bounds, monotonic profile distances, profile endpoint agreement, metric/profile total agreement, source-pair rules, and production warning shape. Rows that fail are reported by stable rejection code. A normal publish refuses to silently drop an approved row that fails validation; use `--dry-run` to inspect all such rows.
 
 ## Frozen JSON draft input
 
@@ -103,4 +105,4 @@ python scripts/validate-route-catalog.py \
 
 To refresh the golden files after an intentional fixture/input change, copy `build/schema-v2-fixture-publish/routes.sqlite` over `TestFixtures/routes.sqlite` and `build/schema-v2-fixture-publish/validation-manifest.json` over `TestFixtures/manifest-included-routes.json`. The small `TestFixtures/fixture-*.txt` files are byte fingerprint stand-ins for sibling package artifacts; they are not routable graph, elevation, or cartography payloads. If those stand-ins are intentionally changed, copy the updated `fixture-*.txt` files from `data-pipeline/route_catalog/fixtures/pack/` as well so the TestFixtures directory remains self-contained.
 
-The publisher uses a required fixed `--generated-at`, sorted route insertion, canonical JSON, deterministic zlib compression, fixed schema creation order, and exact artifact emission. The contract test verifies byte-for-byte reproduction of the committed fixture in the same Python/SQLite environment. SQLite file bytes can theoretically differ across SQLite library versions even when logical content is identical, so cross-version reproducibility should be validated before relying on a golden digest outside that environment.
+The publisher uses a required fixed `--generated-at`, sorted route insertion, canonical JSON, deterministic zlib compression, fixed schema creation order, and exact artifact emission. The contract test verifies byte-for-byte reproduction of the committed fixture in the same Python/SQLite/zlib environment. SQLite file bytes can theoretically differ across SQLite library versions, and compressed payload bytes can theoretically differ across zlib implementations, even when logical content is identical; validate cross-version reproducibility before relying on a golden digest outside that environment.

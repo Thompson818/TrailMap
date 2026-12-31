@@ -1,0 +1,7 @@
+{
+  "trails": {"type": "FeatureCollection", "features": []},
+  "boundaries": {"type": "FeatureCollection", "features": []},
+  "search": [
+    {"name": "Synthetic Trailhead", "kind": "trailhead", "coordinate": [-122.005, 37.992]}
+  ]
+}

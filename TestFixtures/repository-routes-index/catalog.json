@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "packs": [
+    {
+      "regionID": "fixture-alpine",
+      "name": "Fixture Alpine",
+      "revision": "fixture-alpine-map-1",
+      "packKind": "standard",
+      "bytes": 1024,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "downloadURL": "https://example.test/fixture-alpine.trailmappack"
+    },
+    {
+      "regionID": "fixture-desert",
+      "name": "Fixture Desert",
+      "revision": "fixture-desert-map-1",
+      "packKind": "thru-hike",
+      "bytes": 1024,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "downloadURL": "https://example.test/fixture-desert.trailmappack"
+    },
+    {
+      "regionID": "fixture-ultralight",
+      "name": "Fixture Ultralight",
+      "revision": "fixture-ultralight-map-1",
+      "packKind": "ultralight",
+      "bytes": 1024,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "downloadURL": "https://example.test/fixture-ultralight.trailmappack"
+    }
+  ]
+}
