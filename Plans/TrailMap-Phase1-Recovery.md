@@ -20,6 +20,11 @@ older checkpoints and may be stale.
   fonts, and the small Washington orientation GeoJSON assets.
 - Generated PMTiles/MBTiles, pack archives, DEM/contour intermediates, IPA,
   signing artifacts, caches, and `build/` outputs remain excluded.
+- The separate `Projects/TrailMap` main worktree also had unpushed source and
+  review files. It was snapshotted separately at
+  `75bfcbd3fb56640a4aa85cd2faf47f05f438b567` on
+  `backup/trailmap-main-workspace-20261231`; its ignored `data-pipeline/build/`
+  outputs remain local-only.
 
 ### Washington web/pipeline state at the crash
 
