@@ -1,0 +1,35 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "8B48D69F-5E24-4C0E-89B6-1535398B6359",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "9995D831-2272-4E74-925D-EA5DAE23E408.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Tahoe route and local two-segment elevation_0_32339456-7B36-48AC-BFF6-0E00C9DE65C8.png",
+        "timestamp" : 1798422557.38
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "8B48D69F-5E24-4C0E-89B6-1535398B6359",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "11119416-9C8D-480A-810F-480CD3CE6C58.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Create overlay landscape overlap check_0_B783ADA6-604F-4816-8E7D-1120EB8FBF4B.png",
+        "timestamp" : 1798422525.94
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "8B48D69F-5E24-4C0E-89B6-1535398B6359",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "F795B3F8-5C3A-4BB6-BD54-11F0851D5E82.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Create overlay overlap check_0_F48BB679-95BD-4679-ADEF-818935852F55.png",
+        "timestamp" : 1798422518.366
+      }
+    ],
+    "testIdentifier" : "TrailMapUITests/testTahoeLocalRouteAndDraftSurviveRelaunch()",
+    "testIdentifierURL" : "test://com.apple.xcode/TrailMap/TrailMapUITests/TrailMapUITests/testTahoeLocalRouteAndDraftSurviveRelaunch"
+  }
+]

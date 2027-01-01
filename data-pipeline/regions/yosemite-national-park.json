@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "id": "yosemite-national-park",
+  "name": "Yosemite National Park",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -119.99,
+      37.29,
+      -119.09,
+      38.29
+    ],
+    "note": "Advertised rectangle = official NPS park polygon bbox (-119.8861772,37.4922365,-119.1995043,38.1864617) expanded to include practical gateway corridors: west Big Oak Flat/Arch Rock approaches, south Wawona/South Entrance to Fish Camp/Oakhurst, east Tioga Pass to Lee Vining/US-395, and Hetch Hetchy. Authoritative polygon retained at build/map-projects/2026-12-28-yosemite-mordor-01/inputs/yosemite-nps-boundary-2026-12-28.geojson. Rectangle does not enforce irregular polygon membership.",
+    "bufferKm": 0
+  },
+  "gatewayFixtures": [
+    {
+      "name": "Big Oak Flat Entrance",
+      "lon": -119.8745186,
+      "lat": 37.8010536
+    },
+    {
+      "name": "Arch Rock Entrance",
+      "lon": -119.7308503,
+      "lat": 37.6862036
+    },
+    {
+      "name": "South Entrance / Wawona",
+      "lon": -119.6320440,
+      "lat": 37.5071628
+    },
+    {
+      "name": "Tioga Pass Entrance",
+      "lon": -119.2579700,
+      "lat": 37.9107400
+    },
+    {
+      "name": "Hetch Hetchy Entrance",
+      "lon": -119.8416800,
+      "lat": 37.8935800
+    },
+    {
+      "name": "Lee Vining / US-395 corridor",
+      "lon": -119.1200000,
+      "lat": 37.9500000
+    },
+    {
+      "name": "Fish Camp / Oakhurst corridor",
+      "lon": -119.6700000,
+      "lat": 37.3600000
+    },
+    {
+      "name": "El Portal corridor",
+      "lon": -119.7800000,
+      "lat": 37.6700000
+    }
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": false
+  },
+  "sources": {
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "attribution": "Map data © OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts staged in build/map-projects/2026-12-28-yosemite-mordor-01/staging/yosemite/work/*.geojsonl"
+    },
+    "npsBoundary": {
+      "type": "arcgis-feature-service",
+      "url": "https://services1.arcgis.com/fBc8EJBxQRMcHlei/arcgis/rest/services/YOSE_BND_ParkBoundary/FeatureServer/0",
+      "attribution": "National Park Service, Yosemite National Park",
+      "license": "Public domain with attribution; redistributable with metadata and source attribution"
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data © USGS 3DEP / Mapzen Terrarium"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/yosemite",
+        "--region-id",
+        "yosemite-national-park",
+        "--name",
+        "Yosemite National Park",
+        "--bounds={boundsCsv}"
+      ],
+      "artifact": "{build}/yosemite/yosemite-national-park-base.pmtiles",
+      "notes": "Generic Overpass layer builder (transportation, water, landcover, place). Fetches footprint.bounds exactly; bufferKm is documentation only until a buffered adapter exists."
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/yosemite-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Yosemite terrain"
+      ],
+      "artifact": "{build}/yosemite-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--download",
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/yosemite-contours/yosemite-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14"
+      ],
+      "artifact": "{build}/yosemite-contours/yosemite-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/yosemite/work",
+        "--output",
+        "{build}/yosemite",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "yosemite-national-park"
+      ],
+      "artifacts": [
+        "{build}/yosemite/graph.sqlite",
+        "{build}/yosemite/places.sqlite"
+      ],
+      "requires": "base staging ({build}/yosemite/work/*.geojsonl) present"
+    }
+  }
+}

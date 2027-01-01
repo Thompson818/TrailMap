@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrailMap development roadmap</title>
+<style>
+  :root {
+    --paper: #f7f3e8;
+    --pine: #182d25;
+    --rust: #963b24;
+    --pine-soft: #2c4a3e;
+    --sand: #ece3cd;
+    --line: #d8cbb0;
+  }
+  html {
+    background-color: var(--paper);
+    background-image:
+      repeating-linear-gradient(175deg, rgba(150, 59, 36, 0.035) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(85deg, rgba(24, 45, 37, 0.03) 0 1px, transparent 1px 34px),
+      linear-gradient(180deg, #faf6ec 0%, var(--paper) 30%, #efe8d4 100%);
+  }
+  body {
+    font-family: Verdana, Geneva, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--pine);
+    margin: 0;
+    padding: 0 1rem 3rem;
+  }
+  main {
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  h1, h2, caption {
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+  h1 {
+    font-size: 2rem;
+    color: var(--pine);
+    border-bottom: 4px double var(--rust);
+    padding-bottom: 0.4rem;
+    margin-bottom: 0.5rem;
+  }
+  h2 {
+    font-size: 1.4rem;
+    color: var(--rust);
+    margin: 2.5rem 0 0.8rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
+  }
+  header p.intro {
+    font-size: 1rem;
+    background: rgba(24, 45, 37, 0.06);
+    border-left: 4px solid var(--rust);
+    padding: 0.8rem 1rem;
+  }
+  nav ul {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.2rem;
+  }
+  nav li::before {
+    content: "\25B8";
+    color: var(--rust);
+    margin-right: 0.35rem;
+  }
+  a {
+    color: var(--pine-soft);
+    text-decoration: underline;
+    text-decoration-color: var(--rust);
+    text-underline-offset: 2px;
+  }
+  a:visited {
+    color: #5a3428;
+  }
+  a:focus-visible, a:active {
+    outline: 2px solid var(--rust);
+    outline-offset: 2px;
+    background: rgba(150, 59, 36, 0.12);
+  }
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #fffdf6;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 720px;
+  }
+  caption {
+    text-align: left;
+    font-size: 1.05rem;
+    font-weight: bold;
+    color: var(--pine);
+    padding: 0.7rem 0.9rem;
+    background: var(--sand);
+    border-bottom: 2px solid var(--rust);
+  }
+  th, td {
+    padding: 0.55rem 0.9rem;
+    vertical-align: top;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+  thead th {
+    background: var(--pine);
+    color: #f7f3e8;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  tbody th[scope="row"] {
+    font-family: Georgia, serif;
+    color: var(--rust);
+    white-space: nowrap;
+  }
+  tbody tr:nth-child(even) {
+    background: rgba(24, 45, 37, 0.04);
+  }
+  tbody tr:hover {
+    background: rgba(150, 59, 36, 0.08);
+  }
+  .badge {
+    display: inline-block;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: bold;
+    color: #fff;
+    white-space: nowrap;
+  }
+  .badge-p0 { background: #963b24; }
+  .badge-p1 { background: #2c4a3e; }
+  .badge-foundation { background: #6d5c1e; }
+  .badge-ab { background: #35577a; }
+  .badge-contracts { background: #5a4a7a; }
+  .badge-pilot { background: #9a6b1f; }
+  .badge-draft { background: #7a6a53; }
+  .badge-approval { background: #822a5a; }
+  .badge-gate { background: #182d25; }
+  .badge-parallel-note {
+    display: block;
+    font-size: 0.7rem;
+    font-weight: normal;
+    color: var(--pine);
+    margin-top: 0.2rem;
+  }
+  tr.first-row td, tr.first-row th {
+    font-size: 1.02rem;
+    background: rgba(150, 59, 36, 0.14);
+    border-bottom: 2px solid var(--rust);
+  }
+  tr.first-row th[scope="row"] {
+    font-size: 1.1rem;
+  }
+  @media print {
+    html { background: #fff; }
+    body { font-size: 11px; }
+    nav { display: none; }
+    .table-wrap { overflow-x: visible; border: none; }
+    table { min-width: 0; }
+    h2 { page-break-before: auto; }
+    table, tr { page-break-inside: avoid; }
+    a { color: #000; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>TrailMap development roadmap</h1>
+    <p class="intro">Trail Explorer is the first release milestone. Workstreams marked Parallel can progress independently once the baseline is pinned. No production visualization changes or pack regeneration before explicit approval.</p>
+    <p><a href="TrailMap-Consolidated-Execution-Plan.md">Full execution plan</a></p>
+    <nav aria-label="Phases">
+      <ul>
+        <li><a href="#phase-1">Phase 1: Recover Explorer and start parallel work</a></li>
+        <li><a href="#phase-2">Phase 2: Visualization experiments and map interaction</a></li>
+        <li><a href="#phase-3">Phase 3: Repository, offline maps and sharing</a></li>
+        <li><a href="#phase-4">Phase 4: User review and approval</a></li>
+        <li><a href="#phase-5">Phase 5: Apply approved visualization and update packs</a></li>
+        <li><a href="#phase-6">Phase 6: Integrated validation and release</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <section id="phase-1">
+    <h2>Phase 1: Recover Explorer and start parallel work</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 1 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr class="first-row">
+          <td><span class="badge badge-p0">P0</span></td>
+          <th scope="row">Trail Explorer</th>
+          <td>Recover the existing Route Explorer branch in an isolated worktree; verify bundled/LFS assets and preserve local files. Finish Map-only discovery for included/custom routes: clustered trailheads, overlaps, preview/commit/clear, layer preference, offline behavior, pack-revision cache invalidation, VoiceOver and Reduce Motion. Validate 2D, 3D and GeoPDF where applicable. Release independently once validated.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Background downloads</th>
+          <td>Reuse MediaShelf recovery lessons, not its torrent runtime. Use iOS background HTTPS transfers, persistent progress and queue recovery, lock/suspension handling, resume or retry after interruption and relaunch, storage/integrity checks, and crash-safe install/update. Force-quit stops transfers; recover after reopening.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Visualization A/B tool</th>
+          <td>Extend Terrain Lab for synchronized pan, zoom, bearing and tilt, matched iPhone-sized views, 2D/3D, multiple datasets, baseline comparisons, adjustable controls and exportable configurations. Verify fidelity in the actual iPhone renderer. Track settings, performance, feedback and decisions.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Navigation and Create layout</th>
+          <td>Default the elevation graph to collapsed. Keep the toggle trailing beside a single-line truncated name. Align 2D/3D, Undo/Redo, route information and bottom navigation. Reuse and verify the searchable installed-map picker for both screens, including selection, type indicators and empty states.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Create editing tools</th>
+          <td>Toolbar order: More Options, Snap, Add Pin, Add Point. Add reverse, out-and-back and route/point color; preserve metadata. Move Undo above route info, add Redo, and clear redo history after new edits.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Library layout</th>
+          <td>Remove map count, add filename sorting and filters for GeoPDF, Standard, Ultralight and Thru-hike. Use one-line names and rounded-square type icons. Simplify nested custom route rows and standardize menus.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">P1 / Parallel</span></td>
+          <th scope="row">Launch experience</th>
+          <td>Show an animated, credited startup view only when there is real startup work after a cold or qualifying long-inactivity launch. Avoid artificial delays, respect Reduce Motion and preserve the restored page or map.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-foundation">Foundation / Parallel</span></td>
+          <th scope="row">Repository and pack contracts</th>
+          <td>Retain stable region IDs, opaque revisions and explicit supersession. Define additive generation date, pack type/capabilities, compatibility metadata and a lightweight route-name index. Establish deterministic fixtures and reserve macOS/Xcode and real iPhone QA. Use isolated worktrees and sequence edits to shared files.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section id="phase-2">
+    <h2>Phase 2: Visualization experiments and map interaction</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 2 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-ab">After A/B</span></td>
+          <th scope="row">Terrain shading</th>
+          <td>Compare traditional/multidirectional hillshade, ambient occlusion, slope, elevation, contrast and precomputed/runtime approaches. Use user references and check alpine, valley, forest, desert, coastal, rolling and flat regions across zoom and 2D/3D.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-ab">After A/B</span></td>
+          <th scope="row">Clutter and visual hierarchy</th>
+          <td>Compare zoom- and density-based prioritization, visibility, opacity, line widths, collisions and progressive disclosure while preserving navigational trails and roads.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-ab">After A/B</span></td>
+          <th scope="row">Label audit and zoom behavior</th>
+          <td>Audit existing categories and add required geographic features, settlements, protected regions, transport, accommodation, facilities, safety, recreation and access. Include Taco Bell specifically, not a general restaurant category. Compare fixed/adaptive tiers and specify fade, type, contrast, spacing, collision and 2D/3D differences.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-ab">After A/B</span></td>
+          <th scope="row">Boundaries and icons</th>
+          <td>Evaluate protected-area outlines and labels. Standardize peaks, chalets, docks, highways, entrances, huts, viewpoints, towers, toilets, showers and emergency facilities. Make the campground symbol read as a tent and diagnose its continuous-zoom disappearance/reappearance.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-p1">Parallel</span></td>
+          <th scope="row">Map camera and Create guide</th>
+          <td>Frame search results using actual feature bounds or category fallbacks. Update compass on rotation, scale on zoom and the dashed Create guide during movement without driving expensive work at gesture cadence.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section id="phase-3">
+    <h2>Phase 3: Repository, offline maps and sharing</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 3 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-contracts">After contracts</span></td>
+          <th scope="row">Unified Library search</th>
+          <td>Match exact/partial route and trail names and installed/remote map names. Nest preloaded and custom matches under their pack, open installed routes directly and offer Install for remote matches. Distinguish cached misses from unavailable remote search. Do not add landmark or proximity matching in v1.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-contracts">After contracts</span></td>
+          <th scope="row">Import Offline Region Maps</th>
+          <td>Remove the separate Installed Maps section. Add searchable, scrollable repository entries with per-row install/availability status plus loading, error and empty states.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-contracts">After contracts</span></td>
+          <th scope="row">Map pack updates and metadata</th>
+          <td>Display generation date and Library Update action. Match stable IDs despite URL/name changes, validate before replacing, preserve custom routes and user content, and keep route geometry unchanged across compatible versions.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-contracts">After contracts</span></td>
+          <th scope="row">Route sharing and imports</th>
+          <td>Offer route only, route with explicit repository reference, and route plus full pack with file-size cues. Keep pack identity and original version even for route only. If missing, offer the latest compatible pack and retain the imported route through offline, failed or unavailable states.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-pilot">Pilot / Parallel</span></td>
+          <th scope="row">California ultralight</th>
+          <td>Cover all California at no more than 400 MB. Prioritize named trails/roads, water and access connectivity; simplify dense urban detail and retain terrain where feasible. Support offline search, GPS, compass/scale and temporary pins, but no route creation, loading, importing or sharing. Distinct Library classification and icon.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-pilot">Pilot / Parallel</span></td>
+          <th scope="row">John Muir Trail thru-hike</th>
+          <td>Build a standalone adaptive corridor covering the main trail, resupply, entry/exit, alternates, emergency exits and transport. Support offline search/GPS and normal custom route create, edit, load and share. Preloaded routes optional. Distinct classification and icon.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-draft">Draft / Parallel</span></td>
+          <th scope="row">Rulebook and generation process</th>
+          <td>Extend the runbook with versioned draft rules and shared machine-readable configuration for terrain, hierarchy, labels/icons, boundaries, trails/roads, water, pack types, repeatable generation and validation. Record rationale, exceptions and A/B results; keep rules unfinalized until approval.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section id="phase-4">
+    <h2>Phase 4: User review and approval</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 4 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-approval">Explicit approval</span></td>
+          <th scope="row">Visualization sign-off</th>
+          <td>Present reproducible A/B comparisons, reference-image findings, performance tradeoffs, rejected options and proposed terrain, clutter, label/icon and boundary settings. Obtain approval before finalizing rules or applying changes to the app, generator or existing packs.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section id="phase-5">
+    <h2>Phase 5: Apply approved visualization and update packs</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 5 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-approval">After approval</span></td>
+          <th scope="row">Production app and pipeline</th>
+          <td>Finalize the rulebook and shared configuration. Integrate approved runtime styling and data-generation changes with matching A/B snapshots and repeatable validation.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-approval">After approval</span></td>
+          <th scope="row">Existing generated packs</th>
+          <td>Inventory every generated pack and determine runtime-only changes versus data updates or regeneration. Preserve pack IDs, existing routes and update compatibility; leave embedded GeoPDF cartography intact. Validate first, then publish when authorized.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section id="phase-6">
+    <h2>Phase 6: Integrated validation and release</h2>
+    <div class="table-wrap">
+    <table>
+      <caption>Phase 6 workstreams</caption>
+      <thead>
+        <tr><th scope="col">Priority</th><th scope="col">Workstream</th><th scope="col">Proposed changes and dependencies</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">Explorer and accessibility</th>
+          <td>Ensure overlap, preview/commit/clear, pack updates, disabled states, accessibility, motion policy, offline discovery and Create exclusion. Verify on simulator and iPhone with representative catalogs.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">Download lifecycle</th>
+          <td>Test lock, background, network changes, iOS termination, force-quit/relaunch, insufficient storage, corruption, statewide-size transfer and interrupted update; the prior map must remain usable.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">App regression</th>
+          <td>Verify existing navigation and GPS, 2D/3D, GeoPDF, routes and elevation, Create editing and undo/redo, sharing, imports, settings, repository and Library workflows.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">Map quality</th>
+          <td>Validate coverage, trail-road links, category retention, labels, terrain, search, credits, pack size, identity, versions and integrity; confirm California and John Muir Trail acceptance criteria.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">Performance and battery</th>
+          <td>Compare camera responsiveness, memory, storage and battery against baseline on matched device, map and gestures. Include animation, dense labels, large packs, indexing and background transfer.</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-gate">Release gate</span></td>
+          <th scope="row">Agent handoff</th>
+          <td>Record owners, dependencies, decisions, exact verification outcomes, known limitations, remaining issues and release gates in the shared plan and test reports.</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

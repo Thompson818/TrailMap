@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "id": "mount-shasta-castle-crags",
+  "name": "Mount Shasta / Castle Crags",
+  "profileVersion": 1,
+  "footprint": {
+    "bounds": [
+      -122.4486727,
+      41.1453259,
+      -122.1164041,
+      41.4934929
+    ],
+    "note": "Advertised rectangle is the exact west/south/east/north envelope of the PAD-US selector union for Mt. Shasta Wilderness, Castle Crags Wilderness, and Castle Crags State Park. Per the regional inventory, that envelope intentionally retains the I-5 gateway/connector corridor between the Shasta and Castle Crags blocks and the Castle Lake/Lake Siskiyou access area. Exact selector union and provenance are materialized at data-pipeline/footprints/mount-shasta-castle-crags.geojson. The rectangle does not enforce irregular polygon membership.",
+    "bufferKm": 2,
+    "footprintFile": "data-pipeline/footprints/mount-shasta-castle-crags.geojson"
+  },
+  "gatewayFixtures": [
+    {
+      "name": "Mount Shasta summit",
+      "lon": -122.1948645,
+      "lat": 41.4091977
+    },
+    {
+      "name": "Bunny Flat Trailhead",
+      "lon": -122.2335318,
+      "lat": 41.3537323
+    },
+    {
+      "name": "Panther Meadows Trailhead",
+      "lon": -122.203349,
+      "lat": 41.3549583
+    },
+    {
+      "name": "Old Ski Bowl lower lot",
+      "lon": -122.2027694,
+      "lat": 41.3599294
+    },
+    {
+      "name": "Black Butte Trailhead",
+      "lon": -122.340443,
+      "lat": 41.3727872
+    },
+    {
+      "name": "Castle Lake",
+      "lon": -122.3837135,
+      "lat": 41.2277061
+    },
+    {
+      "name": "Lake Siskiyou",
+      "lon": -122.3389014,
+      "lat": 41.2807212
+    },
+    {
+      "name": "Castle Crags State Park entrance area",
+      "lon": -122.3516781,
+      "lat": 41.170985
+    },
+    {
+      "name": "Castle Dome",
+      "lon": -122.3267254,
+      "lat": 41.1748159
+    },
+    {
+      "name": "Soda Creek Trailhead",
+      "lon": -122.2984743,
+      "lat": 41.1622997
+    }
+  ],
+  "zooms": {
+    "base": {
+      "min": 6,
+      "max": 15
+    },
+    "terrain": {
+      "min": 8,
+      "max": 12
+    },
+    "contours": {
+      "min": 10,
+      "max": 14
+    }
+  },
+  "standardComponents": [
+    "base",
+    "terrain",
+    "contours",
+    "places",
+    "routing",
+    "elevationProfile",
+    "cartography"
+  ],
+  "capabilities": {
+    "routing": true,
+    "search": true,
+    "hillshade": true,
+    "contours": true,
+    "elevationProfile": true
+  },
+  "sources": {
+    "padUsBoundary": {
+      "type": "arcgis-feature-service",
+      "url": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name_PADUS/FeatureServer/0",
+      "objectIds": [
+        308113,
+        307902,
+        191224
+      ],
+      "retrieved": "2026-12-29",
+      "attribution": "USGS Protected Areas Database of the United States (PAD-US)",
+      "license": "USGS public-domain/open data; retain attribution and source metadata"
+    },
+    "osm": {
+      "type": "overpass",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "attribution": "Map data \u00a9 OpenStreetMap contributors",
+      "license": "ODbL",
+      "note": "Per-layer Overpass extracts retained under the region staging directory for audit."
+    },
+    "elevation": {
+      "type": "terrarium",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "sourceZoom": 13,
+      "attribution": "Elevation data \u00a9 USGS 3DEP / Mapzen Terrarium"
+    }
+  },
+  "pipeline": {
+    "base": {
+      "script": "build_glacier_pmtiles.py",
+      "args": [
+        "--output",
+        "{build}/shasta",
+        "--region-id",
+        "mount-shasta-castle-crags",
+        "--name",
+        "Mount Shasta / Castle Crags",
+        "--bounds={boundsCsv}",
+        "--tippecanoe",
+        "data-pipeline/bin/tippecanoe",
+        "--pmtiles",
+        "data-pipeline/bin/pmtiles"
+      ],
+      "artifact": "{build}/shasta/mount-shasta-castle-crags-base.pmtiles",
+      "notes": "Generic Overpass layer builder (transportation, water, landcover, place). Fetches footprint.bounds exactly; documented 2 km processing margin is supplied by source tile coverage and tile-edge pixels rather than expanding advertised coverage."
+    },
+    "terrain": {
+      "script": "build_terrain_from_terrarium.py",
+      "args": [
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/shasta-terrain",
+        "--min-zoom",
+        "8",
+        "--max-zoom",
+        "12",
+        "--name",
+        "TrailMap Mount Shasta / Castle Crags terrain",
+        "--pmtiles",
+        "data-pipeline/bin/pmtiles"
+      ],
+      "artifact": "{build}/shasta-terrain/terrain.pmtiles"
+    },
+    "contours": {
+      "script": "build_region_contours_from_terrarium.py",
+      "args": [
+        "--download",
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/shasta-contours/mount-shasta-contours.pmtiles",
+        "--interval",
+        "20",
+        "--min-zoom",
+        "10",
+        "--max-zoom",
+        "14",
+        "--tippecanoe",
+        "data-pipeline/bin/tippecanoe",
+        "--pmtiles",
+        "data-pipeline/bin/pmtiles"
+      ],
+      "artifact": "{build}/shasta-contours/mount-shasta-contours.pmtiles"
+    },
+    "places+routing": {
+      "script": "build_glacier_graph.py",
+      "args": [
+        "--work",
+        "{build}/shasta/work",
+        "--output",
+        "{build}/shasta",
+        "--bounds={boundsCsv}",
+        "--region-id",
+        "mount-shasta-castle-crags"
+      ],
+      "artifacts": [
+        "{build}/shasta/graph.sqlite",
+        "{build}/shasta/places.sqlite"
+      ],
+      "requires": "base staging ({build}/shasta/work/*.geojsonl) present"
+    },
+    "elevation": {
+      "script": "build_glacier_elevation.py",
+      "args": [
+        "--output",
+        "{build}/shasta-elevation",
+        "--bounds={boundsCsv}",
+        "--source-revision",
+        "mount-shasta-castle-crags-terrarium-z13-20261229",
+        "--skip-validation"
+      ],
+      "artifact": "{build}/shasta-elevation/elevation.sqlite",
+      "notes": "Dense routing/profile DEM in the app elevation.sqlite contract. Built from pristine Terrarium z13 tiles; Glacier-specific validation smoke output is disabled and Shasta fixture validation is performed separately."
+    },
+    "cartography": {
+      "script": "build_region_cartography.py",
+      "args": [
+        "--work",
+        "{build}/shasta/work",
+        "--boundary-source",
+        "data-pipeline/boundary-sources/mount-shasta-castle-crags-padus-components.geojson",
+        "--bounds={boundsCsv}",
+        "--output",
+        "{build}/cartography-mount-shasta.json"
+      ],
+      "artifact": "{build}/cartography-mount-shasta.json",
+      "requires": "base staging ({build}/shasta/work/*.geojsonl) and version-controlled PAD-US component boundaries present"
+    }
+  }
+}

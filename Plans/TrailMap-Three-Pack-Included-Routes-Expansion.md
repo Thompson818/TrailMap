@@ -1,0 +1,31 @@
+# Included Routes expansion: Tahoe, Glacier, and Yosemite
+
+First milestone: at least **15 distinct, editorially approved Included Routes per pack**. A candidate is not a shipped route. Count one intentionally selected itinerary per trailhead, destination, and corridor; do not create reverse copies, trivial truncations, or alternate parking starts to meet the quota. If the target is a literal 15-fold increase, set that target separately against an agreed baseline after this milestone; Glacier currently has no Included Routes baseline to multiply.
+
+## Reuse before research
+
+| Pack | Starting inventory | First action |
+|---|---|---|
+| Tahoe (`tahoe-desolation`) | 38 distinct route IDs from trial-01 and trial-02; all review-required. Distinct IDs do not prove distinct itineraries. | Merge the inventories by stable ID without rerouting. Compare the two Eagle Falls entries before counting them separately; prioritize 15 clean, varied hikes; hold motorized-corridor, distance, and access exceptions. |
+| Yosemite (`yosemite-national-park`) | 29 generated trial candidates plus an existing bundled schema-v2 sidecar derived from those candidates. | Reuse candidate documents, profiles and sources, not the prototype `published` flag: the Yosemite writer does not require approval input. Exclude the JMT fixture from the initial curated shortlist. Check trial geometry/profile lineage against the actual package graph and DEM; revalidate or regenerate when lineage cannot be established. |
+| Glacier (`glacier-national-park`) | Bundled graph, places and DEM; no bundled route catalog. | Build first from NPS day-hike tables and trail GIS using the existing graph and DEM. Keep alternates queued so a failed anchor or blocked itinerary does not stall the batch. |
+
+Build the shared inventory keyed by `regionID` and stable `routeID`. Match against existing source itinerary IDs and normalized names, snapped trailhead/destination, trip type, and direction-independent corridor similarity. Exact duplicate geometry is a duplicate regardless of label. Flag near matches for review rather than collapsing genuinely different approaches. Do not discard old artifacts or change any bundled pack during candidate work.
+
+## Prefetch and batch execution
+
+1. Cache sources once per region and source revision: official area hike tables with mileage basis, agency trailhead coordinates and public trail centerlines, local OSM extracts (including way/relation IDs and access tags), and reference/closure links. Store the original bytes, URL, retrieval metadata, checksum and attribution. Store current closure advisories separately from fixed route identity. Do not copy geometry from commercial route catalogs.
+2. Start with the installed pack graph, places and DEM. Fingerprint them once. Build a reusable endpoint and corridor index per fingerprint. Cache official trailhead IDs, verified trail-arrival endpoints, and corridor aliases; resolve by ID first, then by proximity and connectivity. Use named POIs only as hints; never route to a water centroid. Keep reviewed overrides as reusable records.
+3. Prequalify the whole itinerary against graph coverage, directed connectivity and DEM coverage, not just the basemap or place search bounds. Prefer named agency trail segments for the route evidence. Batch common out-and-backs first; require verified return corridors for loops and through-hikes. Emit typed exceptions for ambiguous matches, coverage, reused edges, and mileage discrepancies. Do not trim routes to fit the pack.
+4. Route in parallel by region after shared inputs are pinned; reuse DEM blocks and shared trailheads within a region. Route generation and validation run locally with no model calls. Use Flash only for unresolved evidence, split into nonoverlapping geographic lanes with a coordinator to reconcile duplicates. Review in batches with a map overlay, endpoint and profile checks, official references and dated access evidence.
+5. Track candidate yield, existing-route reuse, editorial time, time to first 15 approvals, and cost per approval separately. Start by preparing roughly 20-25 Glacier opportunities; do not start new Tahoe or Yosemite research until the existing inventory is exhausted or a district gap is identified. After the first release, grow the same inventories by coverage district and prioritize distinct itineraries over count.
+
+## Package release gate
+
+Follow `TrailMap-Offline-Package-Included-Routes-Architecture.md`. Draft v1 SQLite and Yosemite interchange JSON are inputs only. The shared publisher must require explicit approval bound to the candidate fingerprint, reviewer, date and source versions. Bind candidate geometry and measurements to the exact graph and DEM actually used, not just to the presence of sibling artifacts. Preserve the real profile algorithm, spacing and vertical datum. Keep difficulty and area null unless supplied with source provenance.
+
+Write an immutable `routes.sqlite` with `PRAGMA user_version=2`, published-only indexed metadata, and a separate detail row with full WGS84 geometry, monotonic profile, provenance and warnings. Validate row/detail parity, geometries and profiles against bounds and measurements, SQLite integrity, license/attribution, package identity and exact artifact/dependency hashes. Declare optional `includedRoutes` in the schema-v1 package manifest, mirror it in catalog and coverage, and test read-only installation and detail loading on supported consumers. Assemble in staging, never by editing the source pack; ship only when there are 15 approvals per region and both the publication and package gates pass. Route-only releases should reuse unchanged map tiles, graph and DEM.
+
+## First build
+
+Glacier: cache [the NPS day-hike index](https://www.nps.gov/glac/planyourvisit/hikingthetrails.htm) and [the NPS trail GIS layer](https://services1.arcgis.com/fBc8EJBxQRMcHlei/arcgis/rest/services/GLAC_Trails_2019/FeatureServer/3) as evidence. Start with Lake McDonald, St. Mary/Logan Pass, Many Glacier, and Two Medicine. Treat the GIS layer as trail evidence, not current access status. Run the existing compact-graph candidate builder with Glacier's pinned inputs, then audit the generated profiles and geometry before considering publication.

@@ -1,0 +1,4 @@
+Query chain:
+ →Find: Target Application 'com.jlampertius.TrailMap'
+  ↪︎Find: Descendants matching type Button
+    ↪︎Find: Elements matching predicate '"Search" IN identifiers'

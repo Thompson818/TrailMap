@@ -1,0 +1,53 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "644D3A29-0E8B-4DBA-AB7C-6A42473D2C5B",
+        "deviceName" : "Devin Disposable iPhone 15 Pro 1798422761",
+        "exportedFileName" : "8379CDE4-BCAE-4FCD-8556-2270D7552EB3.txt",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Debug description for `\"Search\" Button`_0_23961ACD-80D2-432B-82F0-230706941510.txt",
+        "timestamp" : 1798423382.938
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "644D3A29-0E8B-4DBA-AB7C-6A42473D2C5B",
+        "deviceName" : "Devin Disposable iPhone 15 Pro 1798422761",
+        "exportedFileName" : "4B1844C3-C31F-4362-9006-8D407B2D4BC9",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Synthesized Event 2026-12-27 at 09.01.52 PM",
+        "timestamp" : 1798423312.626
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "644D3A29-0E8B-4DBA-AB7C-6A42473D2C5B",
+        "deviceName" : "Devin Disposable iPhone 15 Pro 1798422761",
+        "exportedFileName" : "EAF45195-5883-4FC3-BFDF-71D56FC79E6D",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Synthesized Event 2026-12-27 at 09.01.47 PM",
+        "timestamp" : 1798423307.858
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "644D3A29-0E8B-4DBA-AB7C-6A42473D2C5B",
+        "deviceName" : "Devin Disposable iPhone 15 Pro 1798422761",
+        "exportedFileName" : "727A5B08-C98D-4C0D-B264-210D31A2BAD9.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "01-library_0_C0975D63-CD95-4BB7-9437-F3F515B23B25.png",
+        "timestamp" : 1798423306.769
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "644D3A29-0E8B-4DBA-AB7C-6A42473D2C5B",
+        "deviceName" : "Devin Disposable iPhone 15 Pro 1798422761",
+        "exportedFileName" : "0E242428-6878-498C-9496-20A007A0082F.mp4",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "Screen Recording 2026-12-27 at 09.01.21 PM.mp4",
+        "timestamp" : 1798423281.946
+      }
+    ],
+    "testIdentifier" : "TrailMapUITests/testEchoLakeExploration()",
+    "testIdentifierURL" : "test://com.apple.xcode/TrailMap/TrailMapUITests/TrailMapUITests/testEchoLakeExploration"
+  }
+]
