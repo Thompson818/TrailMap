@@ -5,6 +5,83 @@ workspace remains the working copy. The separate GitHub backup branch excludes
 new generated map packs, datasets, signing outputs, caches, and build products.
 It retains the app's existing tracked assets and small reproducibility inputs.
 
+## Crash checkpoint — 2026-12-31 evening
+
+The machine crashed while the Washington Terrain Lab review was being refined.
+Treat this section as the authoritative handoff; earlier sections describe
+older checkpoints and may be stale.
+
+### GitHub recovery point
+
+- Previous source-only backup: `d23d29e57f0c297e158f840ea8ee9deca5f05b2e` on
+  `backup/trailmap-phase1-20261230`.
+- This checkpoint adds the surviving Washington orientation/style work,
+  repository route-search integration model, Library smoke tests, plan docs,
+  fonts, and the small Washington orientation GeoJSON assets.
+- Generated PMTiles/MBTiles, pack archives, DEM/contour intermediates, IPA,
+  signing artifacts, caches, and `build/` outputs remain excluded.
+
+### Washington web/pipeline state at the crash
+
+- The Census Washington polygon is now emitted into the vector `boundary`
+  layer as `kind=state_boundary`, `boundary=administrative`, `admin_level=4`,
+  minzoom 5. It is the exact source-edge feature; OSM administrative
+  county/city polygons remain omitted.
+- National-park orientation uses `boundary=national_park` or
+  `boundary=protected_area` with `protect_class=2` **and** a name containing
+  `National Park`. The name guard prevents Washington state parks with
+  `protect_class=2` from being promoted to national parks.
+- Known unfinished bug found immediately before the crash: North Cascades
+  National Park has overlapping/child OSM units whose names contain National
+  Park but whose rows do not carry `protect_class=2`, so they still receive the
+  generic protected-area style. The next data change must classify those rows
+  consistently without regressing state parks.
+- A crash-safe **z5-z9** Washington orientation base was rebuilt and staged as
+  `washington-orientation-z9-validation.local2` in both Terrain Lab pack
+  folders. It contains the Census state boundary and low-zoom park polygons.
+  Its PMTiles hash is `7d7669a0d00b0dc5c65811c0a6e21eb8a67a6858ddd6555c4dee926ce3c6c7b2`.
+- This z5-z9 base is **not sufficient for detailed map review**. It explains the
+  user's report that trails disappeared: z10-z13 trail detail was intentionally
+  absent from the validation build. The surviving pre-orientation full-detail
+  base is still present at
+  `data-pipeline/build/washington-ultralight/washington-ultralight-base.mbtiles`
+  (144,809,984 bytes) and as `base-z13-original.pmtiles` beside each staged pack.
+- The intended next step was a **hybrid validation base**: keep the new z5-z9
+  orientation tiles, retain z10-z13 detail from the surviving full-detail MBTiles,
+  and add/patch boundary data so state and park boundaries do not disappear at
+  high zoom. Do not blindly rerun the crashed full z5-z13 build.
+
+### Washington browser state
+
+- `web/terrain-lab/compare-style.js` now adds supplemental national-park fill,
+  a Census state-edge casing/core, protected-area labels, and stable theme
+  colors for the A/B panels.
+- `web/terrain-lab/app.js` uses `data/washington-state-outside-mask.geojson`, a
+  3,870-byte generalized inverse mask derived from the Census polygon. This
+  replaced an exact client-side inverse-footprint calculation that made the
+  browser unresponsive.
+- `Tests/terrain-lab-ab.cjs` passed 32/32 after the state-edge/national-park-fill
+  additions.
+- A direct full-footprint inverse mask is **not** the intended implementation;
+  use the generalized mask or a server/pipeline-generated display asset.
+- The comparison had not been reopened/visually revalidated after the latest
+  static-mask and trail-detail discovery.
+
+### Other workstreams at the crash
+
+- Library repository route search: the recovered integration model completed its
+  portable smoke lanes (`LibraryRepositoryRouteSearchSmoke` and
+  `RepositoryRouteSearchSmoke`). It is **not wired into the iPhone UI**, and no
+  Xcode build verified the real app target. Remote route indexes are not
+  published.
+- iPhone: the anchored trailhead-menu QA build had already been installed
+  earlier. No new app build was produced after the crash.
+- Tahoe: still blocked. The dynamic-selection dry run found 47 research-ready
+  candidates but 0 eligible/approved because access, seasonal/permit,
+  redistribution, and topology gates remain unresolved.
+- Huddart/Pinnacles/Marin/Banff: evidence work remained incomplete; no new
+  production or non-experimental pack is ready to publish.
+
 ## Product decisions recovered
 
 - Map: a selected or previewed route gets a pin at its exact start. Reduce the

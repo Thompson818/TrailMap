@@ -76,7 +76,20 @@ function liftHexColor(color, fraction) {
 
 const compareLabelMinZooms = new Map();
 const compareLabelPaint = new Map();
-if(window.pmtiles&&window.maplibregl?.addProtocol){pmtilesProtocol=new pmtiles.Protocol();maplibregl.addProtocol('pmtiles',pmtilesProtocol.tile);}
+if(window.pmtiles&&window.maplibregl?.addProtocol){
+  // Metadata mode copies vector_layers into MapLibre sources. The optional
+  // boundary layer is feature-detected from that metadata; without it the
+  // asynchronous orientation-boundary activation can never fire.
+  pmtilesProtocol=new pmtiles.Protocol({metadata:true});
+  const pmtilesTile=pmtilesProtocol.tile;
+  maplibregl.addProtocol('pmtiles',(params,abortController)=>Promise.resolve(pmtilesTile(params,abortController)).then(response=>{
+    // pmtiles returns null data for an absent raster tile. MapLibre treats that
+    // result as permanently loading; reject it instead so a clipped terrain
+    // archive can finish rendering with the missing edge tile simply absent.
+    if(response?.data===null)throw new Error('PMTiles raster tile is absent from the archive');
+    return response;
+  }));
+}
 const map=new maplibregl.Map({container:'map',style:{version:8,glyphs:new URL('../fonts/',location.href).href+'{fontstack}/{range}.pbf',sources:{},layers:[{id:'empty-background',type:'background',paint:{'background-color':'#20242a'}}],transition:{duration:350,delay:0}},center:regions[0].center,zoom:regions[0].zoom,pitch:0,maxPitch:labCompareMode?TrailMapAB.LIMITS.maxPitch:0,trackResize:!labCompareMode,dragRotate:false,touchPitch:false,hash:false,attributionControl:true});
 map.addControl(new maplibregl.NavigationControl({showCompass:false,showZoom:false}),'top-right');
 map.touchZoomRotate.disableRotation();
@@ -618,7 +631,7 @@ function registerWashingtonComparison({bounds, footprint, camera, variants}) {
     };
   }
 }
-const HYDRO_BASE_SUFFIXES=['orientation-ocean-fill','water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
+const HYDRO_BASE_SUFFIXES=['orientation-ocean-fill','state-outside-mask','water-fill','water-line-river','water-line-stream','water-line-intermittent','hillshade','terrain-mask'];
 const HYDRO_LABEL_SUFFIXES=['orientation-marine-labels-ocean','orientation-marine-labels-sea','orientation-marine-labels-detail','service-labels-overnight','service-labels-facilities','place-labels','water-area-labels','water-line-labels','transportation-labels-trails-major','transportation-labels-trails','transportation-labels-trails-ref','transportation-labels-refs','transportation-labels-roads-major','transportation-labels-roads-minor'];
 const OSM_WATER_FILL_FILTER=['all',['==',['geometry-type'],'Polygon'],['any',
   ['==',['get','natural'],'water'],
@@ -626,6 +639,7 @@ const OSM_WATER_FILL_FILTER=['all',['==',['geometry-type'],'Polygon'],['any',
   ['in',['get','water'],['literal',['sea','ocean','sound']]]
 ]];
 const WASHINGTON_ORIENTATION_OVERLAY_URL='data/washington-orientation-overlay.geojson';
+const WASHINGTON_STATE_OUTSIDE_MASK_URL='data/washington-state-outside-mask.geojson';
 function usesWashingtonOrientationOverlay(id,files){return Boolean(files.footprint)&&id.startsWith('washington-ultralight')}
 const HYDRO_TRAIL_SUFFIXES=['roads','roads-minor','trail-casing','track-casing','trails','tracks','places'];
 const HYDRO_CONTOUR_SUFFIXES=['contours-minor','contours-index','contour-labels'];
@@ -743,6 +757,10 @@ function ensureHydroVector(id){
   map.addLayer({id:`${id}-transportation-labels-refs`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:12.5,filter:['all',['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['path','footway','track','bridleway','steps','pedestrian','cycleway']]],['!', ['has','name']],['has','ref']],layout:{'symbol-placement':'line','text-field':['get','ref'],'text-font':['Noto Sans Regular'],'text-size':9.5,'symbol-spacing':380,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':32,'text-optional':true},paint:{'text-color':'#d8c8a8','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],12.5,0,14,.85]}});
   map.addLayer({id:`${id}-transportation-labels-roads-major`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:10.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['primary','secondary','tertiary','road','trunk','motorway']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':10,'symbol-spacing':400,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':24,'text-optional':true},paint:{'text-color':'#c8c3b8','text-halo-color':'#20242a','text-halo-width':1.3,'text-opacity':['interpolate',['linear'],['zoom'],10.5,0,12,.85]}});
   map.addLayer({id:`${id}-transportation-labels-roads-minor`,type:'symbol',source:`${id}-base`,'source-layer':'transportation',minzoom:13.5,filter:['all',['has','name'],['==',['geometry-type'],'LineString'],['in',['get','highway'],['literal',['unclassified','residential','service','living_street']]]],layout:{'symbol-placement':'line','text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],13,9,15,10.5],'symbol-spacing':420,'text-keep-upright':true,'text-max-angle':35,'symbol-sort-key':48,'text-optional':true},paint:{'text-color':'#aba69c','text-halo-color':'#20242a','text-halo-width':1.2,'text-opacity':['interpolate',['linear'],['zoom'],13.5,0,14.5,.75]}});
+  if(files.footprint){
+    map.addSource(`${id}-state-outside`,{type:'geojson',data:WASHINGTON_STATE_OUTSIDE_MASK_URL});
+    map.addLayer({id:`${id}-state-outside-mask`,type:'fill',source:`${id}-state-outside`,paint:{'fill-color':'#f2e8d3','fill-opacity':['interpolate',['linear'],['zoom'],5,.34,8,.42,12,.5]}});
+  }
   for(const lid of [...hydroLayers(id,HYDRO_BASE_SUFFIXES),...hydroLayers(id,HYDRO_TRAIL_SUFFIXES),...hydroLayers(id,HYDRO_LABEL_SUFFIXES),...hydroLayers(id,HYDRO_CONTOUR_SUFFIXES)])if(map.getLayer(lid))map.setLayoutProperty(lid,'visibility','none');
 }
 function setTahoeLayerVisibility(ids,on){for(const id of ids)if(map.getLayer(id))map.setLayoutProperty(id,'visibility',on?'visible':'none')}

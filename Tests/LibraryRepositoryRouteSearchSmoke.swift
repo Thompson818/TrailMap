@@ -1,9 +1,9 @@
 import Foundation
 
 // The portable-core Windows lane compiles OfflinePacks.swift without the rest
-// of the app. These compile-time stand-ins satisfy types owned by
-// RegionMap.swift that this presentation/merge test does not otherwise
-// exercise. Apple host lanes compile the production definitions instead.
+// of the app. These compile-time stand-ins satisfy the small host-owned seams
+// consumed by the presentation/merge adapter. Apple production builds compile
+// the real implementations instead.
 #if TRAILMAP_PORTABLE_CORE
 enum MapPackKind: String, Codable, Equatable {
     case standard, ultralight
@@ -15,6 +15,78 @@ struct RegionPackManifest {
         var south: Double
         var east: Double
         var north: Double
+    }
+}
+
+// Minimal host-owned seams used only when the portable lane also defines
+// TRAILMAP_LIBRARY_ROUTE_SEARCH_HOST_STUBS. They mirror the exact members the
+// adapter consumes; production Apple builds use the real implementations.
+protocol ObservableObject: AnyObject {}
+
+@propertyWrapper
+struct Published<Value> {
+    var wrappedValue: Value
+    init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+}
+
+enum OnlineRegionPackCatalogClient {
+    static func fetchCatalogData(from url: URL) async throws -> Data { Data() }
+}
+
+struct RegionMapSource {
+    var regionID: String
+    var revision: String? = nil
+}
+enum RegionMapRegistry {
+    static var all: [RegionMapSource] { [] }
+    static func source(for regionID: String?) -> RegionMapSource? { nil }
+}
+
+struct TrailRoute {
+    var id: String
+    var name: String
+    var summaryDistanceMeters: Double?
+    var summaryGainMeters: Double?
+}
+struct MapRecord {
+    var id: UUID
+    var regionID: String?
+}
+struct IncludedRouteCatalog {
+    var revision: String?
+    var routes: [IncludedRouteSummary]
+}
+struct IncludedRouteSummary {
+    var typedID: String
+    var routeID: String
+    var name: String
+    var normalizedName: String
+    var distanceMeters: Double
+    var gainMeters: Double
+}
+@MainActor
+final class MapLibrary {
+    var routes: [TrailRoute] = []
+    var maps: [MapRecord] = []
+    func linkedMap(for route: TrailRoute) -> MapRecord? { nil }
+    func includedCatalog(for map: MapRecord) -> IncludedRouteCatalog? { nil }
+}
+
+@MainActor
+final class OfflinePackStore {
+    struct StartDownloadCall: Equatable {
+        let pack: OnlineRegionPack
+        let repository: MapRepository
+    }
+
+    private(set) static var startDownloadCalls: [StartDownloadCall] = []
+    var packs: [InstalledRegionPack] = []
+    var transfers: [MapPackTransfer] = []
+
+    static func resetStartDownloadCalls() { startDownloadCalls = [] }
+    func catalogState(for pack: OnlineRegionPack, from repository: MapRepository?) -> OnlinePackInstallState { .download }
+    func startDownload(_ pack: OnlineRegionPack, from repository: MapRepository) {
+        Self.startDownloadCalls.append(StartDownloadCall(pack: pack, repository: repository))
     }
 }
 #endif
@@ -29,7 +101,14 @@ struct LibraryRepositoryRouteSearchSmoke {
         init(_ description: String) { errorDescription = description }
     }
 
-    static func main() throws {
+    struct NeverArtifactTransport: RepositoryRouteSearchArtifactTransport {
+        func fetchArtifact(url: URL, maximumBytes: Int) async throws -> Data {
+            throw RepositoryRouteSearchError.invalidFinalURL
+        }
+    }
+
+    @MainActor
+    static func main() async throws {
         try checkRemoteInstallIntentAndIdentity()
         try checkInstalledAuthoritativeUpdateRow()
         try checkUpdateAddedRouteIsNotSelectable()
@@ -40,6 +119,9 @@ struct LibraryRepositoryRouteSearchSmoke {
         try checkUnverifiedAndTransferActionsAreDisabled()
         try checkRemovedInferenceOnlyWhenIndexed()
         try checkShortQueryRemoteGating()
+        try checkGlobalBudgetSuppressesOnlyOverBudgetRepository()
+        try await checkRepositoryStoreNoIndexIntegration()
+        try checkInstallIntentPerformerForwardsVerbatim()
         print("LibraryRepositoryRouteSearchSmoke: PASS")
     }
 
@@ -151,6 +233,23 @@ struct LibraryRepositoryRouteSearchSmoke {
                                              repositoryOrder: order,
                                              catalogSha256: String(repeating: "2", count: 64),
                                              validatedArtifact: validated)
+    }
+
+    /// Replace only the validated input-byte accounting field. This lets the
+    /// budget test exercise the shared 24 MiB projection guard without building
+    /// tens of megabytes of fixture JSON or tens of thousands of route objects.
+    private static func snapshot(_ snapshot: RepositoryRouteSearchSnapshot,
+                                 decompressedBytes: Int) -> RepositoryRouteSearchSnapshot {
+        let validated = snapshot.validatedArtifact
+        let accounted = ValidatedRepositoryRouteIndexArtifact(descriptor: validated.descriptor,
+                                                              artifact: validated.artifact,
+                                                              compressedSHA256: validated.compressedSHA256,
+                                                              compressedBytes: validated.compressedBytes,
+                                                              decompressedBytes: decompressedBytes)
+        return RepositoryRouteSearchSnapshot(repositoryID: snapshot.repositoryID,
+                                             repositoryOrder: snapshot.repositoryOrder,
+                                             catalogSha256: snapshot.catalogSha256,
+                                             validatedArtifact: accounted)
     }
 
     private static func readyInput(repository: MapRepository,
@@ -332,7 +431,8 @@ struct LibraryRepositoryRouteSearchSmoke {
 
         let sameName = LibraryRepositoryRouteSearchMerger.make(
             query: "lake",
-            customRoutes: [LibraryRepositoryRouteCustomInput(routeID: "custom-lake", name: "Lake Loop")],
+            customRoutes: [LibraryRepositoryRouteCustomInput(routeID: "custom-lake", name: "Lake Loop",
+                                                              ownerMapID: "fixture-map-1")],
             installedRoutes: [],
             installedPacks: [],
             repositories: [officialInput, communityInput],
@@ -345,6 +445,8 @@ struct LibraryRepositoryRouteSearchSmoke {
                     "same-name custom/remote rows did not retain distinct selectability")
         try require(sameName.rows[0].selectableRouteID == "custom-lake",
                     "local rows did not deterministically sort before remote-only rows")
+        try require(sameName.rows[0].localReference?.ownerMapID == "fixture-map-1",
+                    "custom row dropped explicit owner-map presentation metadata")
     }
 
     private static func checkInstalledPackIdentityDerivation() throws {
@@ -558,5 +660,105 @@ struct LibraryRepositoryRouteSearchSmoke {
         )
         try require(empty.rows.isEmpty,
                     "empty global query exposed remote rows without the explicit picker option")
+    }
+
+    @MainActor
+    private static func checkRepositoryStoreNoIndexIntegration() async throws {
+        let plain = try repository("Plain", "https://plain.example/catalog.json")
+        let catalogData = Data(#"{"schemaVersion":1,"packs":[]}"#.utf8)
+        let cacheRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trailmap-library-route-search-noindex-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let store = RepositoryRouteSearchStore(cache: RepositoryRouteSearchCache(rootDirectory: cacheRoot),
+                                               transport: NeverArtifactTransport())
+        await store.refresh(repositoryID: plain.id, repositoryOrder: 0, catalogData: catalogData)
+        try require(store.statuses[plain.id] == .noIndex,
+                    "an empty valid catalog without routesIndex did not become a graceful no-index status")
+        try require(store.snapshots[plain.id] == nil,
+                    "a no-index repository unexpectedly retained a route snapshot")
+
+        let catalog = try OnlineRegionPackCatalog.decode(catalogData)
+        let inputs = LibraryRepositoryRouteSearchMerger.repositoryInputs(
+            repositories: [plain],
+            catalogResults: [plain.id: .success(catalog)],
+            catalogDataByRepositoryID: [plain.id: catalogData],
+            routeSearchStore: store
+        )
+        try require(inputs.count == 1 && inputs[0].indexStatus == .noIndex && inputs[0].snapshot == nil,
+                    "the adapter did not project no-index state without rows or failure")
+        try require(inputs[0].availabilityVerified,
+                    "successfully decoded exact no-index catalog bytes were not treated as verified")
+    }
+
+    @MainActor
+    private static func checkInstallIntentPerformerForwardsVerbatim() throws {
+        OfflinePackStore.resetStartDownloadCalls()
+        let official = try repository("Official", "https://official.example/catalog.json", official: true)
+        let pack = onlinePack(regionID: "alpha", revision: "alpha-map-1", name: "Alpha Pack")
+        let intent = LibraryRepositoryRouteInstallIntent(kind: .install,
+                                                         repository: official,
+                                                         pack: pack,
+                                                         installedRevision: nil)
+        LibraryRepositoryRouteInstallIntentPerformer.perform(intent, using: OfflinePackStore())
+        try require(OfflinePackStore.startDownloadCalls.count == 1,
+                    "the install-intent performer did not invoke the host startDownload seam exactly once")
+        try require(OfflinePackStore.startDownloadCalls.first?.pack == pack &&
+                    OfflinePackStore.startDownloadCalls.first?.repository == official,
+                    "the install-intent performer did not forward the exact pack and repository verbatim")
+        OfflinePackStore.resetStartDownloadCalls()
+    }
+
+    private static func checkGlobalBudgetSuppressesOnlyOverBudgetRepository() throws {
+        let firstRepository = try repository("First", "https://first.example/catalog.json", official: true)
+        let secondRepository = try repository("Second", "https://second.example/catalog.json")
+        let firstPack = onlinePack(regionID: "alpha", revision: "alpha-map-1", name: "Alpha Pack")
+        let secondPack = onlinePack(regionID: "beta", revision: "beta-map-1", name: "Beta Pack")
+        let firstIndex = indexPack(regionID: "alpha", revision: "alpha-map-1", name: "Alpha Pack",
+                                   routes: [route("budget-alpha", name: "Budget Alpha")])
+        let secondIndex = indexPack(regionID: "beta", revision: "beta-map-1", name: "Beta Pack",
+                                    routes: [route("budget-beta", name: "Budget Beta")])
+        let firstSnapshot = snapshot(try validatedSnapshot(repositoryID: firstRepository.id, order: 0,
+                                                           packs: [firstIndex], catalogPacks: [firstPack],
+                                                           indexRevision: "budget-first"),
+                                     decompressedBytes: 20 * 1_048_576)
+        let secondSnapshot = snapshot(try validatedSnapshot(repositoryID: secondRepository.id, order: 1,
+                                                            packs: [secondIndex], catalogPacks: [secondPack],
+                                                            indexRevision: "budget-second"),
+                                      decompressedBytes: 5 * 1_048_576)
+        var states: [String: OnlinePackInstallState] = [:]
+        states[stateKey(firstRepository, firstPack)] = .download
+        states[stateKey(secondRepository, secondPack)] = .download
+
+        func makePresentation(firstOrder: Int, secondOrder: Int) -> LibraryRepositoryRouteSearchPresentation {
+            let firstInput = readyInput(repository: firstRepository, order: firstOrder,
+                                        snapshot: firstSnapshot, catalogPacks: [firstPack])
+            let secondInput = readyInput(repository: secondRepository, order: secondOrder,
+                                         snapshot: secondSnapshot, catalogPacks: [secondPack])
+            // Deliberately pass the inputs opposite their configured order. The
+            // merger, not array completion order, owns deterministic admission.
+            return LibraryRepositoryRouteSearchMerger.make(
+                query: "budget", customRoutes: [], installedRoutes: [], installedPacks: [],
+                repositories: [secondInput, firstInput], installState: resolver(states)
+            )
+        }
+
+        let firstPreferred = makePresentation(firstOrder: 0, secondOrder: 1)
+        try require(firstPreferred.rows.count == 1 && firstPreferred.rows[0].repositoryID == firstRepository.id,
+                    "the in-budget first repository row was not retained")
+        try require(firstPreferred.rows.allSatisfy { $0.repositoryID != secondRepository.id },
+                    "the over-budget second repository still projected remote rows")
+        try require(firstPreferred.hasIncompleteRemoteResults,
+                    "over-budget suppression did not expose an incomplete-results state")
+        guard case .overBudget = firstPreferred.repositoryStatuses.first(where: {
+            $0.repository.id == secondRepository.id
+        })?.status else {
+            throw Failure("over-budget repository status was not preserved deterministically")
+        }
+
+        let secondPreferred = makePresentation(firstOrder: 1, secondOrder: 0)
+        try require(secondPreferred.rows.count == 1 && secondPreferred.rows[0].repositoryID == secondRepository.id,
+                    "budget admission did not follow the current configured repository order")
+        try require(secondPreferred.rows.allSatisfy { $0.repositoryID != firstRepository.id },
+                    "reordered over-budget repository still projected remote rows")
     }
 }

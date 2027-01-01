@@ -4,7 +4,7 @@ const compareStyles = {
     contour: '#987651', road: '#606467', minor: '#89847a', track: '#786855', trail: '#a03f26',
     ink: '#282f27', hydroInk: '#245769', majorHydroInk: '#174457', campInk: '#345a3a', trailInk: '#752c1d',
     halo: '#f5efdf', highlight: '#fff9e8', shadow: '#8d8a76', relief: 0.31,
-    boundary: '#687765', boundaryInk: '#526452',
+    boundary: '#687765', boundaryInk: '#526452', stateBoundary: '#5e4f42', nationalParkFill: '#6f8a68',
     placeFont: 'Noto Serif Regular', networkFont: 'Open Sans Regular'
   },
   'night-signal': {
@@ -118,7 +118,7 @@ compareStyles['ultralight-no-terrain'] = {
   minor: '#7c776d', track: '#756552', trail: '#9e4127',
   ink: '#273027', hydroInk: '#25586a', majorHydroInk: '#174f60', campInk: '#315a3a', trailInk: '#74301f',
   halo: '#f7f0df', relief: 0, noTerrain: true,
-  boundary: '#687765', interstateRoad: '#315f78', peakLabelZoom: 9.75,
+  boundary: '#687765', stateBoundary: '#554a3e', nationalParkFill: '#6f8a68', interstateRoad: '#315f78', peakLabelZoom: 9.75,
   labelZoomShift: {
     ...compareStyles['field-atlas-pro'].labelZoomShift,
     'transportation-labels-roads-major': 0.75,
@@ -305,15 +305,24 @@ function peakLabelSpec(baseLayer, region, p) {
   return spec;
 }
 
+const WASHINGTON_ORIENTATION_PEAK_NAMES = [
+  'Mount Rainier', 'Mount Baker', 'Mount Adams', 'Glacier Peak',
+  'Mount Saint Helens', 'Mount Olympus'
+];
+
 function highElevationPeakFilter() {
-  // Washington ultralight tiles include real elevation-aware peaks at z5/z6/z8.
-  // Keeping a 2400 m floor in the renderer is a second clutter guard: the
-  // statewide layer can carry major summits without pulling every minor named
-  // peak forward with them.
+  // Washington ultralight tiles include real elevation-aware peaks at z5/z6/z8,
+  // but not prominence or volcano classifications. Dense summit clusters such
+  // as Rainier otherwise make every overlapping subpeak lose the collision
+  // pass. Until the tiles carry a data-driven rank, limit the low-zoom
+  // orientation layer to widely separated source peaks and keep the elevation
+  // floor as a second guard. This is a validation fallback, not a production
+  // peak hierarchy.
   return ['all',
     ['has', 'name'],
     ['==', ['get', 'kind'], 'peak'],
-    ['>=', ['to-number', ['get', 'ele'], 0], 2400]
+    ['in', ['get', 'name'], ['literal', WASHINGTON_ORIENTATION_PEAK_NAMES]],
+    ['>=', ['case', ['has', 'ele'], ['to-number', ['get', 'ele']], 0], 2400]
   ];
 }
 
@@ -632,11 +641,16 @@ function boundaryKind() {
 }
 
 function isNationalParkBoundary() {
-  // OSM sometimes tags the same IUCN category-II park as either
-  // boundary=national_park or boundary=protected_area + protect_class=2.
+  // OSM sometimes tags the same large NPS unit as either boundary=national_park
+  // or boundary=protected_area + protect_class=2. protect_class=2 alone is not
+  // sufficient in Washington because many state parks also carry that IUCN tag;
+  // the name must independently identify the feature as a National Park.
   return ['any',
     ['==', boundaryKind(), 'national_park'],
-    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['all',
+      ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+      ['in', 'National Park', ['coalesce', ['get', 'name'], '']]
+    ],
     ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
   ];
 }
@@ -699,6 +713,52 @@ function orientationBoundarySpec(region, sourceId, p) {
       'line-dasharray': [3, 2]
     }
   };
+}
+
+function orientationNationalParkFillSpec(region, sourceId, p) {
+  return {
+    id: `${region}-orientation-national-park-fill`,
+    type: 'fill', source: sourceId, 'source-layer': 'boundary', minzoom: 4.5,
+    filter: ['all',
+      ['==', ['geometry-type'], 'Polygon'],
+      isNationalParkBoundary()
+    ],
+    paint: {
+      'fill-color': p.nationalParkFill ?? p.boundary,
+      'fill-opacity': zoomInterpolation([4.5, 0, 5, 0.045, 8, 0.075, 12, 0.11])
+    }
+  };
+}
+
+function stateBoundaryEdgeSpecs(region, sourceId, p) {
+  const filter = ['all',
+    ['==', ['geometry-type'], 'LineString'],
+    ['==', boundaryKind(), 'state_boundary']
+  ];
+  return [
+    {
+      id: `${region}-state-edge-casing`,
+      type: 'line', source: sourceId, 'source-layer': 'boundary', minzoom: 4.5,
+      filter,
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {
+        'line-color': p.halo,
+        'line-width': zoomInterpolation([4.5, 2.0, 7, 3.1, 10, 4.0, 13, 4.8]),
+        'line-opacity': zoomInterpolation([4.5, 0.25, 5, 0.55, 8, 0.72, 12, 0.82])
+      }
+    },
+    {
+      id: `${region}-state-edge`,
+      type: 'line', source: sourceId, 'source-layer': 'boundary', minzoom: 4.5,
+      filter,
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {
+        'line-color': p.stateBoundary ?? p.ink,
+        'line-width': zoomInterpolation([4.5, 1.05, 7, 1.65, 10, 2.25, 13, 2.8]),
+        'line-opacity': zoomInterpolation([4.5, 0.55, 5, 0.82, 8, 0.92, 12, 0.96])
+      }
+    }
+  ];
 }
 
 function orientationBoundaryLabelSpec(region, sourceId, p) {
@@ -788,18 +848,21 @@ function retryBoundaryWhenMetadataLoads(map, region, sourceId, p) {
   }
   const key = boundaryOrientationKey(region, sourceId);
   if (pending.has(key)) return;
+  const source = typeof map.getSource === 'function' ? map.getSource(sourceId) : undefined;
   const events = ['sourcedata', 'data'];
   const cancel = () => {
     for (const type of events) map.off(type, retry);
     pending.delete(key);
   };
+  const stale = () => !boundaryOrientationThemeActive(map, region, sourceId, p)
+    || (source && map.getSource(sourceId) !== source);
   const retry = event => {
     if (!pending.has(key)) return;
     if (event?.sourceId !== undefined && event.sourceId !== sourceId) return;
     // A same-region style swap reloads all prefixed layers. If that happened
     // before metadata arrived, this stale waiter must not recreate supplemental
     // orientation layers under another theme.
-    if (!boundaryOrientationThemeActive(map, region, sourceId, p)) {
+    if (stale()) {
       cancel();
       return;
     }
@@ -1029,6 +1092,7 @@ function applyOrientationBoundaries(map, region, p) {
   const opacity = zoomInterpolation([4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]);
   const sourceId = `${region}-base`;
   let boundaryVectorAvailable = false;
+  let supplementalBoundaryVectorAvailable = false;
   if (map.getLayer(line)) {
     // Standard packs with authored PAD-US boundary layers already prove that
     // their boundary schema exists. Strengthen those layers in place rather
@@ -1047,8 +1111,18 @@ function applyOrientationBoundaries(map, region, p) {
     if (!vectorLayerAvailable(map, sourceId, 'boundary', false)) return;
     upsertLayer(map, orientationBoundarySpec(region, sourceId, p), `${region}-roads`);
     boundaryVectorAvailable = true;
+    supplementalBoundaryVectorAvailable = true;
   }
   if (boundaryVectorAvailable) {
+    // The state edge is a distinct authoritative administrative feature, not a
+    // protected-area substitute. National-park fills stay underneath hydrology;
+    // the Census edge and its casing sit above the road network but below text.
+    if (supplementalBoundaryVectorAvailable) {
+      upsertLayer(map, orientationNationalParkFillSpec(region, sourceId, p), `${region}-water-fill`);
+      const [edgeCasing, edge] = stateBoundaryEdgeSpecs(region, sourceId, p);
+      upsertLayer(map, edgeCasing, coverageBeforeId(map));
+      upsertLayer(map, edge, coverageBeforeId(map));
+    }
     upsertLayer(map, orientationBoundaryLabelSpec(region, sourceId, p), coverageBeforeId(map));
   }
 }
@@ -1099,6 +1173,10 @@ function applyCompareStyle(map, region, theme) {
       if (role === 'water-fill' || role === 'orientation-ocean-fill') paint('fill-color', p.water);
       if (role === 'landcover-fill') paint('fill-color', p.forest);
       if (role === 'terrain-mask' && p.matchTerrainMask) paint('fill-color', p.ground);
+      if (role === 'state-outside-mask') {
+        paint('fill-color', p.ground);
+        paint('fill-opacity', zoomInterpolation([5, 0.34, 8, 0.42, 12, 0.5]));
+      }
     } else if (layer.type === 'line') {
       if (role.startsWith('water-line-')) paint('line-color', p.stream);
       else if (role.startsWith('contours-')) {
@@ -1152,5 +1230,10 @@ function applyCompareStyle(map, region, theme) {
   if (region.startsWith('washington-ultralight')
       && (theme === 'field-atlas-pro' || theme === 'ultralight-no-terrain')) {
     applyWashingtonOrientationLabels(map, region, p);
+    // The major summit layer is created before the shared water/city split.
+    // Keep the tiny validation orientation set at the end of that label stack;
+    // otherwise minor lake labels can win the cross-layer collision pass and
+    // remove Mount Rainier from the statewide view entirely.
+    moveLayerBefore(map, `${region}-place-labels-peaks-major`, coverageBeforeId(map));
   }
 }

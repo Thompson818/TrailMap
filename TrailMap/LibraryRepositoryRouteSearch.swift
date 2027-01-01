@@ -206,6 +206,10 @@ struct LibraryRepositoryRouteLocalReference: Equatable {
     let selectableID: String
     let regionID: String?
     let routeID: String?
+    /// Explicitly linked custom-route owner when already known in memory. This
+    /// is presentation/scoping metadata only; resolving ownership for opening a
+    /// map remains owned by `MapLibrary.ownership(for:)`.
+    let ownerMapID: String?
     let packRevision: String?
     let routeCatalogRevision: String?
 }
@@ -319,9 +323,11 @@ enum LibraryRepositoryRouteSearchMerger {
         }
         let installedPackIdentities = exactInstalledPackIdentities(installedPacks: installedPacks,
                                                                    repositories: sortedRepositories)
+        let overBudgetRepositoryIDs = overBudgetRepositoryIDs(for: sortedRepositories)
         var contexts: [RepositoryRouteSearchRouteReference: RemoteContext] = [:]
         for repositoryInput in sortedRepositories {
-            guard let snapshot = repositoryInput.consumableSnapshot else { continue }
+            guard let snapshot = repositoryInput.consumableSnapshot,
+                  !overBudgetRepositoryIDs.contains(repositoryInput.repository.id) else { continue }
             for projectedCandidate in RepositoryRouteSearchMerge.candidates(
                 for: snapshot,
                 repositoryName: repositoryInput.repository.name,
@@ -354,7 +360,8 @@ enum LibraryRepositoryRouteSearchMerger {
                                    matchingRemoteContexts: matching,
                                    repositories: sortedRepositories,
                                    installedPacks: installedPacks,
-                                   installedPackIdentities: installedPackIdentities)
+                                   installedPackIdentities: installedPackIdentities,
+                                   overBudgetRepositoryIDs: overBudgetRepositoryIDs)
             if normalizedQuery.isEmpty || rowMatches(row, normalizedQuery: normalizedQuery) {
                 rows.append(row)
             }
@@ -385,18 +392,24 @@ enum LibraryRepositoryRouteSearchMerger {
         }
 
         rows.sort { lhs, rhs in row(lhs, isBefore: rhs) }
-        let statusRows = sortedRepositories.map {
-            LibraryRepositoryRouteStatusRow(repository: $0.repository,
-                                            order: $0.order,
-                                            status: $0.indexStatus)
+        let statusRows = sortedRepositories.map { repositoryInput in
+            let status: RepositoryRouteIndexRepositoryStatus
+            if overBudgetRepositoryIDs.contains(repositoryInput.repository.id) {
+                status = .overBudget("projected route metadata exceeds the shared search budget")
+            } else {
+                status = repositoryInput.indexStatus
+            }
+            return LibraryRepositoryRouteStatusRow(repository: repositoryInput.repository,
+                                                   order: repositoryInput.order,
+                                                   status: status)
         }
         return LibraryRepositoryRouteSearchPresentation(
             rows: rows,
             repositoryStatuses: statusRows,
             normalizedQuery: normalizedQuery,
             remoteRowsSuppressedForShortQuery: suppressRemoteForQuery,
-            hasIncompleteRemoteResults: sortedRepositories.contains { repositoryInput in
-                switch repositoryInput.indexStatus {
+            hasIncompleteRemoteResults: statusRows.contains { statusRow in
+                switch statusRow.status {
                 case .notRefreshed, .checking, .unsupported, .invalid, .unavailable, .overBudget:
                     return true
                 case .noIndex, .ready:
@@ -452,6 +465,24 @@ enum LibraryRepositoryRouteSearchMerger {
         return identities
     }
 
+    /// Apply the existing shared projection budget using the *current*
+    /// configured repository order. Snapshots remember the order used at refresh
+    /// time; copying that small value here prevents a repository reorder from
+    /// making budget admission depend on stale network completion state.
+    private static func overBudgetRepositoryIDs(
+        for repositories: [LibraryRepositoryRouteRepositoryInput]
+    ) -> Set<String> {
+        let snapshots = repositories.compactMap { input -> RepositoryRouteSearchSnapshot? in
+            guard let snapshot = input.consumableSnapshot else { return nil }
+            guard snapshot.repositoryOrder != input.order else { return snapshot }
+            return RepositoryRouteSearchSnapshot(repositoryID: snapshot.repositoryID,
+                                                 repositoryOrder: input.order,
+                                                 catalogSha256: snapshot.catalogSha256,
+                                                 validatedArtifact: snapshot.validatedArtifact)
+        }
+        return RepositoryRouteSearchBudget.overBudgetRepositoryIDs(snapshots: snapshots)
+    }
+
     private static func exactPack(for candidate: RepositoryRouteSearchRemoteCandidate,
                                   in repositoryInput: LibraryRepositoryRouteRepositoryInput) -> OnlineRegionPack? {
         repositoryInput.catalogPacks.first {
@@ -493,6 +524,7 @@ enum LibraryRepositoryRouteSearchMerger {
                                                          selectableID: input.routeID,
                                                          regionID: nil,
                                                          routeID: input.routeID,
+                                                         ownerMapID: input.ownerMapID,
                                                          packRevision: nil,
                                                          routeCatalogRevision: nil)
         return LibraryRepositoryRouteSearchRow(
@@ -524,7 +556,8 @@ enum LibraryRepositoryRouteSearchMerger {
         matchingRemoteContexts: [RemoteContext],
         repositories: [LibraryRepositoryRouteRepositoryInput],
         installedPacks: [LibraryRepositoryRouteInstalledPackInput],
-        installedPackIdentities: Set<RepositoryRouteSearchPackIdentity>
+        installedPackIdentities: Set<RepositoryRouteSearchPackIdentity>,
+        overBudgetRepositoryIDs: Set<String>
     ) -> LibraryRepositoryRouteSearchRow {
         let updateContexts = matchingRemoteContexts.filter { $0.installState == .update }
         let orderedUpdateContexts = updateContexts.sorted { lhs, rhs in
@@ -539,7 +572,9 @@ enum LibraryRepositoryRouteSearchMerger {
         let primaryRemote = orderedUpdateContexts.first?.candidate ?? matchingRemoteContexts.first?.candidate
         let distinctRemoteCount = distinctRepositorySourceCount(matchingRemoteContexts)
 
-        var badges = removalBadges(for: input, repositories: repositories)
+        var badges = removalBadges(for: input,
+                                   repositories: repositories,
+                                   overBudgetRepositoryIDs: overBudgetRepositoryIDs)
         var actionState: LibraryRepositoryRoutePackActionState = .none
         var intent: LibraryRepositoryRouteInstallIntent?
 
@@ -565,6 +600,7 @@ enum LibraryRepositoryRouteSearchMerger {
                                                          selectableID: input.typedID,
                                                          regionID: input.regionID,
                                                          routeID: input.routeID,
+                                                         ownerMapID: nil,
                                                          packRevision: input.packRevision,
                                                          routeCatalogRevision: input.routeCatalogRevision)
         return LibraryRepositoryRouteSearchRow(
@@ -717,11 +753,13 @@ enum LibraryRepositoryRouteSearchMerger {
 
     private static func removalBadges(
         for input: LibraryRepositoryRouteInstalledInput,
-        repositories: [LibraryRepositoryRouteRepositoryInput]
+        repositories: [LibraryRepositoryRouteRepositoryInput],
+        overBudgetRepositoryIDs: Set<String>
     ) -> [LibraryRepositoryRouteBadge] {
         var badges: [LibraryRepositoryRouteBadge] = []
         for repositoryInput in repositories {
-            guard let snapshot = repositoryInput.consumableSnapshot else { continue }
+            guard let snapshot = repositoryInput.consumableSnapshot,
+                  !overBudgetRepositoryIDs.contains(repositoryInput.repository.id) else { continue }
             for section in snapshot.validatedArtifact.artifact.packs where section.regionID == input.regionID {
                 guard !section.routes.contains(where: { $0.id == input.routeID }) else { continue }
                 if section.packRevision != input.packRevision {
@@ -813,7 +851,10 @@ private extension LibraryRepositoryRouteTransferStatus {
     }
 }
 
-#if !TRAILMAP_PORTABLE_CORE
+// `TRAILMAP_LIBRARY_ROUTE_SEARCH_HOST_STUBS` is compile-time test scaffolding
+// only: it lets the portable lane typecheck this adapter against minimal host
+// stubs without changing the production `#if !TRAILMAP_PORTABLE_CORE` build.
+#if !TRAILMAP_PORTABLE_CORE || TRAILMAP_LIBRARY_ROUTE_SEARCH_HOST_STUBS
 /// Non-UI integration controller for the unified route-search model.
 ///
 /// The controller has one network seam: `refreshCatalogs(repositories:)`, which

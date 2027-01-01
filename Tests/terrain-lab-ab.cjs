@@ -394,6 +394,13 @@ test('candidate URLs only affect the six local render sources in embedded Lab mo
   }
 });
 
+test('embedded Lab loads PMTiles metadata and closes absent raster tile requests', () => {
+  const app = readFileSync(join(lab, 'app.js'), 'utf8');
+  assert.match(app, /new pmtiles\.Protocol\(\{metadata:true\}\)/);
+  assert.match(app, /response\?\.data===null/);
+  assert.match(app, /raster tile is absent/);
+});
+
 function loadCompareHarness(search = '', washingtonConfig = null) {
   const elements = new Map();
   const posted = [];
@@ -982,7 +989,7 @@ test('Tahoe dedicated peak labels are retimed and paired with earlier peak icons
 
 test('ultralight no-terrain hides DEM and builds deterministic contour, water, road, and label orientation', () => {
   // Exercise the generic no-terrain theme separately from the staged B panel.
-  const region = 'washington-ultralight';
+  const region = 'generic-ultralight';
   const base = `${region}-base`;
   const layers = [
     ...hydroMockLayers(region),
@@ -1136,6 +1143,16 @@ test('staged Washington B boosts ranked water and city names without advancing m
   assert.deepEqual(places.paint['text-opacity'],
     ['interpolate', ['linear'], ['zoom'], 7.25, 0, 9.25, 0.85, 12.25, 1]);
   assert.equal(layer('place-labels-peaks').minzoom, 9.75);
+  const majorPeaks = layer('place-labels-peaks-major');
+  assert.deepEqual(majorPeaks.filter[3], ['in', ['get', 'name'], ['literal', [
+    'Mount Rainier', 'Mount Baker', 'Mount Adams', 'Glacier Peak',
+    'Mount Saint Helens', 'Mount Olympus'
+  ]]]);
+  assert.deepEqual(majorPeaks.filter[4],
+    ['>=', ['case', ['has', 'ele'], ['to-number', ['get', 'ele']], 0], 2400]);
+  // The small orientation set must outlive the shared water/city collision
+  // pass; otherwise the Rainier summit cluster suppresses the statewide label.
+  assert.ok(harness.order.indexOf(majorPeaks.id) > harness.order.indexOf(cities.id));
 
   const water = layer('water-area-labels');
   assert.equal(water['source-layer'], 'water');
@@ -1146,6 +1163,10 @@ test('staged Washington B boosts ranked water and city names without advancing m
     ['in', ['get', 'water'], ['literal', ['sea', 'ocean', 'strait', 'sound', 'river', 'lake']]]];
   assert.deepEqual(water.layout['symbol-sort-key'], ['case', hasRank, rank, ['case', fallback, 100000, 999999]]);
   const tier = ['case', hasRank, ['<', rank, 1000], fallback];
+  assert.deepEqual(water.layout['text-size'], ['interpolate', ['linear'], ['zoom'],
+    5, ['case', tier, 12, 10],
+    9, ['case', tier, 13.5, 12],
+    14, ['case', tier, 15.5, 15.2]]);
   const fade = water.paint['text-opacity'];
   assert.deepEqual(fade.slice(5, 7), [5.4, ['case', tier, 0.85, 0.16]]);
   assert.deepEqual(fade.slice(7, 11), [6, ['case', tier, 0.92, 0.5], 9, ['case', tier, 1, 0.9]]);
@@ -1176,7 +1197,10 @@ test('ultralight no-terrain adds a supplemental boundary only when vector metada
   const kind = ['coalesce', ['get', 'kind'], ['get', 'boundary'], ''];
   const nationalPark = ['any',
     ['==', kind, 'national_park'],
-    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['all',
+      ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+      ['in', 'National Park', ['coalesce', ['get', 'name'], '']]
+    ],
     ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
   ];
   const protectedArea = ['==', kind, 'protected_area'];
@@ -1205,8 +1229,38 @@ test('ultralight no-terrain adds a supplemental boundary only when vector metada
   assert.deepEqual(boundaries.paint['line-opacity'],
     ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5, 0.25, 5.5, 0.45, 8, 0.7, 12, 0.9]);
 
+  const parkFill = harness.layer(`${region}-orientation-national-park-fill`);
+  assert.equal(parkFill['source-layer'], 'boundary');
+  assert.deepEqual(parkFill.filter, ['all',
+    ['==', ['geometry-type'], 'Polygon'],
+    nationalPark
+  ]);
+  assert.equal(parkFill.paint['fill-color'], '#6f8a68');
+  assert.deepEqual(parkFill.paint['fill-opacity'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 0, 5, 0.045, 8, 0.075, 12, 0.11]);
+
+  const stateFilter = ['all',
+    ['==', ['geometry-type'], 'LineString'],
+    ['==', kind, 'state_boundary']
+  ];
+  const edgeCasing = harness.layer(`${region}-state-edge-casing`);
+  const edge = harness.layer(`${region}-state-edge`);
+  for (const stateLayer of [edgeCasing, edge]) {
+    assert.equal(stateLayer['source-layer'], 'boundary');
+    assert.equal(stateLayer.minzoom, 4.5);
+    assert.deepEqual(stateLayer.filter, stateFilter);
+  }
+  assert.equal(edgeCasing.paint['line-color'], '#f7f0df');
+  assert.equal(edge.paint['line-color'], '#554a3e');
+  assert.deepEqual(edge.paint['line-width'],
+    ['interpolate', ['linear'], ['zoom'], 4.5, 1.05, 7, 1.65, 10, 2.25, 13, 2.8]);
+  assert.ok(harness.order.indexOf(`${region}-orientation-national-park-fill`) < harness.order.indexOf(`${region}-water-fill`));
+  assert.ok(harness.order.indexOf(`${region}-state-edge-casing`) < harness.order.indexOf(`${region}-state-edge`));
+
   applyCompareStyle(harness.map, region, 'ultralight-no-terrain');
-  assert.equal(harness.order.filter(id => id === `${region}-orientation-boundaries`).length, 1);
+  for (const suffix of ['orientation-boundaries', 'orientation-national-park-fill', 'state-edge-casing', 'state-edge']) {
+    assert.equal(harness.order.filter(id => id === `${region}-${suffix}`).length, 1, suffix);
+  }
 
   const unknown = createMockStyleMap('unknown-boundary', hydroMockLayers('unknown-boundary'));
   unknown.map.setTerrain = () => {};
@@ -1261,7 +1315,10 @@ test('ultralight no-terrain strengthens authored protected-area boundaries witho
   const kind = ['coalesce', ['get', 'kind'], ['get', 'boundary'], ''];
   const nationalPark = ['any',
     ['==', kind, 'national_park'],
-    ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+    ['all',
+      ['==', ['coalesce', ['get', 'protect_class'], ''], '2'],
+      ['in', 'National Park', ['coalesce', ['get', 'name'], '']]
+    ],
     ['==', ['coalesce', ['get', 'agency'], ''], 'National Park']
   ];
   const width = (national, other) => ['case', nationalPark, national, other];

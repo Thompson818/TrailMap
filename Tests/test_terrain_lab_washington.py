@@ -79,7 +79,7 @@ class WashingtonTerrainLabTest(unittest.TestCase):
                     metadata = json.loads(gzip.decompress(metadata_bytes) if header[97] == 2 else metadata_bytes)
                     layers = {layer['id'] for layer in metadata.get('vector_layers', [])}
                     if role == 'base':
-                        self.assertEqual(layers, {'transportation', 'water', 'landcover', 'place'})
+                        self.assertEqual(layers, {'transportation', 'water', 'landcover', 'place', 'boundary'})
                     elif role == 'contours':
                         self.assertEqual(layers, {'contour'})
                     else:

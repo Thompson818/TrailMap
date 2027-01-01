@@ -335,13 +335,13 @@ class ProfileContractTest(unittest.TestCase):
 
         boundary = profile['layers']['boundary']
         self.assertEqual(boundary['keep'], ['boundary=national_park', 'boundary=protected_area'])
-        self.assertIn('not the Washington state outline', boundary['source'])
-        self.assertIn('not emitted as a vector line feature', boundary['stateOutlineLimitation'])
-        self.assertTrue(any(
+        self.assertIn('pinned US Census TIGERweb', boundary['source'])
+        self.assertIn('kind=state_boundary', boundary['stateOutline'])
+        self.assertFalse(any(
             'standalone Washington state-outline vector line' in item
             for item in profile['layers']['omitted']
         ))
-        self.assertIn('boundary=administrative including state/county/city boundaries', boundary['drop'])
+        self.assertIn('OSM boundary=administrative county/city and other substate administrative polygons', boundary['drop'])
 
         rules = boundary['minzoomRules']
         national = {'boundary': 'national_park', 'name': 'Contract Park'}
@@ -359,6 +359,10 @@ class ProfileContractTest(unittest.TestCase):
         self.assertEqual(builder.protected_boundary_minzoom(protected, 0.0002),
                          rules['namedProtectedAreaBBoxOver0.0001SquareDegrees'])
         self.assertIsNone(builder.protected_boundary_minzoom({'boundary': 'protected_area'}, 0.00001))
+        self.assertEqual(builder.protected_boundary_minzoom(
+            {'boundary': 'protected_area', 'protect_class': '2', 'name': 'IUCN II National Park'}, 0.002), 5)
+        self.assertEqual(builder.protected_boundary_minzoom(
+            {'boundary': 'protected_area', 'protect_class': '2', 'name': 'Contract State Park'}, 0.002), 9)
         self.assertIsNone(builder.orientation_boundary_kind({'boundary': 'administrative', 'admin_level': '4'}))
 
 
@@ -526,7 +530,12 @@ class OrientationExtractTest(unittest.TestCase):
         from shapely.geometry import Point, shape
 
         features = {row['properties']['name']: row for row in read_jsonl(self.work / 'boundary.geojsonl')}
-        self.assertEqual(set(features), {'Synthetic National Park', 'Synthetic Protected Area'})
+        self.assertEqual(set(features), {'Synthetic National Park', 'Synthetic Protected Area', 'Washington'})
+        state = features['Washington']
+        self.assertEqual(state['properties']['kind'], 'state_boundary')
+        self.assertEqual(state['properties']['admin_level'], '4')
+        self.assertEqual(state['tippecanoe'], {'minzoom': 5})
+        self.assertIn(state['geometry']['type'], ('LineString', 'MultiLineString'))
         park = features['Synthetic National Park']
         self.assertEqual(park['properties'], {
             'name': 'Synthetic National Park', 'boundary': 'national_park',
@@ -547,7 +556,7 @@ class OrientationExtractTest(unittest.TestCase):
             'kind': 'protected_area', 'label': '1',
         })
         self.assertEqual(protected['tippecanoe'], {'minzoom': 9})
-        self.assertEqual(builder.load_json(self.output / 'washington-ultralight-extract-report.json')['boundary'], 2)
+        self.assertEqual(builder.load_json(self.output / 'washington-ultralight-extract-report.json')['boundary'], 3)
         self.assertIn('Synthetic Protected Area',
                       {row['properties']['name'] for row in read_jsonl(self.work / 'landcover.geojsonl')})
 
@@ -590,7 +599,8 @@ class OrientationExtractTest(unittest.TestCase):
                         props = mvt_feature_tags(layer, feature)
                         transportation_rows[props.get('name')] = props
         self.assertTrue(park_polygons)
-        self.assertEqual(set(boundary_rows), {'Synthetic National Park', 'Synthetic Protected Area'})
+        self.assertEqual(set(boundary_rows), {'Synthetic National Park', 'Synthetic Protected Area', 'Washington'})
+        self.assertEqual(boundary_rows['Washington']['kind'], 'state_boundary')
         self.assertEqual(boundary_rows['Synthetic National Park']['kind'], 'national_park')
         self.assertEqual(boundary_rows['Synthetic National Park']['protect_class'], '2')
         self.assertEqual(boundary_rows['Synthetic Protected Area']['kind'], 'protected_area')

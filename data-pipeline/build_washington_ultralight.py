@@ -336,7 +336,7 @@ WATERWAYS = {'river', 'stream', 'canal'}
 LANDCOVER_NATURAL = {'wood', 'glacier', 'bare_rock', 'wetland', 'scree', 'talus'}
 SETTLEMENTS = {'city', 'town', 'village', 'hamlet', 'locality'}
 ADMIN_BOUNDARY_LEVELS = {'2', '4'}
-BOUNDARY_SOURCE_FIELDS = ('boundary', 'protect_class', 'admin_level', 'name')
+BOUNDARY_SOURCE_FIELDS = ('boundary', 'protect_class', 'admin_level', 'name', 'source')
 
 
 def orientation_boundary_kind(tags: dict) -> str | None:
@@ -352,6 +352,14 @@ def orientation_boundary_kind(tags: dict) -> str | None:
     return None
 
 
+def is_national_park_orientation(tags: dict) -> bool:
+    """True for explicit national-park orientation rows, not every IUCN-II parcel."""
+    if tags.get('boundary') == 'national_park':
+        return True
+    return (str(tags.get('protect_class') or '') == '2'
+            and 'national park' in str(tags.get('name') or '').lower())
+
+
 def protected_boundary_minzoom(tags: dict, area_degrees: float) -> int | None:
     """Size-aware minzoom for protected orientation polygons.
 
@@ -362,7 +370,11 @@ def protected_boundary_minzoom(tags: dict, area_degrees: float) -> int | None:
     omitted entirely.
     """
     kind = orientation_boundary_kind(tags)
-    if kind == 'national_park':
+    # OSM often tags the large National Park Service units as protected_area +
+    # protect_class=2 rather than boundary=national_park. Many Washington state
+    # parks also carry protect_class=2, so the name must independently identify
+    # a national park before using the statewide national-park thresholds.
+    if is_national_park_orientation(tags):
         if area_degrees > 0.001:
             return 5
         if area_degrees > 0.0001:
@@ -395,6 +407,34 @@ def boundary_properties(tags: dict, kind: str) -> dict:
     if tags.get('name'):
         props['label'] = '1'
     return props
+
+
+def state_boundary_line_geometry(geometry: dict) -> dict:
+    """Return exterior rings of the pinned Census state polygon as lines."""
+    kind = geometry.get('type')
+    coordinates = geometry.get('coordinates') or []
+    rings = []
+    if kind == 'Polygon':
+        rings = [coordinates[0]] if coordinates else []
+    elif kind == 'MultiPolygon':
+        rings = [polygon[0] for polygon in coordinates if polygon]
+    lines = [round_nested(ring, 6) for ring in rings if len(ring) >= 2]
+    if not lines:
+        raise ValueError('State boundary has no exterior rings')
+    if len(lines) == 1:
+        return {'type': 'LineString', 'coordinates': lines[0]}
+    return {'type': 'MultiLineString', 'coordinates': lines}
+
+
+def state_boundary_properties() -> dict:
+    return {
+        'boundary': 'administrative',
+        'admin_level': '4',
+        'name': 'Washington',
+        'kind': 'state_boundary',
+        'label': '1',
+        'source': 'US Census TIGERweb January 2026 state polygon',
+    }
 
 
 def include_transport(tags: dict) -> bool:
@@ -885,7 +925,7 @@ def make_route_network_collector(osmium, way_networks):
 def cmd_extract_osm(args) -> int:
     osmium = require_module('osmium', 'osmium==4.4.0')
     prepared = require_module('shapely.prepared', 'shapely>=2')
-    state_shape, _ = load_boundary(args.boundary)
+    state_shape, original_boundary = load_boundary(args.boundary)
     prepared_state = prepared.prep(state_shape)
     output = args.output.resolve()
     work = output / 'work'
@@ -907,6 +947,11 @@ def cmd_extract_osm(args) -> int:
             print(f'[extract-osm] reading {args.osm} (two passes for ways/areas); cache={cache_path}', flush=True)
             handler.apply_file(str(args.osm), locations=True, idx=idx,
                                filters=[make_route_network_collector(osmium, way_networks)])
+            if 'boundary' in handler.delegate.handles:
+                handler.delegate.emit_layer_feature(
+                    'boundary', state_boundary_properties(),
+                    state_boundary_line_geometry(original_boundary), 5,
+                )
     finally:
         for handle in handles.values():
             handle.close()
